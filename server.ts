@@ -22,6 +22,7 @@ import { createInspect } from "./src/runtime/inspect";
 import { createResearchWiring } from "./src/runtime/researchWiring";
 import { createToolRegistry } from "./src/tools/register";
 import { registerForgeInitTool } from "./src/tools/forgeInit";
+import { registerEpicTool } from "./src/tools/epic";
 import { registerDelegateTool } from "./src/tools/delegate";
 import { registerPlanTool } from "./src/tools/plan";
 import { registerSpawnTool } from "./src/tools/spawn";
@@ -40,13 +41,14 @@ import { registerEscalateTool } from "./src/tools/escalate";
 import { registerSyncTool } from "./src/tools/sync";
 import { registerReportTool } from "./src/tools/report";
 import { registerLogTool } from "./src/tools/log";
-import { registerResearchTool } from "./src/tools/research";
+import { registerArchitectTool } from "./src/tools/architect";
 import { registerHost } from "./src/runtime/host";
 import { registerCli } from "./src/runtime/cli";
 import type { FailEntry, ManagedRow, ManagedThread, ModelConfiguration, ModelSelection, ReportFinding, ReportParams } from "./src/types";
 
 export { MIGRATIONS } from "./src/db/migrations";
 export { rpcContract } from "./src/rpcContract";
+export { loadEpicRules } from "./src/architect/architect";
 export type { ManagedRow, ManagedThread, FailEntry, ReportFinding, ReportParams, ModelConfiguration, ModelSelection };
 
 export default async function plugin(bb: BbPluginApi) {
@@ -91,7 +93,8 @@ export default async function plugin(bb: BbPluginApi) {
   registerSyncTool(ctx);
   registerReportTool(ctx);
   registerLogTool(ctx);
-  registerResearchTool(ctx);
+  registerArchitectTool(ctx);
+  registerEpicTool(ctx);
   ctx.bb.background.schedule("daily-report", "0 8 * * *", async () => { await runDailyReport(ctx); });
   // BB starts services only after the previous generation is disposed, so the replay sees its late rows and its finalizer cannot delete them.
   ctx.bb.background.service("brief-replay", {
@@ -106,15 +109,10 @@ export default async function plugin(bb: BbPluginApi) {
 
   ctx.state.pendingReady = true;
   for (const chief of store.all().filter(ctx.isActiveChief)) void ctx.unpinPendingTab(chief.thread_id);
-  try {
-    await ctx.reconcile(); // each reconciled row's reload sweeps rows absorbed before this version
-  } catch (error) {
-    ctx.bb.log.warn(`Initial reconciliation deferred: ${String(error)}`);
-  }
+  // Load must not wait on the host or on thread reads: the supervisor's first tick reconciles and sweeps right after load.
   store.reload();
-  await ctx.state.sweeping;
   await ctx.plannerEnabled().catch((error) => ctx.bb.log.warn(`Could not read the planner setting: ${String(error)}`));
-  await ctx.researchSettings().catch((error) => ctx.bb.log.warn(`Could not read the researcher settings: ${String(error)}`));
+  await ctx.researchSettings().catch((error) => ctx.bb.log.warn(`Could not read the Architect settings: ${String(error)}`));
   const initial = await settings.get();
   ctx.state.cleanupActive = initial.cleanupApproved;
   if (initial.autoSpawn && initial.chiefProject) {

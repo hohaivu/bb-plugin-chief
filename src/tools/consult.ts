@@ -6,7 +6,7 @@ export function registerConsultTool(ctx: Ctx) {
   ctx.registerChiefTool({
     name: "chief_consult",
     presentation: { label: { pending: "Starting advisor…", completed: "Started advisor" } },
-    description: "Plans only, optional: start one read-only advisor review of a plan (planThreadId). Forge init and delegation wait while it runs. It may read code and run commands, never edits, and reports its advice to you.",
+    description: "Start one read-only advisor review: of a plan (planThreadId; optional; forge init and delegation wait while it runs), or of an epic Architect's epic.md (architectThreadId; required once it reports epicReview). It may read code and run commands, never edits, and reports its advice to you.",
     parameters: consultParams,
     async execute(params, context) {
       const caller = context.threadId ? store.get(context.threadId) : undefined;
@@ -15,7 +15,7 @@ export function registerConsultTool(ctx: Ctx) {
       }
       ctx.touchCallerChief(caller);
       const result = await ctx.startConsult(params, context.threadId);
-      return `Started advisor “${result.title}” in thread ${result.threadId}. Wait for its advice before delegating the plan.`;
+      return `Started advisor “${result.title}” in thread ${result.threadId}. ${params.architectThreadId ? "When it reports, relay its report to the Architect with chief_continue." : "Wait for its advice before delegating the plan."}`;
     },
   });}
 

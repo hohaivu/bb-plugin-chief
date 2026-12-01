@@ -17,35 +17,33 @@ describe("Chief's host text across the planning and research switches", () => {
     const config = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chief.threadId));
     return { tools: config.tools.map((tool: { name: string }) => tool.name), text: config.instructions as string };
   }
-  const DESIGN_TEXT = ["design: true", "researchThreadId", "undesignedReason: "];
+  const DESIGN_TEXT = ["architectThreadId", "undesignedReason: "];
 
-  // Contract (research.md Chief tools, Design hand-off): with planning and research on, Chief's text tells it to plan an approved design through chief_plan researchThreadId and to use design: true for features.
+  // Contract (research.md Chief tools, Design hand-off): with planning and research on, Chief's text tells it to plan an approved design through chief_plan architectThreadId.
   // Regression: the old research paragraph that had no design hand-off.
-  test("planning and research on: the text names design: true and the chief_plan hand-off", async () => {
+  test("planning and research on: the text names the chief_plan hand-off", async () => {
     const { tools, text } = await configured(true, true);
-    expect(tools).toEqual(expect.arrayContaining(["chief_plan", "chief_research"]));
-    expect(text).toContain("design: true");
-    expect(text).toContain("researchThreadId");
+    expect(tools).toEqual(expect.arrayContaining(["chief_plan", "chief_architect"]));
+    expect(text).toContain("architectThreadId");
     expect(text).toContain("undesignedReason");
   });
 
   // Contract (research.md): research off removes the tool and every design line; the design hand-off text goes with it, and planning stays as it was. Regression: design text left behind with the switch off.
-  test.each([[true], [false]])("research off (planning %s): no chief_research tool and no design text", async (planner) => {
+  test.each([[true], [false]])("research off (planning %s): no chief_architect tool and no design text", async (planner) => {
     const { tools, text } = await configured(planner, false);
-    expect(tools).not.toContain("chief_research");
-    expect(text).not.toContain("chief_research");
-    for (const part of ["design: true", "researchThreadId"]) expect(text).not.toContain(part);
+    expect(tools).not.toContain("chief_architect");
+    expect(text).not.toContain("chief_architect");
+    for (const part of ["architectThreadId"]) expect(text).not.toContain(part);
     expect(text).not.toContain("undesignedReason");
   });
 
   // Contract (research.md Design hand-off): with planning off Chief has no chief_plan and its text never mentions chief_plan or its design input; the design goes to chief_delegate. Regression: a hand-off line telling Chief to call a tool it lacks.
-  test("planning off, research on: no chief_plan tool or text, but the design: true guidance stays", async () => {
+  test("planning off, research on: no chief_plan tool or text, but chief_architect stays", async () => {
     const { tools, text } = await configured(false, true);
     expect(tools).not.toContain("chief_plan");
-    expect(tools).toContain("chief_research");
+    expect(tools).toContain("chief_architect");
     expect(text).not.toContain("chief_plan");
-    expect(text).not.toContain("researchThreadId");
-    expect(text).toContain("design: true");
+    expect(text).not.toContain("architectThreadId");
   });
 
   test("planning off, research off: none of the design text", async () => {

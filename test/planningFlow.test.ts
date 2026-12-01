@@ -194,7 +194,7 @@ describe("Chief backend", () => {
     await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const configured = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chief.threadId));
-    expect(inOrder(configured.instructions, ["chief_research", "chief_plan", "chief_forge_init", "chief_delegate"])).toBe(true);
+    expect(inOrder(configured.instructions, ["chief_architect", "chief_plan", "chief_forge_init", "chief_delegate"])).toBe(true);
   });
 
   test("with research off the planner order line is the one without a design step", async () => {
@@ -205,7 +205,7 @@ describe("Chief backend", () => {
     const { instructions } = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chief.threadId));
     expect(inOrder(instructions, ["chief_plan", "chief_forge_init", "chief_delegate"])).toBe(true);
     expect(instructions).not.toContain("undesignedReason");
-    expect(instructions).not.toContain("chief_research");
+    expect(instructions).not.toContain("chief_architect");
   });
 
   test("keeps planning off when the setting is turned off", async () => {

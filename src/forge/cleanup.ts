@@ -60,7 +60,7 @@ export function cleanupEligible(rows: CleanupRow[], targets: (reviewerId: string
         && workers.every((worker) => qualifies(worker.thread_id));
       return planned || rows.some((other) => other.role === "planner" && other.replaces_thread_id === row.thread_id && same(other) && qualifies(other.thread_id));
     }
-    return false; // chief, researcher
+    return false; // chief, architect
   };
   return new Set(rows.filter((row) => qualifies(row.thread_id)).map((row) => row.thread_id));
 }

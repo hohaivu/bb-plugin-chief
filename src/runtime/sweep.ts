@@ -1,15 +1,16 @@
 import { type ManagedRow, type ManagedThread, terminal } from "../types";
 import { BUSY_STATUSES } from "./constants";
 import type { Ctx } from "./context";
+import { isEpicArchitect } from "../architect/epic";
 
 export function createSweep(ctx: Ctx) {
   const { bb, ledger, progress, store } = ctx;
   /** A supporting row whose work was absorbed: a reviewer or advisor of a complete worker,
-   * a researcher that reported ready (its report alert carries the result), or a planner once
+   * an architect that reported ready (its report alert carries the result), or a planner once
    * every branch's final wave is complete and every linked worker is terminal. */
   function absorbed(row: ManagedRow) {
     if (terminal(row.state) || BUSY_STATUSES.has(row.state)) return false;
-    if (row.role === "researcher") return row.state === "ready";
+    if (row.role === "architect") return row.state === "ready" && !isEpicArchitect(row); // epic: Chief completes it after chief_epic
     if (row.role === "reviewer") {
       const covered = ledger.targets(row.thread_id);
       return covered.length > 0 && covered.every((target) => store.get(target.worker_thread_id)?.state === "complete");

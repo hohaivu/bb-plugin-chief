@@ -106,7 +106,7 @@ the schedule. Chief never opens or reads a plan file, and delegates wave 1 right
 for user sign-off. It escalates to you only for a genuine product or scope open question the planner
 named. Nothing is implemented until it delegates.
 
-A planner shares Chief's checkout only when the project default is the project checkout (Chief's environment path equals the project source path). Then Chief fast-forwards it first, like a researcher's. A planner in its own worktree is left alone, and when that cannot be told (a lookup failed) Chief starts it with a `could not tell whether the planner shares it` warning. Every planner report alert carries the `Read at <sha>` line.
+A planner shares Chief's checkout only when the project default is the project checkout (Chief's environment path equals the project source path). Then Chief fast-forwards it first, like an architect's. A planner in its own worktree is left alone, and when that cannot be told (a lookup failed) Chief starts it with a `could not tell whether the planner shares it` warning. Every planner report alert carries the `Read at <sha>` line.
 
 **Plan review.** A plan delegates at once; the plugin never requires a review. When Chief chooses,
 `chief_consult (planThreadId: …)` starts one read-only advisor review of the plan, and
@@ -151,48 +151,53 @@ It is pull-only: it never alerts Chief or changes any thread's state, and no wor
 review of a plan before delegation, when Chief chooses (see **Plan review**). It reads code and runs the read-only commands its brief
 allows, but never changes a tracked file, commits, or pushes. Its advice goes back to Chief.
 
-### Researcher
+### Architect
 
-`chief_research` is Chief-only. Its call takes `question` (and an optional `branch`) and returns at
-once with the id of a **researcher** thread. The researcher is a normal managed thread: it works
+`chief_architect` is Chief-only. Its call takes `question` (and an optional `branch`) and returns at
+once with the id of a **architect** thread. The architect is a normal managed thread: it works
 read-only, decides whether to answer alone or to spawn up to 6 plain helper threads that share its
 checkout, merges their answers, and reports through `chief_report`. The report arrives as a
 lifecycle alert, so Chief ends its turn instead of polling. A report starts with `Helpers: <n>`
 and has `## Confirmed` and `## Unconfirmed` sections; a failed or stopped helper is named, and the
 result is marked partial.
 
-`design: true` adds a design discussion: the researcher asks the user its open questions in its own
-thread (AskUserQuestion, through Claude Code or bb's ask-user-question plugin) and reports a
-`design.md` the user approved. `design: false` reports facts only, for evidence checks. With
-planning on, Chief then calls `chief_plan` with `researchThreadId` (`bb chief plan
---research-thread thr_id`): Chief binds write-once snapshots of the design and the fact report, the
-planner gets them as its brief, and `chief_forge_init` puts the full design in the pull request
-body. There is no user review of the plan. While research is on, a plan without a design passes
+The Architect decides the outcome. For a feature it runs a design discussion: it asks the user its
+open questions in its own thread (AskUserQuestion, through Claude Code or bb's ask-user-question
+plugin), writes a `design.md` the user approved and puts a `Design:` line in its ready report. For an
+evidence check it reports an answer with a `## Recommendation` and no `Design:` line, and Chief
+relays it to the user. With planning on, Chief plans a design with `chief_plan` and
+`architectThreadId` (`bb chief plan --architect-thread thr_id`): Chief binds write-once snapshots of
+the design and the fact report, the planner gets them as its brief, and `chief_forge_init` puts the
+full design in the pull request body. A ready Architect with no `design.md` is refused.
+There is no user review of the plan. While research is on, a plan without a design passes
 `undesignedReason` (`--undesigned-reason "…"`).
 
-Planners do not get `chief_research`; their planner rules tell them how to spawn their
+Planners do not get `chief_architect`; their planner rules tell them how to spawn their
 own read-only helper threads. Reviewers, workers and advisors never get it. The server refuses a
-call from any of them. Settings has one **Researcher** switch, on by default; while it is off,
+call from any of them. Settings has one **Architect** switch, on by default; while it is off,
 Chief gets neither the tool nor the line about it. `researchChiefInstructions` in
 src/runtime/host.ts owns when Chief uses research and what it does after a failed or partial
 report (it does not rerun).
 
-The researcher thread reuses Chief's own environment and permission mode, so it reads Chief's
+The architect thread reuses Chief's own environment and permission mode, so it reads Chief's
 checkout. If that checkout cannot be shared, the call fails with a clear error; it never falls back
 to a fresh worktree. With `branch`, it runs in a fresh worktree on that branch instead. Helpers
-share the researcher's environment. They are read-only only because the prompt tells them to be,
-and the limit of 6 is in the prompt only. There is no run, mode, timeout or call cap: a researcher
+share the architect's environment. They are read-only only because the prompt tells them to be,
+and the limit of 6 is in the prompt only. There is no run, mode, timeout or call cap: a architect
 is supervised like every other managed thread, by the stall alert and `chief_stop` /
 `chief_continue`.
 
-The researcher's model is the **Researcher** row in Settings → Chief models by machine, picked like
-the Worker row. A researcher without a pick, or whose pick the machine can no longer serve, runs
-on BB's default model for the project. The **Research helper** row sets a separate (for example cheaper) model for the helper threads and the researcher keeps its own pick. With no Research helper pick, the helpers run on exactly what the researcher runs on, BB's default included. The **Researcher** switch sits with
+The architect's model is the **Architect** row in Settings → Chief models by machine, picked like
+the Worker row. A architect without a pick, or whose pick the machine can no longer serve, runs
+on BB's default model for the project. The **Research helper** row sets a separate (for example cheaper) model for the helper threads and the architect keeps its own pick. With no Research helper pick, the helpers run on exactly what the architect runs on, BB's default included. The **Architect** switch sits with
 the other Chief switches in the plugin settings.
 
-Before the researcher starts, Chief fast-forwards its checkout to `origin/<default branch>` (`git fetch` + `git merge --ff-only`). It skips this, appending one `Did not fast-forward…` line to the tool result and still starting the researcher, when a researcher or planner of this Chief is running, tracked files have uncommitted changes, the branch has local commits, git or a lookup fails or times out, or the checkout is on another host. Every researcher report alert says `Read at <sha>` (the commit it read) and, when the default branch has moved since, that the answer may be stale.
+Before the architect starts, Chief fast-forwards its checkout to `origin/<default branch>` (`git fetch` + `git merge --ff-only`). It skips this, appending one `Did not fast-forward…` line to the tool result and still starting the architect, when a architect or planner of this Chief is running, tracked files have uncommitted changes, the branch has local commits, git or a lookup fails or times out, or the checkout is on another host. Every architect report alert says `Read at <sha>` (the commit it read) and, when the default branch has moved since, that the answer may be stale.
 
-**Upgrade note.** Old researcher briefs tell the researcher to call `chief_research` with a mode
+**Upgrade note (Architect).** The researcher role is now the Architect: the upgrade renames every
+researcher row and model pick to architect, and `chief_research` is now `chief_architect`.
+
+**Upgrade note (older research runs).** Old researcher briefs tell the researcher to call `chief_research` with a mode
 and runId; after the reload those calls are refused, and old workflow runs are not collected. Before
 you merge and reload, ask Chief to do this once for each project that used research:
 
@@ -235,7 +240,7 @@ Chief can mirror its work to a task tracker. It is off by default.
 
 - Settings: `tracker` (`none` or `bb-tasks`) selects the adapter. `trackerProjects` maps each Chief project to a tracker project, one `proj_abc=ABC` entry per line. A project with no entry is not mirrored.
 - Mirrored: each new plan or undelegated worker becomes one task. Its planners and workers are attached to the task, and a replaced worker is detached after its successor is attached. Pull request links, the plan files and the reviewer verdict files are added. The task status follows the work: planning, working, review (a pull request is open), done (every pull request is merged, or there is none). `chief_escalate` posts one decision comment (`Decision #N`) and sets a `needs-decision` flag until the owner answers.
-- Not mirrored: milestone, plan, verdict or completion comments, subtasks, work started before the tracker was on, and researcher or consult-only threads. Merge-only requests (`chief_escalate` with `merge: true`) post no decision.
+- Not mirrored: milestone, plan, verdict or completion comments, subtasks, work started before the tracker was on, and architect or consult-only threads. Merge-only requests (`chief_escalate` with `merge: true`) post no decision.
 - Answers: the plugin polls the task. One owner comment answers one decision (start it with `#N` when several are open) and reaches Chief once, as a lifecycle alert, through the plugin only. The tracker's own notify setting plays no part, and Chief never runs tracker commands.
 - Switching `tracker` off deletes nothing and stops every tracker call. Switching it back on resumes pending work.
 
@@ -251,7 +256,7 @@ Chief workers, designers and spec-writers must run every command in the foregrou
 
 Ask a Chief to make itself a Coordinator. It calls the `chief_coordinate` tool, then `chief_attach` to take child Chiefs. There is no slash command. The upgrade is one-way, and only a Chief that owns no open work can take it.
 
-- A Coordinator supervises child Chiefs in any project. It runs no planner, worker, reviewer, advisor or researcher, and `chief_plan`, `chief_delegate`, `chief_complete` and the other work tools refuse it.
+- A Coordinator supervises child Chiefs in any project. It runs no planner, worker, reviewer, advisor or architect, and `chief_plan`, `chief_delegate`, `chief_complete` and the other work tools refuse it.
 - Attach existing Chiefs the owner names with `chief_attach`. Start new ones with `chief_spawn` and `projectId`. `chief_roster` shows a Children block with each child's state and pending items.
 - It gets an alert each time a child calls `chief_escalate` (a Need you) and once when a child finishes all its work. The owner answers a Need you in the child's own thread or in the Coordinator's thread; the Coordinator relays an answer given there to the child verbatim, marked as the owner's decision.
 - There is one level: a child cannot become a Coordinator, and a Coordinator cannot be attached or handed work.

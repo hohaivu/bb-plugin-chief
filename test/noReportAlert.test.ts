@@ -94,30 +94,18 @@ describe("a plan chain has one Pending owner", () => {
     .filter((line) => line.startsWith("- "))
     .map((line) => `${line.match(/^- (\w+)/)![1]} ${labels[line.match(/\(([^)]+)\):/)![1]] ?? "other"}: ${[...new Set(line.match(/chief_\w+/g))].sort().join(" ")}${[...line.matchAll(/revises: (thr_\w+)/g)].map((m) => ` revises=${labels[m[1]] ?? "other"}`).join("")}`);
   const planners = async (state: S) => (await status(state)).threads.filter((row) => row.role === "planner");
-  const epicWithAdvisor = async (state: S, chiefId: string, verdict: "approve" | "request_changes" | null) => {
-    await call(state, "chief_plan", { title: "Epic", mission: "Plan the epic", undesignedReason: "small", epic: true }, chiefId);
-    const planner = (await planners(state)).at(-1)!;
-    await call(state, "chief_report", { state: "ready", result: "Epic: https://github.com/o/r/issues/1" }, planner.threadId);
-    await call(state, "chief_consult", { planThreadId: planner.threadId, title: "Epic", mission: "Review this epic" }, chiefId);
+  const taskWithAdvisor = async (state: S, chiefId: string, verdict: "approve" | "request_changes" | null) => {
+    const { planner } = await planTwoWaves(state, chiefId);
+    await call(state, "chief_consult", { planThreadId: planner.threadId, title: "Plan", mission: "Review this plan" }, chiefId);
     const advisor = (await status(state)).threads.find((row) => row.role === "advisor")!;
-    if (verdict) await call(state, "chief_report", { state: "ready", result: "Reviewed the epic.", verdict }, advisor.threadId);
+    if (verdict) await call(state, "chief_report", { state: "ready", result: "Reviewed the plan.", verdict }, advisor.threadId);
     return { planner, advisor };
   };
-  const revise = async (state: S, chiefId: string, plannerId: string) => {
-    await call(state, "chief_plan", { title: "Epic", mission: "Revise it", revises: plannerId }, chiefId);
-    return (await planners(state)).at(-1)!;
-  };
 
-  test.each(["epic", "task"])("a %s planner and its undecided advisor both idle without a Report: one line, on the advisor", async (kind) => {
+  test("a task planner and its undecided advisor both idle without a Report: one line, on the advisor", async () => {
     const state = await setup();
     const chief = await start(state);
-    let planner, advisor;
-    if (kind === "epic") ({ planner, advisor } = await epicWithAdvisor(state, chief.threadId, null));
-    else {
-      planner = (await planTwoWaves(state, chief.threadId)).planner;
-      await call(state, "chief_consult", { planThreadId: planner.threadId, title: "Plan", mission: "Review this plan" }, chief.threadId);
-      advisor = (await status(state)).threads.find((row) => row.role === "advisor")!;
-    }
+    const { planner, advisor } = await taskWithAdvisor(state, chief.threadId, null);
     await activeIdle(state, advisor.threadId);
     await activeIdle(state, planner.threadId);
     expect(await pending(state, chief.threadId, { [planner.threadId]: "planner", [advisor.threadId]: "advisor" })).toMatchInlineSnapshot(`
@@ -127,73 +115,13 @@ describe("a plan chain has one Pending owner", () => {
     `);
   });
 
-  test("an epic planner idle without a Report: one line, on the planner", async () => {
-    const state = await setup();
-    const chief = await start(state);
-    await call(state, "chief_plan", { title: "Epic", mission: "Plan the epic", undesignedReason: "small", epic: true }, chief.threadId);
-    const planner = (await planners(state)).at(-1)!;
-    await activeIdle(state, planner.threadId);
-    expect(await pending(state, chief.threadId, { [planner.threadId]: "planner" })).toMatchInlineSnapshot(`
-      [
-        "planner planner: chief_continue chief_inspect chief_report",
-      ]
-    `);
-  });
-
-  test("an epic revision idle without a Report, with its original idle too: one line, on the revision", async () => {
-    const state = await setup();
-    const chief = await start(state);
-    const { planner } = await epicWithAdvisor(state, chief.threadId, "request_changes");
-    const revision = await revise(state, chief.threadId, planner.threadId);
-    await activeIdle(state, planner.threadId);
-    await activeIdle(state, revision.threadId);
-    expect(await pending(state, chief.threadId, { [planner.threadId]: "original", [revision.threadId]: "revision" })).toMatchInlineSnapshot(`
-      [
-        "planner revision: chief_continue chief_inspect chief_report",
-      ]
-    `);
-  });
-
-  test("an epic revision blocked, with its original idle: one line, on the revision", async () => {
-    const state = await setup();
-    const chief = await start(state);
-    const { planner } = await epicWithAdvisor(state, chief.threadId, "request_changes");
-    const revision = await revise(state, chief.threadId, planner.threadId);
-    await call(state, "chief_report", { state: "blocked", blocker: "No repo access", recommendation: "Grant it" }, revision.threadId);
-    await activeIdle(state, planner.threadId);
-    const states = Object.fromEntries((await status(state)).threads.map((row) => [row.threadId, row.state]));
-    expect([states[planner.threadId], states[revision.threadId]]).toEqual(["idle", "blocked"]);
-    expect(await pending(state, chief.threadId, { [planner.threadId]: "original", [revision.threadId]: "revision" })).toMatchInlineSnapshot(`
-      [
-        "planner revision: chief_plan revises=original",
-      ]
-    `);
-  });
-
-  test("a delivered epic revision that is busy again shows nothing; once idle one line on the revision", async () => {
-    const state = await setup();
-    const chief = await start(state);
-    const { planner } = await epicWithAdvisor(state, chief.threadId, "request_changes");
-    const revision = await revise(state, chief.threadId, planner.threadId);
-    await call(state, "chief_report", { state: "ready", result: "Epic: https://github.com/o/r/issues/2" }, revision.threadId);
-    const labels = { [planner.threadId]: "original", [revision.threadId]: "revision" };
-    await state.harness.behavior.emitThreadEvent("thread.active", { thread: { ...state.live.get(revision.threadId)!, status: "active" } });
-    expect(await pending(state, chief.threadId, labels)).toMatchInlineSnapshot(`[]`);
-    await state.harness.behavior.emitThreadEvent("thread.idle", { thread: { ...state.live.get(revision.threadId)!, status: "idle" }, lastAssistantText: "done" });
-    expect(await pending(state, chief.threadId, labels)).toMatchInlineSnapshot(`
-      [
-        "planner revision: chief_complete chief_delegate chief_forge_init",
-      ]
-    `);
-  });
-
   test("an advisor approval: only the planner row has a line", async () => {
     const state = await setup();
     const chief = await start(state);
-    const { planner, advisor } = await epicWithAdvisor(state, chief.threadId, "approve");
+    const { planner, advisor } = await taskWithAdvisor(state, chief.threadId, "approve");
     expect(await pending(state, chief.threadId, { [planner.threadId]: "planner", [advisor.threadId]: "advisor" })).toMatchInlineSnapshot(`
       [
-        "planner planner: chief_complete chief_delegate chief_forge_init",
+        "planner planner: chief_delegate chief_forge_init",
       ]
     `);
   });
@@ -201,7 +129,7 @@ describe("a plan chain has one Pending owner", () => {
   test("a blocked advisor: only the planner row has a line, and it revises", async () => {
     const state = await setup();
     const chief = await start(state);
-    const { planner, advisor } = await epicWithAdvisor(state, chief.threadId, null);
+    const { planner, advisor } = await taskWithAdvisor(state, chief.threadId, null);
     await call(state, "chief_report", { state: "blocked", blocker: "No repo access", recommendation: "Grant it" }, advisor.threadId);
     await activeIdle(state, planner.threadId);
     expect(await pending(state, chief.threadId, { [planner.threadId]: "planner", [advisor.threadId]: "advisor" })).toMatchInlineSnapshot(`
@@ -209,74 +137,6 @@ describe("a plan chain has one Pending owner", () => {
         "planner planner: chief_plan revises=planner",
       ]
     `);
-  });
-
-  test("an archived delivered epic revision returns the chain to the original, which can revise again", async () => {
-    const state = await setup();
-    const chief = await start(state);
-    const { planner } = await epicWithAdvisor(state, chief.threadId, "request_changes");
-    const revision = await revise(state, chief.threadId, planner.threadId);
-    await call(state, "chief_report", { state: "ready", result: "Epic: https://github.com/o/r/issues/2" }, revision.threadId);
-    await state.harness.behavior.emitThreadEvent("thread.archived", { thread: state.live.get(revision.threadId)! });
-    expect(await pending(state, chief.threadId, { [planner.threadId]: "original", [revision.threadId]: "revision" })).toMatchInlineSnapshot(`
-      [
-        "planner original: chief_plan revises=original",
-      ]
-    `);
-    const before = state.spawned.length;
-    await revise(state, chief.threadId, planner.threadId);
-    expect(state.spawned.length).toBe(before + 1);
-  });
-
-  // Each chief_complete target in the Pending block, as its row's label.
-  const completes = async (state: S, chiefId: string, labels: Record<string, string>) => String(await call(state, "chief_roster", {}, chiefId)).split("\n")
-    .filter((line) => line.startsWith("- ")).flatMap((line) => [...line.matchAll(/chief_complete \(threadId: (thr_\w+)\)/g)].map((m) => labels[m[1]] ?? "other"));
-  const deliveredRevision = async (state: S, chiefId: string) => {
-    const { planner } = await epicWithAdvisor(state, chiefId, "request_changes");
-    const revision = await revise(state, chiefId, planner.threadId);
-    await call(state, "chief_report", { state: "ready", result: "Epic: https://github.com/o/r/issues/2" }, revision.threadId);
-    return { planner, revision, labels: { [planner.threadId]: "original", [revision.threadId]: "revision" } };
-  };
-
-  test("a delivered epic revision completed first hands the chain to the original: one complete call after each step", async () => {
-    const state = await setup();
-    const chief = await start(state);
-    const { planner, revision, labels } = await deliveredRevision(state, chief.threadId);
-    expect(await completes(state, chief.threadId, labels)).toEqual(["revision", "original"]);
-
-    await call(state, "chief_complete", { threadId: revision.threadId }, chief.threadId);
-    expect(await pending(state, chief.threadId, labels)).toMatchInlineSnapshot(`
-      [
-        "planner original: chief_complete",
-      ]
-    `);
-    expect(await completes(state, chief.threadId, labels)).toEqual(["original"]);
-
-    await call(state, "chief_complete", { threadId: planner.threadId }, chief.threadId);
-    expect(await pending(state, chief.threadId, labels)).toMatchInlineSnapshot(`[]`);
-  });
-
-  test.each(["failed", "stopped"])("a delivered epic revision that went active and then %s keeps one complete route and refuses another revision", async (how) => {
-    const state = await setup();
-    const chief = await start(state);
-    const { planner, revision, labels } = await deliveredRevision(state, chief.threadId);
-    setLive(state, revision.threadId, "active");
-    if (how === "failed") {
-      setLive(state, revision.threadId, "failed");
-      await state.harness.behavior.emitThreadEvent("thread.failed", { thread: state.live.get(revision.threadId)!, lastAssistantText: "boom" });
-    } else {
-      const reply = String(await call(state, "chief_stop", { threadId: revision.threadId, reason: "looping" }, chief.threadId));
-      expect(reply).not.toContain("revises");
-    }
-    expect(await pending(state, chief.threadId, labels)).toMatchInlineSnapshot(`
-      [
-        "planner revision: chief_complete chief_delegate chief_forge_init",
-      ]
-    `);
-    expect(await completes(state, chief.threadId, labels)).toEqual(["revision", "original"]);
-    const before = state.spawned.length;
-    await expect(revise(state, chief.threadId, planner.threadId)).rejects.toThrow();
-    expect(state.spawned.length).toBe(before);
   });
 
   test("a task plan whose only advisor was archived without advice: one line on the planner, consulting again, not delegating", async () => {

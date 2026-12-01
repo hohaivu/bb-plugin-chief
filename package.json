@@ -14,7 +14,7 @@
   },
   "type": "module",
   "scripts": {
-    "build": "bb plugin build",
+    "build": "bb plugin build && cp src/architect/epic-rules.md dist/epic-rules.md",
     "test": "vitest run"
   },
   "engines": {

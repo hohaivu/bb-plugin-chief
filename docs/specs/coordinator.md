@@ -106,6 +106,12 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 - A pass calls `completeAbsorbed`. It completes a supporting row after a fresh `threads.get` shows the row live and not busy.
 - `sweep()` runs after each store reload once `pendingReady` is set, on `idle` and `failed` events, and after `reconcile()` in the supervisor loop.
 - `reconcileThread` reads the live thread. It records a deleted or archived thread. It moves the thread to the Chief section. It syncs the row state and status with the live thread.
+- A `threads.get` error whose message starts with `HTTP 404` records the row as deleted. Reason: a purged thread never returns, so the row must close. The message is the only 404 signal the SDK gives.
+- Any other `threads.get` error is transient. It writes nothing, and the next tick retries the read. Reason: the thread may still exist.
+- The `plugin` load in `server.ts` does not await reconciliation, the sweep, per-thread reads or host reads. Reason: the host is not connected at bb startup, and the `chief.md` reads pushed load past BB's 30 s load timeout.
+- Load starts work without waiting for it. `store.reload()` starts an unawaited `sweep()`. That sweep runs because `pendingReady` is set before the reload.
+- When auto-start is configured, `plugin` calls `ensureChief` without awaiting it. Its work can run while load is in progress.
+- The supervisor's first tick runs `reconcile()` and then `sweep()` after load returns, and repeats every 30 s. Reason: a read that fails at startup is retried on the next tick.
 - An unchanged row causes no write and no reload. A changed row writes through `store.syncLive`, which reloads the store and starts the sweep.
 - Each sweep pass has its own owner. A store write that the supervisor tick makes passes the tick's signal to the sweep its reload starts.
 - A pass queued only by the tick is skipped once the tick is abandoned.
@@ -126,7 +132,7 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 
 - A row in state `complete`, `archived` or `deleted` gets no tools.
 - The base list is `chief_consult`, `chief_spawn`, `chief_forge_init`, `chief_delegate`, `chief_roster`, `chief_inspect`, `chief_continue`, `chief_stop`, `chief_review`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate` and `chief_sync`.
-- The list adds `chief_plan` when planning is on, and `chief_research` when research is on.
+- The list adds `chief_plan` when planning is on, and `chief_architect` when research is on.
 - A plain Chief also gets `chief_coordinate` and `chief_attach`. A plain Chief has 18 tools with planning and research on. A child Chief has 16. A Coordinator has 3.
 - The skills are `[]`. Reason: the Chief procedure arrives in the instructions.
 - The instructions hold the greeting, then the preload line for `claude-code`, then the Chief rules. The project rules come last. Reason: the SDK cuts instructions at 32,768 characters.
@@ -160,7 +166,7 @@ Each contract has an identifier. Tests and reviews cite it.
 ### COORD-2 Purity
 
 - A Coordinator receives exactly `chief_roster`, `chief_spawn` and `chief_attach`.
-- These tools refuse a Coordinator at execution time: `chief_plan`, `chief_consult`, `chief_delegate`, `chief_forge_init`, `chief_review`, `chief_inspect`, `chief_continue`, `chief_stop`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate`, `chief_sync` and `chief_research`.
+- These tools refuse a Coordinator at execution time: `chief_plan`, `chief_consult`, `chief_delegate`, `chief_forge_init`, `chief_review`, `chief_inspect`, `chief_continue`, `chief_stop`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate`, `chief_sync`, `chief_architect` and `chief_epic`.
 - The CLI commands `plan`, `consult`, `delegate` and every managed-Chief command that acts on a target refuse a Coordinator in the same way.
 - The refusal text says that the tool is not available to a Coordinator and names the roles that it does not run. It tells the caller to ask the child Chief that owns the work.
 - `chief_report` keeps its own rejection. `chief_log` still returns "Not part of a plan run." A repeated `chief_coordinate` still returns "Already a Coordinator."

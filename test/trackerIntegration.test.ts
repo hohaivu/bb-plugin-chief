@@ -367,12 +367,12 @@ describe("tracker integration", () => {
   // Contract (spec, Unit of work; recovery of a thread whose launch has not inserted its row): a spawn-seeded recovery has no pull request
   // or branch, so it inserts a row only when none exists once its lookup returns. A follow-up whose launch row (with its PR and branch)
   // landed while the lookup awaited stays on the earlier unit: its report files and decisions reach the original task, and no task is added.
-  // The three callers of that recovery are the worker's own chief_report (reportIntake), chief_research (managedRow) and Chief's
+  // The three callers of that recovery are the worker's own chief_report (reportIntake), chief_architect (managedRow) and Chief's
   // chief_inspect (resolveTarget). launched: false is the control: with no launch, recovery still inserts the row.
   // Regression: an unconditional recovery insert at any one of them, which upserts the keys to null so the thread drops out of its unit.
   describe.each<[string, "worker" | "chief", string, object, string | undefined]>([
     ["chief_report (reportIntake)", "worker", "chief_report", { state: "ready", result: `Done${NO_DEVIATIONS}` }, undefined],
-    ["chief_research (managedRow)", "worker", "chief_research", { question: "Who calls this?", design: false }, "available only to an active Chief"],
+    ["chief_architect (managedRow)", "worker", "chief_architect", { question: "Who calls this?" }, "available only to an active Chief"],
     ["chief_inspect (resolveTarget)", "chief", "chief_inspect", {}, undefined],
   ])("stale spawn recovery through %s", (_name, caller, tool, params, rejection) => {
     test.each([true, false])("launch row landed during the lookup: %s", async (launched) => {

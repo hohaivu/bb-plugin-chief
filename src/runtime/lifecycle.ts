@@ -36,7 +36,6 @@ export function createLifecycle(ctx: Ctx) {
         role: seeded.data.role,
         projectId: live?.projectId ?? callerProjectId,
         chiefThreadId: seeded.data.chiefThreadId ?? null,
-        planEpic: seeded.data.planEpic,
         title: live?.title ?? live?.titleFallback ?? threadId,
         state: "active",
         status: live?.status ?? "active",
@@ -57,9 +56,10 @@ export function createLifecycle(ctx: Ctx) {
   const intake = createReportIntake({
     db, store, ledger, planReview: ctx.planReview, lookupRow, writePlan: ctx.writePlan, writeArtifact: ctx.writeArtifact, writeAlert: ctx.writeAlert, alertChief: ctx.alertChief, enqueueVerdictComments: ctx.enqueueVerdictComments, enqueueBlockedComment: ctx.enqueueBlockedComment,
     appendPlanLog: ctx.appendPlanLog, recordedCommands: (...a) => ctx.recordedCommands(...a), reportStamp: ctx.reportStamp,
+    readEpic: (threadId) => ctx.readStorageFile(threadId, "epic.md"),
     trackFiles: (row, files) => void ctx.trackerSync.attachFiles(row, files),
     actionLine: (current) => ctx.nextAction(current, true) ?? ctx.waveWaitLine(current)
-      ?? (current.role === "researcher" ? "Research is advisory: use its findings, check anything doubtful against the code, and note any failures or partial answers it reports. Nothing to review or complete." : null)
+      ?? (current.role === "architect" ? "Research is advisory: use its findings, check anything doubtful against the code, and note any failures or partial answers it reports. Nothing to review or complete." : null)
       ?? "Inspect live evidence with chief_inspect and choose: continue, review, complete, or escalate to the user.",
     warn: (message) => bb.log.warn(message),
     event: ctx.observe.event,
@@ -80,6 +80,12 @@ export function createLifecycle(ctx: Ctx) {
     try {
       thread = await bb.sdk.threads.get({ threadId: row.thread_id });
     } catch (error) {
+      // shortcut: the message is the only 404 signal; upgrade when the SDK exposes a status.
+      if (/^HTTP 404\b/.test(error instanceof Error ? error.message : String(error))) {
+        if (stopped()) return false;
+        store.batch(() => store.markDeleted(row.thread_id, Date.now()), signal);
+        return true;
+      }
       bb.log.warn(`Transient thread read failure for ${row.thread_id}; will retry: ${String(error)}`);
       return false;
     }
@@ -211,7 +217,7 @@ export function createLifecycle(ctx: Ctx) {
       ...(!usageLimit ? [] : resetAt !== null
         ? [`Usage limit resets at ${new Date(resetAt).toISOString()} (about ${minutes} min from now).`]
         : ["The error does not say when the usage limit resets."]),
-      ...(cooling ? [`New chief_delegate/chief_review/chief_plan/chief_consult/chief_research work on ${cooling.providerId}/${cooling.model} is refused until ${new Date(cooling.until).toISOString()}; other models on ${cooling.providerId} stay usable.`] : []),
+      ...(cooling ? [`New chief_delegate/chief_review/chief_plan/chief_consult/chief_architect work on ${cooling.providerId}/${cooling.model} is refused until ${new Date(cooling.until).toISOString()}; other models on ${cooling.providerId} stay usable.`] : []),
       `Do not spawn a replacement: a fresh thread on the same provider and model hits the same error. Retry this same thread with: bb thread retry ${row.thread_id} --send-at ${backoff} --reason "${usageLimit ? "usage limit reset" : "transient provider error"}"`,
       "If the retry fails the same way again, escalate to the user (wait for the limit or switch provider/model) instead of retrying again.",
       ...(unrecorded ? [unrecorded] : []),
@@ -252,8 +258,8 @@ export function registerLifecycle(ctx: Ctx) {
       for (const row of store.all()) {
         if (stopped()) return;
         if (row.role === "chief" || row.state !== "active" || row.active_since === null) continue;
-        // A design researcher waiting on the user has no timeout.
-        if (row.role === "researcher" && row.waiting_on_user === 1) continue;
+        // An Architect waiting on the user has no timeout.
+        if (row.role === "architect" && row.waiting_on_user === 1) continue;
         const elapsed = now - row.active_since;
         if (elapsed < threshold) continue;
         const hard = elapsed >= 2 * threshold;
