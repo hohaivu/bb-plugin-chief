@@ -31,7 +31,7 @@ export interface ReportIntakeAdapters {
   enqueueBlockedComment(row: ManagedRow, seq: number, blocker: string | undefined, recommendation: string | undefined): void;
   /** In-batch plan log append (server.ts appendPlanLog). */
   appendPlanLog(row: ManagedRow, entries: (FailEntry & { kind: "FAIL" })[]): void;
-  /** The alert's Next line for the row as committed: nextAction(row, true) ?? waveWaitLine(row) ?? the researcher line ?? the inspect line, word for word as today. */
+  /** The alert's Next line for the row as committed: nextAction(row, true) ?? waveWaitLine(row) ?? the architect line ?? the inspect line, word for word as today. */
   actionLine(row: ManagedRow): string;
   recordedCommands(threadId: string): Promise<RecordedCommand[] | null>;
   reportStamp(threadId: string): Promise<string | null>;
@@ -73,7 +73,7 @@ export function hasSpecBaseline(body: string): boolean {
 }
 
 /** Every reason a report cannot be saved, one line per failing field: the field, its actual size or value, the limit, and the fix. */
-export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id" | "research_design" | "plan_epic">, params: ReportParams, plan: string | unknown[] | undefined): string[] {
+export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id">, params: ReportParams, plan: string | unknown[] | undefined): string[] {
   const errors: string[] = [];
   const num = (n: number) => n.toLocaleString("en-US");
   const ready = params.state === "ready";
@@ -103,8 +103,8 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id" | "r
   onlyWhenReady("regression", params.regression);
   onlyWhenReady("plan", params.plan);
   onlyWhenReady("findings", params.findings);
-  if (params.waitingOnUser !== undefined && !(row.role === "researcher" && row.research_design === 1 && (params.state === "active" || params.state === "blocked"))) {
-    errors.push(`waitingOnUser is only for a design researcher's active or blocked report (role ${row.role}, state "${params.state}"); remove it.`);
+  if (params.waitingOnUser !== undefined && !(row.role === "architect" && (params.state === "active" || params.state === "blocked"))) {
+    errors.push(`waitingOnUser is only for an Architect's active or blocked report (role ${row.role}, state "${params.state}"); remove it.`);
   }
   // Emptiness, length and role are independent of each other and of state: each failing one gets its own line.
   if (params.lesson !== undefined) {
@@ -171,9 +171,8 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id" | "r
   // The plan's own shape and rules are checked whatever the state and role; those two have their own lines.
   if (plan !== undefined) {
     if (row.role !== "planner") errors.push(`plan is only for a planner's ready report (role is ${row.role}); remove it.`);
-    if (row.role === "planner" && row.plan_epic) errors.push("plan is not allowed from an epic planner; report ready with no plan and put the epic URL in result.");
     else errors.push(...checkPlan(plan));
-  } else if (row.role === "planner" && ready && !row.plan_epic) {
+  } else if (row.role === "planner" && ready) {
     errors.push("plan is missing; a planner's ready report requires the full plan body, as a string or an array of {body, dependsOn?, design?}.");
   }
   return errors;
@@ -305,7 +304,7 @@ export type ReportAlertInput = {
   preview: boolean;
   /** The id of the proposed lesson this report stored, else null. */
   lessonId: number | null;
-  /** `Read at <sha>…` for a researcher or planner report, else null. */
+  /** `Read at <sha>…` for an architect or planner report, else null. */
   stamp: string | null;
 };
 
@@ -442,7 +441,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
   async function report(threadId: string, params: ReportParams, callerProjectId: string) {
     const found = await lookupRow(threadId, callerProjectId);
     // A row recovered from spawn metadata is only a candidate until the report validates: a rejection writes nothing.
-    const candidate = found.row ?? (found.pending && { role: found.pending.role, plan_thread_id: null, research_design: null, plan_epic: found.pending.planEpic ? 1 : null });
+    const candidate = found.row ?? (found.pending && { role: found.pending.role, plan_thread_id: null });
     if (!candidate || candidate.role === "chief") throw new Error("chief_report is available only in managed worker, planner, reviewer, and advisor threads.");
     if (found.row && ["complete", "archived", "deleted"].includes(found.row.state)) {
       throw new Error(`Managed thread ${threadId} is ${found.row.state} and can no longer report.`);
@@ -472,23 +471,14 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const planInput: string | WaveInput[] | undefined = waveList ?? (plan as string | undefined);
     const verdict = params.state === "ready" ? params.verdict ?? null : null;
     const plannerReady = row.role === "planner" && params.state === "ready";
-    // A replacement plan (or epic) would drop the live advisor's gate: refuse it before the plan files or the state change.
-    // An epic has no plan payload, so any of its reports mid-review, or after the review decided it, would overwrite the reviewed result and its completion route.
-    const epicReview = row.role === "planner" && !!row.plan_epic;
+    // A replacement plan would drop the live advisor's gate: refuse it before the plan files or the state change.
     const guarded = planReview.reportGuard(row, plannerReady && !!planInput);
-    const kind = epicReview ? "epic" : "plan";
     const advisorBusy = () => {
-      if (!guarded) return;
-      const refusal = planReview.reportRefusal(threadId);
-      if (!refusal) return;
-      switch (refusal.kind) {
-        case "inReview": throw new Error(`chief_report was not saved: ${kind} ${threadId} is in its one advisor review (${refusal.advisor.thread_id}); wait for its report before submitting a new ${epicReview ? "report" : "plan"}.`);
-        case "delivered": throw new Error(`chief_report was not saved: epic revision ${threadId} already delivered; its result stands. Chief completes it.`);
-        case "decided": throw new Error(`chief_report was not saved: epic ${threadId} already has its review outcome (${refusal.outcome}); its result stands. Chief completes it, or revises it with chief_plan revises.`);
-      }
+      const refusal = guarded ? planReview.reportRefusal(threadId) : null;
+      if (refusal) throw new Error(`chief_report was not saved: plan ${threadId} is in its one advisor review (${refusal.advisor.thread_id}); wait for its report before submitting a new plan.`);
     };
     advisorBusy();
-    if (guarded && planAdmissions.has(threadId)) throw new Error(`chief_report was not saved: an advisor review of ${kind} ${threadId} is starting; wait for its report before submitting a new ${epicReview ? "report" : "plan"}.`);
+    if (guarded && planAdmissions.has(threadId)) throw new Error(`chief_report was not saved: an advisor review of plan ${threadId} is starting; wait for its report before submitting a new plan.`);
     if (guarded) planAdmissions.add(threadId);
     try {
     const planWaves = plannerReady && planInput ? await writePlan(threadId, row.project_id, planInput) : null;
@@ -614,7 +604,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const preview = reviewerVerdict && !!verdictPath && !!params.result;
     const waveLines = plannerReady && planWaves ? planWaves.map((wave, index) => `Wave ${index + 1} of ${planWaves.length}: ${wave.path}`) : [];
     // Optional enrichment: the state, seq and pending alert are already committed above.
-    const stamp = row.role === "researcher" || row.role === "planner" ? await reportStamp(threadId) : null;
+    const stamp = row.role === "architect" || row.role === "planner" ? await reportStamp(threadId) : null;
     const layout = reportAlert({ role: row.role, title: row.title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp, lessonId });
     // Long-or-clipped is decided from this first pass; the pass that follows only adds the pointer.
     const first = layout(null);

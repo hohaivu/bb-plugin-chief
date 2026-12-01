@@ -1,6 +1,6 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { researchSettingsPatchSchema, researchSettingsSchema } from "./research/research";
+import { researchSettingsPatchSchema, researchSettingsSchema } from "./architect/architect";
 import { modelRoleSchema, roleSchema, workerKindSchema } from "./core/roles";
 import { managedThreadSchema, modelConfigurationSchema, modelSelectionSchema } from "./types";
 

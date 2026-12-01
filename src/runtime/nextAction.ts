@@ -9,7 +9,7 @@ import { BUSY_STATUSES, MAX_NUDGE_LENGTH } from "./constants";
 import { bounded } from "./exec";
 import { forgeEnv, prHead } from "../forge/forge";
 import type { Ctx } from "./context";
-import { researcherNextLine } from "../research/research";
+import { architectNextLine } from "../architect/architect";
 
 const REVIEW_IDLE_WAIT_MS = 60_000;
 
@@ -178,32 +178,13 @@ export function createNextAction(ctx: Ctx) {
   /** Why a planner's waves may not be forge-initialised or delegated yet, naming the one next call; null when they may. */
   function planReviewRefusal(planner: ManagedRow): string | null {
     const P = planner.thread_id;
-    const { epic, closed, review } = planReview.status(planner);
-    if (closed) return `Epic ${P} is complete: its review outcome stands. Do not consult, revise, continue or complete it again.`;
-    if (review.kind === "inReview") return `${epic ? "Epic" : "Plan"} ${P} is in its one advisor review (${review.advisor.thread_id}): wait for ${review.advisor.thread_id}'s report${epic ? "." : " before chief_forge_init or chief_delegate."}`;
+    const { review } = planReview.status(planner);
+    if (review.kind === "inReview") return `Plan ${P} is in its one advisor review (${review.advisor.thread_id}): wait for ${review.advisor.thread_id}'s report before chief_forge_init or chief_delegate.`;
     if (review.kind !== "changes") return null;
     const { by, busy } = review;
-    if (epic) {
-      if (by) return `Epic ${P} was revised by ${by.thread_id}: tell the user ${by.thread_id}'s epic link (bb chief inspect ${by.thread_id}), then ${by.state === "complete" ? "" : `chief_complete (threadId: ${by.thread_id}) and `}chief_complete (threadId: ${P}). Delegate nothing.`;
-      if (busy) return `Epic ${P} is being revised by ${busy.thread_id}: wait for ${busy.thread_id}'s ready alert.`;
-      return `The advisor requested changes to epic ${P}: chief_plan (revises: ${P}, title, mission: revise per the advisor) — the plugin attaches the planner's report and the advice; it gets no second review. Delegate nothing.`;
-    }
     if (review.delivered && by) return `Plan ${P} was revised by ${by.thread_id}: delegate ${by.thread_id}'s waves instead.`;
     if (busy) return `Plan ${P} is being revised by ${busy.thread_id}: wait for ${busy.thread_id}'s ready alert, then delegate ${busy.thread_id}'s waves.`;
     return `The advisor requested changes to plan ${P}: chief_plan (revises: ${P}, title, mission: revise per the advisor) — the plugin attaches the plan files and the advice; delegate the revision's waves when its ready alert arrives; it gets no second review.`;
-  }
-
-  /** A ready epic planner's call once planReviewRefusal passed: consult once, then tell the user and complete. Never a forge-init or delegate line: an epic has no waves. */
-  function epicPlannerAction(row: ManagedRow): string | null {
-    const P = row.thread_id;
-    const link = `the epic link from its result (bb chief inspect ${P})`;
-    const never = "Do not chief_forge_init or chief_delegate: a slice becomes a task plan only on a new order.";
-    const { revises, review } = planReview.status(row);
-    if (revises) {
-      return `Epic revision ${P} is ready; it gets no review. Tell the user ${link}, then chief_complete (threadId: ${P}) and chief_complete (threadId: ${revises}). ${never}`;
-    }
-    if (review.kind === "approved") return `The epic is approved. Tell the user ${link}, then chief_complete (threadId: ${P}). ${never}`;
-    return `Epic ${P} is ready. Run chief_consult (planThreadId: ${P}) once for the advisor's second opinion, then tell the user ${link}. ${never}`;
   }
 
   const missingReportLine = (row: ManagedRow) => `Finished its turn without a chief_report. Inspect it with chief_inspect (threadId: ${row.thread_id}), then chief_continue it asking for its chief_report, or decide yourself.`;
@@ -213,8 +194,7 @@ export function createNextAction(ctx: Ctx) {
     if (!planReview.hasPlan(P)) return null;
     const refusal = planReviewRefusal(P);
     if (refusal) return refusal;
-    if (planReview.status(P).review.kind === "unadvised") return `The advisor review of ${P.plan_epic ? "epic" : "plan"} ${P.thread_id} did not report: chief_consult (planThreadId: ${P.thread_id}) again, or escalate to the user.`;
-    if (P.plan_epic) return epicPlannerAction(P);
+    if (planReview.status(P).review.kind === "unadvised") return `The advisor review of plan ${P.thread_id} did not report: chief_consult (planThreadId: ${P.thread_id}) again, or escalate to the user.`;
     const waves = planWavesFor(P.thread_id);
     const { heads, undelegated, waiting } = schedule.undelegatedHeads(P.thread_id, waves);
     const waitingLine = waiting.length ? ` Waves ${waiting.join(", ")} are stacked and start once their parent wave is ready.` : "";
@@ -277,8 +257,8 @@ export function createNextAction(ctx: Ctx) {
       }
       if (onSpecChain(row)) return `Blocked: ${clip(row.blocker ?? "", 200)} — decide or escalate to the user. ${inPlaceLine(row)} ${specRoutes(row)}`;
     }
-    if (row.role === "researcher") {
-      const line = researcherNextLine(row, ctx.state.plannerActive);
+    if (row.role === "architect") {
+      const line = architectNextLine(row, ctx.state.plannerActive);
       if (line) return line;
     }
     if (row.state === "blocked") return `${blockedLine(row)}${row.role === "worker" ? ` ${inPlaceLine(row)}` : ""}`;

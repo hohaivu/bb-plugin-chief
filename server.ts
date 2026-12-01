@@ -41,7 +41,7 @@ import { registerEscalateTool } from "./src/tools/escalate";
 import { registerSyncTool } from "./src/tools/sync";
 import { registerReportTool } from "./src/tools/report";
 import { registerLogTool } from "./src/tools/log";
-import { registerResearchTool } from "./src/tools/research";
+import { registerArchitectTool } from "./src/tools/architect";
 import { registerHost } from "./src/runtime/host";
 import { registerCli } from "./src/runtime/cli";
 import type { FailEntry, ManagedRow, ManagedThread, ModelConfiguration, ModelSelection, ReportFinding, ReportParams } from "./src/types";
@@ -93,7 +93,7 @@ export default async function plugin(bb: BbPluginApi) {
   registerSyncTool(ctx);
   registerReportTool(ctx);
   registerLogTool(ctx);
-  registerResearchTool(ctx);
+  registerArchitectTool(ctx);
   ctx.bb.background.schedule("retro", "*/10 * * * *", async () => { await ctx.retroTick(Date.now()); });
   ctx.bb.background.schedule("daily-report", "0 8 * * *", async () => { await runDailyReport(ctx); });
   // BB starts services only after the previous generation is disposed, so the replay sees its late rows and its finalizer cannot delete them.
@@ -117,7 +117,7 @@ export default async function plugin(bb: BbPluginApi) {
   store.reload();
   await ctx.state.sweeping;
   await ctx.plannerEnabled().catch((error) => ctx.bb.log.warn(`Could not read the planner setting: ${String(error)}`));
-  await ctx.researchSettings().catch((error) => ctx.bb.log.warn(`Could not read the researcher settings: ${String(error)}`));
+  await ctx.researchSettings().catch((error) => ctx.bb.log.warn(`Could not read the Architect settings: ${String(error)}`));
   const initial = await settings.get();
   ctx.state.cleanupActive = initial.cleanupApproved;
   if (initial.autoSpawn && initial.chiefProject) {

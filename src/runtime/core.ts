@@ -46,8 +46,8 @@ export function createCore(ctx: Ctx) {
     },
     researchEnabled: {
       type: "boolean",
-      label: "Researcher",
-      description: "Lets Chief start read-only researcher threads (chief_research). A researcher may spawn read-only helper threads.",
+      label: "Architect",
+      description: "Lets Chief start read-only architect threads (chief_architect). An architect may spawn read-only helper threads.",
       default: true,
     },
     autoSpawn: {

@@ -491,8 +491,8 @@ export function createRetro(ctx: Ctx) {
     try {
       const live = await bb.sdk.threads.get({ threadId: chiefId });
       const hostId = live.environmentId ? await ctx.environmentHostId(live.environmentId) : null;
-      // Judging is log reading against a fixed rubric: the cheap helper pick first, then the Researcher pick.
-      for (const role of ["research-helper", "researcher"] as const) {
+      // Judging is log reading against a fixed rubric: the cheap helper pick first, then the Architect pick.
+      for (const role of ["research-helper", "architect"] as const) {
         const stored = hostId ? ctx.readRoleModel(hostId, role) : null;
         const usable = stored && hostId ? await ctx.usableSelection(hostId, stored, ctx.catalogReader(hostId)) : null;
         if (usable) return { provider: usable.providerId, model: usable.model, reasoningLevel: usable.reasoningLevel };

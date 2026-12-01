@@ -3,7 +3,7 @@ import { type PluginAgentConfigurationContext } from "@get-bb/plugin-sdk";
 import { approvePlan, completeWorker, configurationContext, delegate, disposeAll, planTwoWaves, setup, start, status } from "./harness";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
-import { researchLine, type ResearchSettings } from "../src/research/research";
+import { architectLine, type ResearchSettings } from "../src/architect/architect";
 import { CHIEF_HOST_ORDER, toolConfigFixture } from "./toolConfigFixture";
 
 provideSdk(sdkTesting);
@@ -68,7 +68,7 @@ describe("tool-call stability", () => {
           const cue = lines.flatMap((line, index) => off.includes(line) || changed.includes(line.slice(0, 12)) ? [] : [index]);
           expect(cue.length, entry.key).toBeGreaterThan(0);
           // The research module's own line (its text is the module's, not pinned here) is part of the cue.
-          expect(cue.map((index) => lines[index]), entry.key).toContain(researchLine("chief", { enabled: true } as ResearchSettings));
+          expect(cue.map((index) => lines[index]), entry.key).toContain(architectLine("chief", { enabled: true } as ResearchSettings));
           for (const index of cue) {
             expect(lines[index], entry.key).toContain("chief_research");
             expect(index, entry.key).toBeGreaterThan(at);

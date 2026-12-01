@@ -45,7 +45,7 @@ export const modelConfigurationSchema = z.object({
       "spec-writer": modelSelectionSchema.nullable(),
       reviewer: modelSelectionSchema.nullable(),
       advisor: modelSelectionSchema.nullable(),
-      researcher: modelSelectionSchema.nullable(),
+      architect: modelSelectionSchema.nullable(),
       "research-helper": modelSelectionSchema.nullable(),
     }),
     /** Roles whose stored pick this machine can no longer serve, so spawns use BB's default. */
@@ -154,7 +154,7 @@ export const reportParams = z.object({
   recommendation: z.string().trim().optional().describe(`Required when state is blocked, at most ${REPORT_TEXT_MAX.toLocaleString("en-US")} characters: recommended decision or next action.`),
   fails: failsParam,
   findings: findingsParam,
-  waitingOnUser: z.boolean().optional().describe("Design researcher only, state active or blocked: true while design questions wait on the user."),
+  waitingOnUser: z.boolean().optional().describe("Architect only, state active or blocked: true while its questions wait on the user."),
 });
 
 export type ReportParams = z.infer<typeof reportParams>;
@@ -243,16 +243,12 @@ export interface ManagedRow {
   coordinator_thread_id: string | null;
   /** Worker row only: 1/0 for planning on/off at delegation; null for rows from before the column. */
   planner_on: number | null;
-  /** Researcher row: 1 for design mode; NULL or 0 is light. */
-  research_design: number | null;
   research_thread_id: string | null;
-  /** Planner row: the bound researcher ready report's report_seq. */
+  /** Planner row: the bound architect ready report's report_seq. */
   research_report_seq: number | null;
-  /** Planner row: 1 for an epic planner (no plan, no waves); NULL or 0 is a task planner. */
-  plan_epic: number | null;
   /** legacy column: never written or read. */
   evidence_only: number | null;
-  /** Design researcher: 1 while its design questions wait on the user. */
+  /** Architect: 1 while its design questions wait on the user. */
   waiting_on_user: number;
   /** Worker or reviewer row: JSON FailEntry[] (oldest first, at most 12) its reports ruled out, or null. */
   fails: string | null;

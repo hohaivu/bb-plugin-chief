@@ -1,4 +1,4 @@
-import { researchLine } from "../research/research";
+import { architectLine } from "../architect/architect";
 import { type ModelRole, modelRoleSchema, workerKindSchema } from "../core/roles";
 import { rpcContract } from "../rpcContract";
 import { clip } from "../core/text";
@@ -20,11 +20,11 @@ const chiefCoreRules = (child: string, research: boolean) => `# Chief core rules
 /** Planning is on by default: the plugin persists the planner's wave schedule and
  * names the exact next call, so Chief relays it without reading the plan itself. */
 const PLANNER_CHIEF_INSTRUCTIONS = (research: boolean) =>
-  `Planning is on. Use chief_plan first for every feature, multi-file change or unsettled task, even a well-specified issue. Order: ${research ? "chief_research (design: true; skipped only with chief_plan undesignedReason: your reason) → the user approves the design in the researcher thread → chief_plan (researchThreadId; no user plan review)" : "chief_plan"} (skipped only with unplannedReason: your reason) → chief_forge_init (planThreadId and wave, so the plan travels in the pull request body) → chief_delegate. A plan chain shares one branch, PR and worktree: chief_forge_init its head wave only; each later wave is chief_delegate replaces: its latest worker. A plan with spec: true waves gets one Spec Writer: a fresh chief_delegate (kind: spec-writer) in its own side worktree once every wave is ready, as the ready alert names it. On the planner's ready alert, delegate every wave it lists at once, one chief_delegate per wave in the same turn, without user sign-off. When the user asks for an epic, pass epic: true: the planner plans the whole epic as issues and implements nothing, and on its approved review you tell the user the link and complete it; never delegate an epic's slices without a new order.`;
+  `Planning is on. Use chief_plan first for every feature, multi-file change or unsettled task, even a well-specified issue. Order: ${research ? "chief_architect (skipped only with chief_plan undesignedReason: your reason) → when it chose a Design, the user approves it in the Architect thread → chief_plan (architectThreadId; no user plan review)" : "chief_plan"} (skipped only with unplannedReason: your reason) → chief_forge_init (planThreadId and wave, so the plan travels in the pull request body) → chief_delegate. A plan chain shares one branch, PR and worktree: chief_forge_init its head wave only; each later wave is chief_delegate replaces: its latest worker. A plan with spec: true waves gets one Spec Writer: a fresh chief_delegate (kind: spec-writer) in its own side worktree once every wave is ready, as the ready alert names it. On the planner's ready alert, delegate every wave it lists at once, one chief_delegate per wave in the same turn, without user sign-off.`;
 
-/** Chief-only cue for when to reach for chief_research; sent while research is on. */
+/** Chief-only cue for when to reach for chief_architect; sent while research is on. */
 function researchChiefInstructions(planning: boolean) {
-  return `chief_research is optional. For features and multi-file work, call it before ${planning ? "chief_plan" : "chief_delegate"} with design: true and the ticket as \`question\`; design: false checks evidence. While a design waits on the user, tell them once, then stay quiet. On a partial or failed report, never rerun: ${planning ? "give the open question to chief_plan with undesignedReason" : "decide the open question or ask the owner (Need you)"}, or the doubtful evidence to chief_review.`;
+  return `chief_architect is optional. For features, multi-file work and evidence checks, call it before ${planning ? "chief_plan" : "chief_delegate"} with the ticket as \`question\`; the Architect decides whether a design or an answer fits. While it waits on the user, tell them once, then stay quiet. On a partial or failed report, never rerun: ${planning ? "give the open question to chief_plan with undesignedReason" : "decide the open question or ask the owner (Need you)"}, or the doubtful evidence to chief_review.`;
 }
 
 /** chief_roster's Pending block is the canonical work list; keep Chief calling it
@@ -72,7 +72,7 @@ export function registerHost(ctx: Ctx) {
     const role = row?.role ?? (seeded?.success ? seeded.data.role : undefined);
     if (!role) return { tools: [], skills: [] };
     const rules = ctx.state.rulesCache.get(context.project.id) ?? BUILT_IN_RULES;
-    const research = researchLine(role, ctx.state.researchActive);
+    const research = architectLine(role, ctx.state.researchActive);
     const claudeCode = context.provider.id === "claude-code";
     // The newest 10 accepted lessons, shown oldest first; proposed and retired ones reach no prompt. better-sqlite3 is synchronous, so configure stays so.
     const newestLessons = (roleClause: string) => (db.prepare(`SELECT text FROM chief_lessons WHERE project_id=? AND status='accepted' AND ${roleClause} ORDER BY at DESC, id DESC LIMIT 10`).all(context.project.id) as { text: string }[]).reverse();
@@ -85,7 +85,7 @@ export function registerHost(ctx: Ctx) {
         ...(ctx.state.plannerActive ? ["chief_plan"] : []),
         "chief_consult", "chief_spawn",
         "chief_forge_init", "chief_delegate", "chief_roster", "chief_inspect", "chief_continue", "chief_stop", "chief_review", "chief_complete", "chief_owner_approval", "chief_skip_specs", "chief_escalate", "chief_sync",
-        ...(research ? ["chief_research"] : []),
+        ...(research ? ["chief_architect"] : []),
         // A child Chief is already supervised: it may not upgrade itself. chief_attach is listed here too because BB applies tools only when a session is built: a Chief upgraded by chief_coordinate could not attach until a restart. Its handler refuses a non-Coordinator.
         ...(child ? [] : ["chief_coordinate", "chief_attach"]),
       ];
@@ -106,7 +106,7 @@ export function registerHost(ctx: Ctx) {
             ...(ctx.state.plannerActive ? ["", PLANNER_CHIEF_INSTRUCTIONS(Boolean(research))] : []),
             ...(research ? ["", research, researchChiefInstructions(ctx.state.plannerActive)] : []),
             "",
-            chiefCoreRules(`${ctx.state.plannerActive ? "chief_plan, " : ""}chief_review${research ? ", chief_research" : ""}`, Boolean(research)),
+            chiefCoreRules(`${ctx.state.plannerActive ? "chief_plan, " : ""}chief_review${research ? ", chief_architect" : ""}`, Boolean(research)),
             "",
             chiefProcedure(ctx.state.plannerActive),
             "",
@@ -165,7 +165,7 @@ export function registerHost(ctx: Ctx) {
           "spec-writer": ctx.readRoleModel(host.id, "spec-writer"),
           reviewer: ctx.readRoleModel(host.id, "reviewer"),
           advisor: ctx.readRoleModel(host.id, "advisor"),
-          researcher: ctx.readRoleModel(host.id, "researcher"),
+          architect: ctx.readRoleModel(host.id, "architect"),
           "research-helper": ctx.readRoleModel(host.id, "research-helper"),
         };
         // A connected machine can answer for its own picks, so say which ones it

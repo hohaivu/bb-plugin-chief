@@ -1,5 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import type { ResearchSettings } from "../research/research";
+import type { ResearchSettings } from "../architect/architect";
 import type { createCore } from "./core";
 import type { createSweep } from "./sweep";
 import type { createSettingsRuntime } from "./settings";
@@ -28,7 +28,7 @@ export interface State {
   plannerActive: boolean;
   // The cleanupApproved setting, cached so chief_complete never reads settings: false until the first read, which fails closed.
   cleanupActive: boolean;
-  // ponytail: cached for wave 2's synchronous configure(); the chief_research gate reads live settings.
+  // ponytail: cached for wave 2's synchronous configure(); the chief_architect gate reads live settings.
   researchActive: ResearchSettings | null;
   rulesCache: Map<string, string>;
   alertDeliveries: Map<string, Promise<boolean>>;
@@ -241,7 +241,7 @@ export interface Ctx {
   lastProviderError: ReturnType<typeof createInspect>["lastProviderError"];
   noteCooldown: ReturnType<typeof createInspect>["noteCooldown"];
   recordedCommands: ReturnType<typeof createInspect>["recordedCommands"];
-  research: ReturnType<typeof createResearchWiring>["research"];
+  architect: ReturnType<typeof createResearchWiring>["architect"];
   runWorkflowCli: ReturnType<typeof createResearchWiring>["runWorkflowCli"];
   retroTick: ReturnType<typeof createRetro>["retroTick"];
   collectRetroBundle: ReturnType<typeof createRetro>["collectRetroBundle"];

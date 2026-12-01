@@ -362,12 +362,10 @@ export type PlannerBriefInput = {
   title: string; chiefThreadId: string; mission: string; context?: string;
   /** An open branch the planner's worktree is based on; chain heads of its plan stack on it. */
   branch?: string;
-  /** The user-approved design snapshots (chief_plan researchThreadId, or inherited by a revision). */
-  design?: { researcherThreadId: string; designPath: string; factsPath: string };
+  /** The user-approved design snapshots (chief_plan architectThreadId, or inherited by a revision). */
+  design?: { architectThreadId: string; designPath: string; factsPath: string };
   /** Why this plan skipped the design discussion. */
   undesignedReason?: string;
-  /** chief_plan epic (or inherited by a revision): plan the whole epic as issues and implement nothing. */
-  epic: boolean;
   /** Set for chief_plan revises: the plan its one advisor review sent back, and that advice. */
   revision?: {
     plannerThreadId: string;
@@ -377,22 +375,19 @@ export type PlannerBriefInput = {
     advisorSummary: string | null;
     blocker?: string | null;
     recommendation?: string | null;
-    /** An epic planner has no plan files: its ready result stands in for them (the report path is in planPaths). */
-    epicResult?: string | null;
   };
 };
 
 /** A planner's prompt: the problem and the plan contract. */
 export function plannerBrief(input: PlannerBriefInput): string {
-  const { title, chiefThreadId, mission, context, revision, branch, design, undesignedReason, epic } = input;
+  const { title, chiefThreadId, mission, context, revision, branch, design, undesignedReason } = input;
   const contextLines = [...(context ? [context] : []), ...(undesignedReason ? [`Design discussion skipped: ${undesignedReason}`] : [])];
   return [
     `You are the managed planner for “${title}”. Report to Chief thread ${chiefThreadId}.`,
-    `Mode: ${epic ? "epic" : "task"}`,
     ...(branch ? [branchLine(branch), `Chain heads of this plan stack on ${branch}: chief_forge_init bases their branches and pull requests on it.`] : []),
     ...(design ? [
       "", "## Approved design",
-      `The user approved this design in researcher ${design.researcherThreadId}. It is your brief; the title and mission only route the task. Read the design and the fact report in full. Its resolved decisions are settled: do not reopen them. Follow its patterns. Every wave that depends on a fact under the fact report's \`## Unconfirmed\` gets a \`## Depends on unconfirmed facts\` heading naming each fact.`,
+      `The user approved this design in Architect ${design.architectThreadId}. It is your brief; the title and mission only route the task. Read the design and the fact report in full. Its resolved decisions are settled: do not reopen them. Follow its patterns. Every wave that depends on a fact under the fact report's \`## Unconfirmed\` gets a \`## Depends on unconfirmed facts\` heading naming each fact.`,
       `- Design: ${design.designPath}`,
       `- Fact report: ${design.factsPath}`,
     ] : []),
@@ -400,9 +395,8 @@ export function plannerBrief(input: PlannerBriefInput): string {
     ...(contextLines.length ? ["", "## Context", ...contextLines] : []),
     ...(revision ? [
       "", "## Plan to revise",
-      `Planner ${revision.plannerThreadId} wrote this ${epic ? "epic" : "plan"} and its one advisor review (${revision.advisorThreadId}) sent it back. Read every ${epic ? "file below and the epic issue or target it names" : "plan file"} and the advisor's report in full:`,
+      `Planner ${revision.plannerThreadId} wrote this plan and its one advisor review (${revision.advisorThreadId}) sent it back. Read every plan file and the advisor's report in full:`,
       ...revision.planPaths.map((path) => `- ${path}`),
-      ...(revision.epicResult ? [`Epic result: ${revision.epicResult}`] : []),
       ...(revision.advisorReportPath ? [`- Advisor report: ${revision.advisorReportPath}`] : []),
       ...(revision.advisorSummary && !revision.advisorReportPath ? [`Advisor summary: ${revision.advisorSummary}`] : []),
       ...(revision.blocker ? [`The advisor reported blocked: ${revision.blocker}`, `Its recommendation: ${revision.recommendation ?? ""}`] : []),
@@ -410,23 +404,8 @@ export function plannerBrief(input: PlannerBriefInput): string {
       "- List each finding you reject under a `## Disputed findings` heading, with your evidence.",
       "- If the advisor named a decision, resolve it from the context above, or report blocked with it.",
     ] : []),
-    ...(epic ? [
-      "", "## Epic mode",
-      "- Plan the full epic and implement nothing: no code, branch, worktree or worker.",
-      ...(revision ? [
-        "- The target is the one the epic result above names. Update that issue and its slice issues (or that file) in place, and return the same target in `result`. Create no new epic issue and never switch to GitHub for a file target.",
-        "- The epic is vertical thin slices. Each slice runs end to end and has a demo or E2E checkpoint. Each slice becomes its own task plan later.",
-        "- Edit with `gh issue edit`; add a missing slice with `gh issue create` and link it to that epic. If a call fails, fall back to a `Blocked by #n` line or a task list in the epic body, and say so in `result`.",
-      ] : [
-        "- The default target is one GitHub epic issue with a sub-issue per slice and native blocking between them. Context may name another target (for example a Markdown file): write it and never commit it.",
-        "- The epic is vertical thin slices. Each slice runs end to end and has a demo or E2E checkpoint. Each slice becomes its own task plan later.",
-        "- Create the issues with `gh issue create`. Link a slice: `gh api repos/{owner}/{repo}/issues/{n}/sub_issues -F sub_issue_id=<issue id>`. Block a slice: `gh api repos/{owner}/{repo}/issues/{n}/dependencies/blocked_by -F issue_id=<issue id>`. If a call fails, fall back to a `Blocked by #n` line or a task list in the epic body, and say so in `result`.",
-      ]),
-      "- Report ready with no `plan`. Put the epic issue URL (or the target path) in `result`.",
-    ] : [
-      "", "## Working contract",
-      `- Split the work into at most ${MAX_WAVES} waves.`,
-    ]),
+    "", "## Working contract",
+    `- Split the work into at most ${MAX_WAVES} waves.`,
   ].join("\n");
 }
 
@@ -438,7 +417,7 @@ export type AdvisorBriefInput = {
   /** An open branch the plan consult's worktree is based on. */
   branch?: string;
   /** The plan under review (chief_consult planThreadId): the planner, its plan files, result and report. */
-  plan: { plannerThreadId: string; paths: string[]; summary: string | null; reportPath: string | null; epic?: boolean };
+  plan: { plannerThreadId: string; paths: string[]; summary: string | null; reportPath: string | null };
 };
 
 /** A plan advisor's prompt: the question, the plan files and the plan-review checklist. */
@@ -451,20 +430,6 @@ export function advisorBrief(input: AdvisorBriefInput): string {
     "", "## Question", mission,
     ...(context ? ["", "## Context", context] : []),
   ];
-  if (plan.epic) return [
-    ...head,
-    "", "## Epic to review",
-    `Planner ${plan.plannerThreadId} planned this epic and implemented nothing. Its ready result names the epic issue (or another target): read the epic and every sub-issue in full.`,
-    `Planner report: ${plan.reportPath ?? `bb chief inspect ${plan.plannerThreadId}`}`,
-    ...(plan.summary ? [`Planner result: ${plan.summary}`] : []),
-    "", "## Epic-review checklist",
-    "- Slices are vertical thin slices, each end to end, not horizontal layers.",
-    "- Each slice has a demo or E2E checkpoint.",
-    "- The sub-issues together finish the epic: nothing missing, nothing outside the mission.",
-    "- Blocking between sub-issues is correct and acyclic.",
-    "- Nothing was implemented: no code, branch or pull request.",
-    "- One review round only: report approve, or changes with each blocking finding.",
-  ].join("\n");
   return [
     ...head,
     "", "## Plan to review",
