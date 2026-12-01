@@ -13,7 +13,12 @@ export function parseEpic(text: string): Epic | { errors: string[] } {
   let current: string[] | undefined;
   for (const line of lines) {
     const heading = line.match(/^## (.+)$/);
-    if (heading) sections.set(heading[1]!.trim().toLowerCase(), current = []);
+    if (heading) {
+      const name = heading[1]!.trim().toLowerCase();
+      // A second copy would replace the first and silently drop its content.
+      if (sections.has(name) && ["summary", "decisions", "slices"].includes(name)) errors.push(`Section \`## ${heading[1]!.trim()}\` appears more than once.`);
+      sections.set(name, current = []);
+    }
     else current?.push(line);
   }
   const section = (name: string) => (sections.get(name) ?? []).join("\n").trim();

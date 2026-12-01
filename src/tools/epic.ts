@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { clip } from "../core/text";
-import { epicScript, originUrl, runForgeScript, scriptFallback } from "../forge/forge";
+import { epicScript, githubRepo, originUrl, runForgeScript, scriptFallback } from "../forge/forge";
 import type { Ctx } from "../runtime/context";
 import { isEpicArchitect } from "../architect/epic";
 
@@ -26,7 +26,7 @@ export function registerEpicTool(ctx: Ctx) {
       const cwd = await ctx.projectPath(caller.project_id);
       if (cwd) {
         const remote = await originUrl(cwd);
-        if (!remote.includes("github")) {
+        if (!githubRepo(remote)) {
           throw new Error(`chief_epic creates GitHub issues only, and this project's origin is ${remote ? "not GitHub" : "unknown"}. The approved epic.md stays the epic record: give the user its path.`);
         }
       }

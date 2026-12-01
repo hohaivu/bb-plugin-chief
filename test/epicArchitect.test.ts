@@ -30,6 +30,7 @@ describe("parseEpic", () => {
     ["bad heading", epicOf("### Store\nDemo: d\n")],
     ["no demo", epicOf(slice("S1", "none", ""))],
     ["duplicate id", epicOf(slice("S1", "none") + slice("S1", "none"))],
+    ["duplicate id split across two Slices sections", epicOf(slice("S1", "none")) + "## Slices\n" + slice("S1", "none")],
     ["unknown blocker", epicOf(slice("S1", "S9"))],
     ["cycle", epicOf(slice("S1", "S2") + slice("S2", "S1"))],
   ])("refuses %s", (_name, text) => {
@@ -77,6 +78,16 @@ describe("epic Architect", () => {
     const spawn = plain.spawned.find((s) => s.pluginMetadata?.role === "architect")!;
     expect(spawn.prompt).not.toContain("## epic.md template");
     expect(String(spawn.title)).not.toMatch(/^Epic · /);
+  });
+
+  // Contract: a blocked epic discussion sends Chief to epic.md, the file its fallback round is written to.
+  test("a blocked epic waiting report points Chief at epic.md", async () => {
+    const { state, chief, architect } = await epicArchitect();
+    const path = epicFile(state, architect);
+    await report(state, architect, { state: "blocked", blocker: `Design questions (round 1): ${path}\nQ1 ...`, recommendation: `Recommended answers: ${path} ## Open questions`, waitingOnUser: true, result: "x" });
+    const alert = state.sent.filter((message) => message.threadId === chief).map((message) => message.input[0].text as string).at(-1)!;
+    expect(alert).toContain("epic.md named on its blocker");
+    expect(alert).not.toContain("design.md");
   });
 
   // Contract: one advisor round gates the ready report: ready before the advisor is refused; after its verdict it is accepted.

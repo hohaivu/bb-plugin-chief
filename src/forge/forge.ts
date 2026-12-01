@@ -300,8 +300,17 @@ export async function prMerged(pullRequest: string, cwd: string | null, signal?:
   return null;
 }
 
-/** chief_epic's script: one GitHub epic issue, one sub-issue per slice, then the sub-issue and blocked_by links. Every issue is reused by exact
- * title and an "already linked" API error is ignored, so a rerun creates nothing new. Every value is sanitized and quoted here. */
+/** A GitHub origin URL: https (optionally with user info), scp-style or ssh; group 4 is owner/repo with any `.git`. Shared by githubRepo and epicScript's shell check. */
+const GITHUB_REMOTE = "^(https://([^@/]+@)?github\\.com/|(ssh://)?git@github\\.com[:/])([^/]+/[^/]+)$";
+
+/** The owner/repo of a GitHub origin URL, else null: the host is checked, never a substring of the URL. */
+export function githubRepo(remote: string) {
+  return new RegExp(GITHUB_REMOTE).exec(remote.trim().replace(/\/$/, ""))?.[4]?.replace(/\.git$/, "") ?? null;
+}
+
+/** chief_epic's script: one GitHub epic issue, one sub-issue per slice, then the sub-issue and blocked_by links, all on origin's repository.
+ * An issue is reused by exact title after one complete, paginated scan of the repository's issues; a failed scan fails the script before any create.
+ * A failed link write passes only when GitHub lists that link as present. So a rerun creates nothing new. Every value is sanitized and quoted here. */
 export function epicScript(epic: Epic) {
   const oneLine = (text: string) => sanitizeForge(text).replace(/\s+/g, " ").trim();
   const epicTitle = oneLine(epic.title);
@@ -309,24 +318,36 @@ export function epicScript(epic: Epic) {
   return [
     "set -u",
     "command -v gh >/dev/null 2>&1 || { echo 'gh is not installed' >&2; exit 1; }",
-    "case \"$(git remote get-url origin 2>/dev/null)\" in *github*) ;; *) echo 'origin is not a GitHub repository' >&2; exit 1 ;; esac",
+    `REPO=$(git remote get-url origin 2>/dev/null | sed -E 's#/$##' | sed -nE ${quote(`s#${GITHUB_REMOTE}#\\4#p`)} | sed 's/[.]git$//')`,
+    '[ -n "$REPO" ] || { echo \'origin is not a GitHub repository\' >&2; exit 1; }',
+    "# Every issue of the repository (pull requests left out), one `number id title` line each, tab-separated.",
+    'ISSUES=$(gh api --paginate "repos/$REPO/issues?state=all&per_page=100" --jq \'.[] | select(.pull_request == null) | "\\(.number)\\t\\(.id)\\t\\(.title)"\') || { echo "could not list the issues of $REPO" >&2; exit 1; }',
+    "TAB=$(printf '\\t')",
     "# issue TITLE BODY: reuse the issue with exactly this title, else create it; sets URL, NUM and ID (the REST id the link APIs take).",
     "issue() {",
-    `  URL=${ghIssueByTitle('"$1"')}`,
-    "  if [ -z \"$URL\" ]; then URL=$(gh issue create --title \"$1\" --body \"$2\" | grep -o 'https://[^ ]*' | tail -1 || true); fi",
-    "  [ -n \"$URL\" ] || { echo \"could not create issue: $1\" >&2; exit 1; }",
-    "  NUM=${URL##*/}",
-    "  ID=$(gh api \"repos/{owner}/{repo}/issues/$NUM\" --jq .id) || { echo \"could not read issue $URL\" >&2; exit 1; }",
+    '  HIT=$(printf \'%s\\n\' "$ISSUES" | T="$1" awk -F "$TAB" \'{ t = $0; sub(/^[^\\t]*\\t[^\\t]*\\t/, "", t) } t == ENVIRON["T"] { print $1 " " $2; exit }\')',
+    '  if [ -n "$HIT" ]; then NUM=${HIT% *}; ID=${HIT#* }; else',
+    '    URL=$(gh issue create -R "$REPO" --title "$1" --body "$2") || { echo "could not create issue: $1" >&2; exit 1; }',
+    "    NUM=${URL##*/}",
+    '    ID=$(gh api "repos/$REPO/issues/$NUM" --jq .id) || { echo "could not read issue $URL" >&2; exit 1; }',
+    '    ISSUES=$(printf \'%s\\n%s\\t%s\\t%s\' "$ISSUES" "$NUM" "$ID" "$1")',
+    "  fi",
+    '  URL="https://github.com/$REPO/issues/$NUM"',
+    "}",
+    "# link PATH FIELD ID: write the link, or confirm GitHub already lists it; any other outcome fails the script.",
+    "link() {",
+    '  gh api "repos/$REPO/$1" -F "$2=$3" >/dev/null 2>&1 && return',
+    '  gh api --paginate "repos/$REPO/$1" --jq \'.[].id\' 2>/dev/null | grep -qx "$3" || { echo "could not link $1 to $3" >&2; exit 1; }',
     "}",
     `issue ${quote(`Epic: ${epicTitle}`)} ${quote(sanitizeForge(["## Summary", epic.summary, "", "## Decisions", epic.decisions].join("\n")))}`,
     "EPIC_URL=$URL; EPIC_NUM=$NUM",
     ...epic.slices.flatMap((slice) => [
       `issue ${quote(`${epicTitle} — ${slice.id}: ${oneLine(slice.title)}`)} ${quote(sanitizeForge([slice.body, "", `Demo: ${slice.demo}`].join("\n")))}`,
       `${name(slice.id)}_NUM=$NUM; ${name(slice.id)}_ID=$ID`,
-      "gh api \"repos/{owner}/{repo}/issues/$EPIC_NUM/sub_issues\" -F sub_issue_id=\"$ID\" >/dev/null 2>&1 || true",
+      'link "issues/$EPIC_NUM/sub_issues" sub_issue_id "$ID"',
     ]),
     ...epic.slices.flatMap((slice) => slice.blockedBy.map((blocker) =>
-      `gh api "repos/{owner}/{repo}/issues/$${name(slice.id)}_NUM/dependencies/blocked_by" -F issue_id="$${name(blocker)}_ID" >/dev/null 2>&1 || true`)),
+      `link "issues/$${name(slice.id)}_NUM/dependencies/blocked_by" issue_id "$${name(blocker)}_ID"`)),
     "printf 'CHIEF_EPIC %s\\n' \"$EPIC_URL\"",
   ].join("\n");
 }

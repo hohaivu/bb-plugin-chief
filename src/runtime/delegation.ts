@@ -183,24 +183,31 @@ export function createDelegation(ctx: Ctx) {
         ? `Epic Architect ${architectId} already had its one advisor round (${architect.plan_review}); an epic gets one round only.`
         : `Epic Architect ${architectId} has not asked for its review: wait for its chief_report with epicReview.`);
     }
-    if (planAdmissions.has(architectId)) throw new Error(`Epic ${architectId} is already entering review.`);
-    planAdmissions.add(architectId);
-    try {
+    return launchAdvisor(params, architectId, `Epic ${architectId} is already entering review.`, architect.branch, chiefThreadId, projectId, async () => {
       const { path } = await epicSnapshot(architect, projectId, `epic-review-r${architect.report_seq}.md`);
-      const branch = params.branch ?? architect.branch ?? undefined;
+      return { epic: { architectThreadId: architectId, snapshotPath: path } };
+    });
+  }
+
+  /** The one advisor launch of chief_consult, for a plan or an epic target: admission lock, advisor spawn and the review-state commit.
+   * `target` builds the brief's plan or epic input inside the lock. */
+  async function launchAdvisor(params: z.infer<typeof consultParams>, targetId: string, busy: string, targetBranch: string | null,
+    chiefThreadId: string, projectId: string, target: () => Promise<Pick<Parameters<typeof advisorBrief>[0], "plan" | "epic">>) {
+    if (planAdmissions.has(targetId)) throw new Error(busy);
+    planAdmissions.add(targetId);
+    try {
+      const input = await target();
+      const branch = params.branch ?? targetBranch ?? undefined;
       const prepared = await ctx.managedSpawn.prepare(projectId, { role: "advisor", hostId: await ctx.projectHostId(projectId) });
       const title = `Consult · ${params.title.replace(/^Consult · /, "")}`;
-      const prompt = advisorBrief({
-        title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch,
-        epic: { architectThreadId: architectId, snapshotPath: path },
-      });
+      const prompt = advisorBrief({ title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch, ...input });
       const thread = await ctx.managedSpawn.launch(prepared,
         { projectId, environment: await readerEnvironment(projectId, branch), title, prompt },
-        { role: "advisor", chiefThreadId, planThreadId: architectId, ...(branch ? { branch } : {}) });
-      // Set after the launch: a failed launch leaves the request open.
-      store.setPlanReview(architectId, "required");
+        { role: "advisor", chiefThreadId, planThreadId: targetId, ...(branch ? { branch } : {}) });
+      // Set after the launch: a failed launch leaves the request open and no gate.
+      store.setPlanReview(targetId, "required");
       return { threadId: thread.id, title, projectId };
-    } finally { planAdmissions.delete(architectId); }
+    } finally { planAdmissions.delete(targetId); }
   }
 
   /** chief_consult planThreadId: an optional read-only advisor review of a plan, in the project's own checkout. */
@@ -217,27 +224,14 @@ export function createDelegation(ctx: Ctx) {
         default: throw new Error(`No managed planner ${plannerId} with an open plan for this Chief.`);
       }
     }
-    if (planAdmissions.has(plannerId)) throw new Error(`Plan ${plannerId} is being submitted or already entering review: retry chief_consult once its ready alert arrives.`);
-    planAdmissions.add(plannerId);
-    try {
-    const branch = params.branch ?? planner.branch ?? undefined;
-    const prepared = await ctx.managedSpawn.prepare(projectId, { role: "advisor", hostId: await ctx.projectHostId(projectId) });
-    const title = `Consult · ${params.title.replace(/^Consult · /, "")}`;
-    const prompt = advisorBrief({
-      title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch,
+    return launchAdvisor(params, plannerId, `Plan ${plannerId} is being submitted or already entering review: retry chief_consult once its ready alert arrives.`, planner.branch, chiefThreadId, projectId, async () => ({
       plan: {
         plannerThreadId: plannerId, paths: planWavesFor(plannerId).map((wave) => wave.path),
         summary: planner.result ? clip(planner.result, 1_500) : null, reportPath: planner.report_path,
       },
-    });
-    const thread = await ctx.managedSpawn.launch(prepared,
-      { projectId, environment: await readerEnvironment(projectId, branch), title, prompt },
-      { role: "advisor", chiefThreadId, planThreadId: plannerId, ...(branch ? { branch } : {}) });
-    // Set after the launch: a failed launch leaves no gate.
-    store.setPlanReview(plannerId, "required");
-    return { threadId: thread.id, title, projectId };
-    } finally { planAdmissions.delete(plannerId); }
+    }));
   }
+
   function delegate(params: z.infer<typeof delegateParams>, callerThreadId?: string | null) {
     const run = ctx.state.delegating.then(() => startWorker(params, callerThreadId));
     ctx.state.delegating = run.catch(() => undefined);

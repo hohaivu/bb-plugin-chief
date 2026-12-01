@@ -51,7 +51,9 @@ export function architectBrief(input: {
     `--title "Research helper: <part>" --prompt-file - --json <<'EOF' … EOF`,
   ].join(" ");
   const design_md = "`$BB_THREAD_STORAGE/design.md`";
-  const waiting = "chief_report state `active`, `waitingOnUser: true`, result `Design discussion: waiting on the user. Design: <absolute design.md path>`";
+  // The discussion artifact: epic mode discusses epic.md, and the waiting and fallback reports name it.
+  const doc = epicRules === undefined ? "design.md" : "epic.md";
+  const waiting = `chief_report state \`active\`, \`waitingOnUser: true\`, result \`Design discussion: waiting on the user. ${doc === "epic.md" ? "Epic" : "Design"}: <absolute ${doc} path>\``;
   return [
     `You are the managed Architect for Chief thread ${chiefThreadId}. Report to that Chief.`,
     "", "## Ticket", "With no separate ticket, this is the ticket.", question,
@@ -73,7 +75,7 @@ export function architectBrief(input: {
     "- Rounds: ask the open questions with AskUserQuestion, at most 4 questions per call, 2-4 options each; split a bigger round into sequential calls; number across the round (Q1, Q2…); put the recommended option first with a label ending ` (Recommended)`. After each round rewrite design.md in place (answers into Resolved decisions, new questions added).",
     "- Rejection: if the user rejects the whole direction, first call chief_report state `active` (no waitingOnUser) with result `Research restarted: the user rejected the design direction.`, then go back to stage 1 in this thread (new neutral questions, fresh helpers); report waiting again when the new design.md is ready.",
     `- Exit: stage 3 ends only on the user's explicit approval: the last call asks for approval and an approve option is the only exit. Then report with chief_report state ready: \`result\` within ${maxResultLength} characters, lines \`Helpers: <n>\`, \`Design: <absolute design.md path>\`, then the fact report (Unconfirmed included); \`summary\` at most 800 characters.`,
-    "- Fallback: when AskUserQuestion is not offered, or a call returns an error, a timeout or a dismissal, never proceed on your own judgment and never take silence as approval. Write the full round into design.md `## Open questions` (numbered, options, recommended answer), then report `blocked` with `waitingOnUser: true`: blocker `Design questions (round <n>): <absolute design.md path>` then at most a 300-character preview of the questions, recommendation `Recommended answers: <absolute design.md path> ## Open questions` (never the full round: design.md holds it); end your turn. The user answers in this thread; continue the same round from that answer (approval included). When you next ask through AskUserQuestion, report the waiting `active` report again.",
+    "- Fallback: when AskUserQuestion is not offered, or a call returns an error, a timeout or a dismissal, never proceed on your own judgment and never take silence as approval. Write the full round into " + doc + " `## Open questions` (numbered, options, recommended answer), then report `blocked` with `waitingOnUser: true`: blocker `Design questions (round <n>): <absolute " + doc + " path>` then at most a 300-character preview of the questions, recommendation `Recommended answers: <absolute " + doc + " path> ## Open questions` (never the full round: " + doc + " holds it); end your turn. The user answers in this thread; continue the same round from that answer (approval included). When you next ask through AskUserQuestion, report the waiting `active` report again.",
     "- When nothing usable came back from research, report blocked with the cause as blocker and your recommended next step as recommendation.",
     "- Ask the user only questions about this ticket, through AskUserQuestion or the blocked fallback above.",
     `- Answer outcome: report with chief_report state ready: \`result\` is the full report within ${maxResultLength} characters, \`summary\` at most 800 characters, and the first line of result says \`Helpers: <n>\`, then the answer, the fact report and your recommendation; no \`Design:\` line. The answer goes to Chief only.`,
@@ -95,7 +97,7 @@ export function architectNextLine(row: ManagedRow, planning: boolean): string | 
     return `Design discussion: Architect ${id} is asking the user its questions in @thread:${id}. If you have not told the user since its last report, tell them in one line that the discussion waits on them there; then end your turn. Do not poll, nudge or stop it: it has no timeout and its stall alerts are muted.`;
   }
   if (row.waiting_on_user === 1 && row.state === "blocked") {
-    return `Its questions could not be asked in its thread. Read the full round in the design.md named on its blocker's first line (the alert clips it), then call chief_escalate (threadId ${id}, request: that round verbatim with the recommended answers and @thread:${id}), write it under Need you, and ask the user to answer in that Architect thread; the Architect continues there. Do not answer them yourself.`;
+    return `Its questions could not be asked in its thread. Read the full round in the ${row.architect_mode === "epic" ? "epic.md" : "design.md"} named on its blocker's first line (the alert clips it), then call chief_escalate (threadId ${id}, request: that round verbatim with the recommended answers and @thread:${id}), write it under Need you, and ask the user to answer in that Architect thread; the Architect continues there. Do not answer them yourself.`;
   }
   if (row.architect_mode === "epic") {
     if (row.state === "ready") return `The user approved epic.md. Create the epic issues: chief_epic (architectThreadId: ${id}). Then give the user the epic link and complete the Architect ${id}.`;
