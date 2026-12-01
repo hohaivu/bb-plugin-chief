@@ -112,13 +112,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   ctx.state.pendingReady = true;
   for (const chief of store.all().filter(ctx.isActiveChief)) void ctx.unpinPendingTab(chief.thread_id);
-  try {
-    await ctx.reconcile(); // each reconciled row's reload sweeps rows absorbed before this version
-  } catch (error) {
-    ctx.bb.log.warn(`Initial reconciliation deferred: ${String(error)}`);
-  }
+  // Load must not wait on the host or on thread reads: the supervisor's first tick reconciles and sweeps right after load.
   store.reload();
-  await ctx.state.sweeping;
   await ctx.plannerEnabled().catch((error) => ctx.bb.log.warn(`Could not read the planner setting: ${String(error)}`));
   await ctx.researchSettings().catch((error) => ctx.bb.log.warn(`Could not read the Architect settings: ${String(error)}`));
   const initial = await settings.get();

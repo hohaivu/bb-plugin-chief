@@ -605,6 +605,32 @@ describe("Chief backend", () => {
     expect(state.live.get(worker.threadId)).toMatchObject({ sectionId: "sec_chief", visibility: "visible" });
   });
 
+  test("plugin load never waits on host reads; the first supervisor tick does them", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const loaded = await Promise.race([
+      setup({ onHostRead: () => held }),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 2000); }),
+    ]);
+    clearTimeout(timer);
+    release();
+    expect(loaded).not.toBeNull();
+    const state = loaded!;
+    expect(state.section()).toBeNull();
+    await state.supervisorCycle();
+    expect(state.section()?.id).toBe("sec_chief");
+  });
+
+  test("a purged thread (HTTP 404) is recorded deleted, not retried as transient", async () => {
+    const state = await setup();
+    const chief = await start(state);
+    const worker = await delegate(state, chief.threadId);
+    state.failNextGet(worker.threadId, "HTTP 404: Thread not found");
+    await state.supervisorCycle();
+    expect((await status(state)).threads.find((row) => row.threadId === worker.threadId)?.state).toBe("deleted");
+  });
+
   test("persists failed notifications and retries them before reporting delivery", async () => {
     const state = await setup();
     const chief = await start(state);

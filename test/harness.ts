@@ -84,6 +84,8 @@ export function catalogModel(model: string, reasoningEfforts = ["medium", "high"
 export async function setup(options: { /** projects.get rejects these ids, as the host does for a project that does not exist. */ missingProjects?: string[]; rules?: string; hostStatus?: string; providerAvailable?: boolean; /** providers.list rejects, as when discovery is down. */ providerListFails?: boolean; /** The plugin build under test; defaults to this checkout (the base-preservation tests pass the 95aa7df build). */ module?: typeof plugin; projectPath?: string; pluginId?: string; usageLimits?: (args: any) => unknown; system?: object;
   /** tabs.update fails this many times from the start, so a plugin start can meet it. */
   failTabsUpdates?: number;
+  /** threadSections.list and projects.fileContent await this first, as when the host daemon is not connected yet. */
+  onHostRead?: () => Promise<void>;
   /** The host accepts writes and reads under <data dir>/chief/heavy/ and <data dir>/chief/guard/ on host_1, so heavy-command slots and the command guard can be published; without it that publish fails, as for any other host_1 path. */
   heavyFiles?: boolean;
   /** Runs on the migrated database right before the plugin starts: seeds state a restart would find. */
@@ -110,7 +112,7 @@ export async function setup(options: { /** projects.get rejects these ids, as th
   let executionLookupFails = false;
   let projectDefaults: { providerId: string; model: string } | null = null;
   let projectDefaultsReads = 0;
-  let getFailures = new Map<string, number>();
+  let getFailures = new Map<string, string[]>();
   let patch = "diff --git a/totals.ts b/totals.ts\n+const total = subtotal - discount;";
   let updateFailures = new Map<string, number>();
   const live = new Map<string, any>();
@@ -144,7 +146,7 @@ export async function setup(options: { /** projects.get rejects these ids, as th
     sdk: {
       system: options.system ?? { usageLimits: async (args: any) => options.usageLimits?.(args) ?? {}, config: async () => ({ primaryHostId: "host_1" }) },
       threadSections: {
-        list: async () => section ? [section] : [],
+        list: async () => { await options.onHostRead?.(); return section ? [section] : []; },
         create: async ({ name }: { name: string }) => section = { id: "sec_chief", name, createdAt: 1, updatedAt: 1 },
       },
       projects: {
@@ -154,7 +156,7 @@ export async function setup(options: { /** projects.get rejects these ids, as th
           kind: "standard",
           ...(options.projectPath ? { sources: [{ path: options.projectPath, hostId: "host_1", isDefault: true }] } : {}),
         }),
-        fileContent: async () => { if (options.rules === undefined) throw new Error("missing"); return { content: options.rules, contentEncoding: "utf8" }; },
+        fileContent: async () => { await options.onHostRead?.(); if (options.rules === undefined) throw new Error("missing"); return { content: options.rules, contentEncoding: "utf8" }; },
         defaultExecutionOptions: async () => { projectDefaultsReads += 1; return projectDefaults; },
       },
       hosts: { get: async () => ({ id: "host_storage", threadStorageRootPath: join(storageRoot, "thread-storage") }), list: async () => [{ id: "host_1", name: "Local", status: options.hostStatus ?? "connected" }] },
@@ -252,11 +254,8 @@ export async function setup(options: { /** projects.get rejects these ids, as th
           return { hostId: "host_storage", storageRootPath: join(storageRoot, threadId) };
         },
         get: async ({ threadId }: { threadId: string }) => {
-          const failures = getFailures.get(threadId) ?? 0;
-          if (failures > 0) {
-            getFailures.set(threadId, failures - 1);
-            throw new Error("transient get");
-          }
+          const failure = getFailures.get(threadId)?.shift();
+          if (failure !== undefined) throw new Error(failure);
           const thread = live.get(threadId);
           if (!thread) throw new Error("not found");
           return thread;
@@ -337,7 +336,7 @@ export async function setup(options: { /** projects.get rejects these ids, as th
     archivedEnvs,
     archivedThreads,
     section: () => section,
-    failNextGet(threadId: string) { getFailures.set(threadId, (getFailures.get(threadId) ?? 0) + 1); },
+    failNextGet(threadId: string, message = "transient get") { getFailures.set(threadId, [...(getFailures.get(threadId) ?? []), message]); },
     failNextUpdate(threadId: string) { updateFailures.set(threadId, (updateFailures.get(threadId) ?? 0) + 1); },
     failNextSend() { sendFailures += 1; },
     /** The next threads.spawn call rejects before it creates a thread. */

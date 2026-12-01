@@ -80,6 +80,12 @@ export function createLifecycle(ctx: Ctx) {
     try {
       thread = await bb.sdk.threads.get({ threadId: row.thread_id });
     } catch (error) {
+      // shortcut: the message is the only 404 signal; upgrade when the SDK exposes a status.
+      if (/^HTTP 404\b/.test(error instanceof Error ? error.message : String(error))) {
+        if (stopped()) return false;
+        store.batch(() => store.markDeleted(row.thread_id, Date.now()), signal);
+        return true;
+      }
       bb.log.warn(`Transient thread read failure for ${row.thread_id}; will retry: ${String(error)}`);
       return false;
     }
