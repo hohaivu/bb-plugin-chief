@@ -63,6 +63,7 @@ export const TESTS_WORKER = [
   "- Never write a test that reads README, CHANGELOG, docs/, a skill or other prose file and asserts its wording.",
   "- Every test command needs a filter (no filter = full suite), e.g. `npx vitest run <file> -t \"<name>\"`, `flutter test test/x_test.dart`, `swift test --filter Module.Class`, `xcodebuild test -only-testing:Target/Class`, one Maestro `.yaml` flow.",
   "- Never change docs/, on every chain and on unplanned work: list a needed docs change under `## Docs needed` in your ready result and ready summary (the alert shows only the summary); Chief routes it to a Spec Writer. This holds even when the plan's steps say to write docs/: skip such a step and list it under `## Docs needed`.",
+  "- Your ready result has a `## Brief gaps` heading: one item per thing you had to find yourself that your brief or plan should have told you (a file, a caller, a test fixture, a build quirk, a command), each with what you found and where (file:line), or `none` under it.",
 ].join("\n");
 
 /** Designer: design waves are design-only. */
