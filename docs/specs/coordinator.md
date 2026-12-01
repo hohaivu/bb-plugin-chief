@@ -106,6 +106,12 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 - A pass calls `completeAbsorbed`. It completes a supporting row after a fresh `threads.get` shows the row live and not busy.
 - `sweep()` runs after each store reload once `pendingReady` is set, on `idle` and `failed` events, and after `reconcile()` in the supervisor loop.
 - `reconcileThread` reads the live thread. It records a deleted or archived thread. It moves the thread to the Chief section. It syncs the row state and status with the live thread.
+- A `threads.get` error whose message starts with `HTTP 404` records the row as deleted. Reason: a purged thread never returns, so the row must close. The message is the only 404 signal the SDK gives.
+- Any other `threads.get` error is transient. It writes nothing, and the next tick retries the read. Reason: the thread may still exist.
+- The `plugin` load in `server.ts` does not await reconciliation, the sweep, per-thread reads or host reads. Reason: the host is not connected at bb startup, and the `chief.md` reads pushed load past BB's 30 s load timeout.
+- Load starts work without waiting for it. `store.reload()` starts an unawaited `sweep()`. That sweep runs because `pendingReady` is set before the reload.
+- When auto-start is configured, `plugin` calls `ensureChief` without awaiting it. Its work can run while load is in progress.
+- The supervisor's first tick runs `reconcile()` and then `sweep()` after load returns, and repeats every 30 s. Reason: a read that fails at startup is retried on the next tick.
 - An unchanged row causes no write and no reload. A changed row writes through `store.syncLive`, which reloads the store and starts the sweep.
 - Each sweep pass has its own owner. A store write that the supervisor tick makes passes the tick's signal to the sweep its reload starts.
 - A pass queued only by the tick is skipped once the tick is abandoned.
