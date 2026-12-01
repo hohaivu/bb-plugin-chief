@@ -54,7 +54,7 @@ export const toolConfigFixture = async () => {
 /** The order in which the host selects a plain Chief's tools (the `tools` array of `bb.agents.configure`), pinned here as a literal: the preload line follows it, while the SDK returns the tools in registration order. */
 export const CHIEF_HOST_ORDER = [
   "chief_plan", "chief_consult", "chief_spawn", "chief_forge_init", "chief_delegate", "chief_roster", "chief_inspect", "chief_continue", "chief_stop", "chief_review",
-  "chief_complete", "chief_owner_approval", "chief_skip_specs", "chief_escalate", "chief_sync", "chief_architect", "chief_coordinate", "chief_attach",
+  "chief_complete", "chief_owner_approval", "chief_skip_specs", "chief_escalate", "chief_sync", "chief_architect", "chief_epic", "chief_coordinate", "chief_attach",
 ];
 /** The preload names a Chief row must ask for: the returned tools in the host's pinned order. Throws if the returned tools are not exactly that set, so the order is checked, not assumed from the SDK. */
 export const chiefPreloadTail = (returned: string[]) => {

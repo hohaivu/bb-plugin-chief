@@ -58,9 +58,11 @@ export const planParams = delegateShape.pick({ title: true, mission: true, conte
 }).transform(titled((v) => v.mission));
 
 export const consultParams = delegateShape.pick({ title: true, mission: true, context: true }).extend({
-  planThreadId: z.string().trim().min(1).describe("Planner whose open plan gets one advisor review before chief_forge_init or chief_delegate."),
+  planThreadId: z.string().trim().min(1).optional().describe("Planner whose open plan gets one advisor review before chief_forge_init or chief_delegate. Give this or architectThreadId, never both."),
+  architectThreadId: z.string().trim().min(1).optional().describe("Epic Architect whose epic.md gets its one advisor review (after it reports epicReview). Give this or planThreadId, never both."),
   branch: z.string().trim().min(1).max(300).optional().describe("Open branch (e.g. a stacked pull request's head) to read instead of the project default; the thread runs in a fresh worktree based on it."),
-}).transform(titled((v) => v.mission));
+}).refine((v) => !v.planThreadId !== !v.architectThreadId, { message: "Pass exactly one of planThreadId or architectThreadId." })
+  .transform(titled((v) => v.mission));
 
 /** Why a worker is completed without a matching approve; recorded in its result. */
 export const overrideSchema = z.string().trim().min(1).max(500).optional();

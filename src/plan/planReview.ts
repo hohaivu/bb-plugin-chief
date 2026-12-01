@@ -120,7 +120,8 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
    * a delivered revision is checked before an attempt so it keeps the chain when it goes busy or idle again. */
   function owner(row: Row): Chain {
     const P = row.role === "advisor" ? (row.plan_thread_id ? get(row.plan_thread_id) : undefined) : row.replaces_thread_id ? get(row.replaces_thread_id) : row;
-    if (!P || !usable(P)) return { kind: "closed", owner: null };
+    // An advisor may review an epic Architect's epic.md: that is no plan chain.
+    if (!P || !usable(P) || P.role !== "planner") return { kind: "closed", owner: null };
     const { delivered, attempt } = revisions(P.thread_id);
     if (P.state === "complete") return delivered ? { kind: "revised", owner: delivered.thread_id } : { kind: "closed", owner: null };
     if (!hasResult(P)) return { kind: "planning", owner: P.thread_id };

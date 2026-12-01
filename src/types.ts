@@ -155,6 +155,7 @@ export const reportParams = z.object({
   fails: failsParam,
   findings: findingsParam,
   waitingOnUser: z.boolean().optional().describe("Architect only, state active or blocked: true while its questions wait on the user."),
+  epicReview: z.boolean().optional().describe("Epic Architect only, state active: true when epic.md is complete and needs its one advisor review."),
 });
 
 export type ReportParams = z.infer<typeof reportParams>;
@@ -246,6 +247,7 @@ export interface ManagedRow {
   research_thread_id: string | null;
   /** Planner row: the bound architect ready report's report_seq. */
   research_report_seq: number | null;
+  architect_mode: string | null;
   /** legacy column: never written or read. */
   evidence_only: number | null;
   /** Architect: 1 while its design questions wait on the user. */

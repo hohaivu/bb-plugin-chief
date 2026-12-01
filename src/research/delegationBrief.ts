@@ -417,12 +417,14 @@ export type AdvisorBriefInput = {
   /** An open branch the plan consult's worktree is based on. */
   branch?: string;
   /** The plan under review (chief_consult planThreadId): the planner, its plan files, result and report. */
-  plan: { plannerThreadId: string; paths: string[]; summary: string | null; reportPath: string | null };
+  plan?: { plannerThreadId: string; paths: string[]; summary: string | null; reportPath: string | null };
+  /** The epic under review (chief_consult architectThreadId): the write-once epic.md snapshot. */
+  epic?: { architectThreadId: string; snapshotPath: string };
 };
 
 /** A plan advisor's prompt: the question, the plan files and the plan-review checklist. */
 export function advisorBrief(input: AdvisorBriefInput): string {
-  const { title, chiefThreadId, mission, context, plan, branch } = input;
+  const { title, chiefThreadId, mission, context, plan, epic, branch } = input;
   const head = [
     `You are the managed advisor for “${title}”. Report to Chief thread ${chiefThreadId}.`,
     ...(branch ? [branchLine(branch)] : []),
@@ -430,6 +432,19 @@ export function advisorBrief(input: AdvisorBriefInput): string {
     "", "## Question", mission,
     ...(context ? ["", "## Context", context] : []),
   ];
+  if (epic) return [
+    ...head,
+    "", "## Epic to review",
+    `Architect ${epic.architectThreadId} wrote this epic and implemented nothing. Read the snapshot in full: ${epic.snapshotPath}`,
+    "", "## Epic-review checklist",
+    "- Slices are vertical thin slices, each end to end, not horizontal layers.",
+    "- Each slice has a demo or E2E checkpoint.",
+    "- The slices together finish the epic: nothing missing, nothing outside the mission.",
+    "- Blocking between slices is correct and acyclic.",
+    "- Nothing was implemented: no code, branch, issue or pull request.",
+    "- One review round only: report approve, or changes with each blocking finding.",
+  ].join("\n");
+  if (!plan) throw new Error("advisorBrief needs a plan or an epic.");
   return [
     ...head,
     "", "## Plan to review",

@@ -23,6 +23,7 @@ import { createInspect } from "./src/runtime/inspect";
 import { createResearchWiring } from "./src/runtime/researchWiring";
 import { createToolRegistry } from "./src/tools/register";
 import { registerForgeInitTool } from "./src/tools/forgeInit";
+import { registerEpicTool } from "./src/tools/epic";
 import { registerDelegateTool } from "./src/tools/delegate";
 import { registerPlanTool } from "./src/tools/plan";
 import { registerSpawnTool } from "./src/tools/spawn";
@@ -48,6 +49,7 @@ import type { FailEntry, ManagedRow, ManagedThread, ModelConfiguration, ModelSel
 
 export { MIGRATIONS } from "./src/db/migrations";
 export { rpcContract } from "./src/rpcContract";
+export { loadEpicRules } from "./src/architect/architect";
 export type { ManagedRow, ManagedThread, FailEntry, ReportFinding, ReportParams, ModelConfiguration, ModelSelection };
 
 export default async function plugin(bb: BbPluginApi) {
@@ -94,6 +96,7 @@ export default async function plugin(bb: BbPluginApi) {
   registerReportTool(ctx);
   registerLogTool(ctx);
   registerArchitectTool(ctx);
+  registerEpicTool(ctx);
   ctx.bb.background.schedule("retro", "*/10 * * * *", async () => { await ctx.retroTick(Date.now()); });
   ctx.bb.background.schedule("daily-report", "0 8 * * *", async () => { await runDailyReport(ctx); });
   // BB starts services only after the previous generation is disposed, so the replay sees its late rows and its finalizer cannot delete them.

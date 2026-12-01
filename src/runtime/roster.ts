@@ -35,6 +35,9 @@ export function createRoster(ctx: Ctx) {
     }
     if (row.role === "planner" && row.replaces_thread_id) return `Once it is idle, start a fresh chief_plan (revises: ${row.replaces_thread_id}) with a narrower brief; the review round is already used.`;
     if (row.role === "planner") return "Once it is idle, start a fresh chief_plan with a narrower brief.";
+    if (row.role === "advisor" && row.plan_thread_id && store.get(row.plan_thread_id)?.role === "architect") {
+      return "Once it is idle, decide without it: an epic gets one advisor round, so relay what it found to the Architect with chief_continue, or escalate to the user.";
+    }
     if (row.role === "advisor" && row.plan_thread_id) {
       return `Once it is idle, start a fresh chief_consult (planThreadId: ${row.plan_thread_id}), or delegate the plan without it.`;
     }
@@ -178,7 +181,7 @@ export function createRoster(ctx: Ctx) {
   /** One row's full detail block, reused by chief_roster and bb chief status. */
   /** The roster's plan-review lines: a planner's review status, a revision's original, a plan advisor's planner. */
   function planReviewLines(row: ManagedRow): string[] {
-    if (row.role === "advisor" && row.plan_thread_id) return [`reviews plan: ${row.plan_thread_id}`];
+    if (row.role === "advisor" && row.plan_thread_id) return [`${store.get(row.plan_thread_id)?.role === "architect" ? "reviews epic" : "reviews plan"}: ${row.plan_thread_id}`];
     if (row.role !== "planner") return [];
     const lines = row.replaces_thread_id ? [`revises: ${row.replaces_thread_id}`] : [];
     const { review } = ctx.planReview.status(row);

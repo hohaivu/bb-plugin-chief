@@ -24,7 +24,7 @@ const PLANNER_CHIEF_INSTRUCTIONS = (research: boolean) =>
 
 /** Chief-only cue for when to reach for chief_architect; sent while research is on. */
 function researchChiefInstructions(planning: boolean) {
-  return `chief_architect is optional. For features, multi-file work and evidence checks, call it before ${planning ? "chief_plan" : "chief_delegate"} with the ticket as \`question\`; the Architect decides whether a design or an answer fits. While it waits on the user, tell them once, then stay quiet. On a partial or failed report, never rerun: ${planning ? "give the open question to chief_plan with undesignedReason" : "decide the open question or ask the owner (Need you)"}, or the doubtful evidence to chief_review.`;
+  return `chief_architect is optional. For features, multi-file work and evidence checks, call it before ${planning ? "chief_plan" : "chief_delegate"} with the ticket as \`question\`; the Architect decides whether a design or an answer fits. While it waits on the user, tell them once, then stay quiet. On a partial or failed report, never rerun: ${planning ? "give the open question to chief_plan with undesignedReason" : "decide the open question or ask the owner (Need you)"}, or the doubtful evidence to chief_review. When the owner asks for an epic, call chief_architect with mode: "epic"; its alerts name each next call through chief_epic.`;
 }
 
 /** chief_roster's Pending block is the canonical work list; keep Chief calling it
@@ -85,7 +85,7 @@ export function registerHost(ctx: Ctx) {
         ...(ctx.state.plannerActive ? ["chief_plan"] : []),
         "chief_consult", "chief_spawn",
         "chief_forge_init", "chief_delegate", "chief_roster", "chief_inspect", "chief_continue", "chief_stop", "chief_review", "chief_complete", "chief_owner_approval", "chief_skip_specs", "chief_escalate", "chief_sync",
-        ...(research ? ["chief_architect"] : []),
+        ...(research ? ["chief_architect", "chief_epic"] : []),
         // A child Chief is already supervised: it may not upgrade itself. chief_attach is listed here too because BB applies tools only when a session is built: a Chief upgraded by chief_coordinate could not attach until a restart. Its handler refuses a non-Coordinator.
         ...(child ? [] : ["chief_coordinate", "chief_attach"]),
       ];

@@ -4,6 +4,7 @@ import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
+import { readFileSync } from "node:fs";
 
 export { modelSelectionSchema, type ModelSelection } from "../types";
 
@@ -17,8 +18,17 @@ export const researchSettingsPatchSchema = z.object({ enabled: z.boolean().optio
 export const architectParams = z.object({
   question: z.string().trim().min(1).max(4_000).describe("The ticket: the issue text or the user's request in full. With no ticket, your question is the ticket."),
   branch: z.string().trim().min(1).max(300).optional().describe("Run the Architect in a fresh worktree on this branch instead of your checkout."),
+  mode: z.enum(["epic"]).optional().describe("epic: the owner asked for an epic; the Architect writes epic.md, gets one advisor round and owner approval, then chief_epic creates the issues. Omit otherwise."),
 });
 type ArchitectParams = z.infer<typeof architectParams>;
+
+/** The epic rules (src/architect/epic-rules.md), read at call time: next to the bundle (dist/epic-rules.md, or src/architect/ in a source run), else the source file beside a dist bundle; undefined when neither exists. */
+export function loadEpicRules(): string | undefined {
+  for (const path of ["./epic-rules.md", "../src/architect/epic-rules.md"]) {
+    try { return readFileSync(new URL(path, import.meta.url), "utf8"); } catch { /* try the next path */ }
+  }
+  return undefined;
+}
 
 /** The one chief_architect instruction line: Chief's, while the switch is on. */
 export function architectLine(role: string, settings: ResearchSettings | null) {
@@ -29,8 +39,10 @@ export function architectLine(role: string, settings: ResearchSettings | null) {
 export function architectBrief(input: {
   /** `helperExecution` and `helperPermissionMode` are what the helper spawn command carries: the Research helper pick, else the Architect's resolved execution. */
   chiefThreadId: string; question: string; helperExecution: Partial<ModelSelection>; helperPermissionMode?: string | null; maxResultLength: number;
+  /** Epic mode: the epic-rules.md text, appended verbatim after the epic arm. */
+  epicRules?: string;
 }) {
-  const { chiefThreadId, question, helperExecution: execution, helperPermissionMode: permissionMode, maxResultLength } = input;
+  const { chiefThreadId, question, helperExecution: execution, helperPermissionMode: permissionMode, maxResultLength, epicRules } = input;
   const pinned = execution.providerId && execution.model;
   const spawn = [
     `bb thread spawn --project "$BB_PROJECT_ID" --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" --environment "$BB_ENVIRONMENT_ID"`,
@@ -76,6 +88,12 @@ export function architectNextLine(row: ManagedRow, planning: boolean): string | 
   }
   if (row.waiting_on_user === 1 && row.state === "blocked") {
     return `Its questions could not be asked in its thread. Read the full round in the design.md named on its blocker's first line (the alert clips it), then call chief_escalate (threadId ${id}, request: that round verbatim with the recommended answers and @thread:${id}), write it under Need you, and ask the user to answer in that Architect thread; the Architect continues there. Do not answer them yourself.`;
+  }
+  if (row.architect_mode === "epic") {
+    if (row.state === "ready") return `The user approved epic.md. Create the epic issues: chief_epic (architectThreadId: ${id}). Then give the user the epic link and complete the Architect ${id}.`;
+    if (row.plan_review === "requested") return `epic.md is complete. Start its one advisor review: chief_consult (architectThreadId: ${id}).`;
+    if (row.plan_review === "required") return `The advisor is reviewing Architect ${id}'s epic.md: wait for its report, then relay it with chief_continue.`;
+    return null;
   }
   if (row.state !== "ready") return null;
   // nextAction is synchronous: the ready result's Design: line, not a file read, marks the Design outcome.
@@ -176,7 +194,7 @@ export function createArchitect(deps: ResearchDeps) {
     } finally {
       try {
         db.prepare(`INSERT INTO chief_research_calls (caller_thread_id, role, mode, run_id, outcome, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-          .run(context.threadId, call.role, null, null, call.outcome, startedAt, Date.now());
+          .run(context.threadId, call.role, params.mode ?? null, null, call.outcome, startedAt, Date.now());
       } catch (error) {
         bb.log.warn(`Could not record chief_architect call: ${String(error)}`);
       }
@@ -188,6 +206,10 @@ export function createArchitect(deps: ResearchDeps) {
    * be refused (cooldown, quota, no shareable checkout) is refused here, before a thread exists.
    */
   async function startArchitect(params: ArchitectParams, chief: ManagedRow) {
+    const epicRules = params.mode === "epic" ? loadEpicRules() : undefined;
+    if (params.mode === "epic" && epicRules === undefined) {
+      throw new Error("chief_architect did not start: epic mode needs the plugin's epic rules file epic-rules.md (dist/epic-rules.md or src/architect/epic-rules.md), which is missing. Reinstall or rebuild the plugin.");
+    }
     const live = await bb.sdk.threads.get({ threadId: chief.thread_id }).catch(() => null);
     const environmentId = live?.environmentId ?? null;
     const chiefMode = (await bb.sdk.threads.defaultExecutionOptions({ threadId: chief.thread_id }).catch(() => null))?.permissionMode ?? null;
@@ -209,8 +231,8 @@ export function createArchitect(deps: ResearchDeps) {
     if (!branch && !environmentId) {
       throw new Error("chief_architect did not start: Chief's checkout cannot be shared with an Architect thread (this thread has no reusable environment).");
     }
-    const title = `Architect · ${clip(params.question, 60)}`;
-    const prompt = architectBrief({ chiefThreadId: chief.thread_id, question: params.question, helperExecution, helperPermissionMode, maxResultLength });
+    const title = `${epicRules !== undefined ? "Epic" : "Architect"} · ${clip(params.question, 60)}`;
+    const prompt = architectBrief({ chiefThreadId: chief.thread_id, question: params.question, helperExecution, helperPermissionMode, maxResultLength, epicRules });
     // After every refusal above: a refused call leaves Chief's checkout as it was.
     const warning = branch ? undefined : await freshenCheckout(chief);
     const thread = await managedSpawn.launch(managed, {
@@ -223,7 +245,7 @@ export function createArchitect(deps: ResearchDeps) {
       onSpawnError: (error) => new Error(branch
         ? `chief_architect did not start: BB could not run an Architect thread in a fresh worktree on branch ${branch} (${clip(error instanceof Error ? error.message : String(error), 200)}).`
         : `chief_architect did not start: BB could not run an Architect thread in Chief's checkout (${clip(error instanceof Error ? error.message : String(error), 200)}). Nothing was started in a fresh worktree.`),
-    }, { role: "architect", chiefThreadId: chief.thread_id, brief: prompt, ...(branch ? { branch } : {}) });
+    }, { role: "architect", chiefThreadId: chief.thread_id, brief: prompt, architectMode: params.mode ?? null, ...(branch ? { branch } : {}) });
     return { threadId: thread.id, title, warning };
   }
 

@@ -558,4 +558,6 @@ export const MIGRATIONS = [
     `UPDATE chief_scores SET role='architect' WHERE role='researcher'`,
     `UPDATE chief_lessons SET role='architect' WHERE role='researcher'`,
     `UPDATE chief_research_calls SET role='architect' WHERE role='researcher'`,
+    // An Architect's mode: null, or 'epic' (chief_architect mode: "epic").
+    `ALTER TABLE managed_threads ADD COLUMN architect_mode TEXT`,
 ];

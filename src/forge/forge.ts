@@ -6,6 +6,8 @@
 import { createHash } from "node:crypto";
 import { clip } from "../core/text";
 import { execFileAsync } from "../runtime/exec";
+import { sanitizeForge } from "./forgeComments";
+import type { Epic } from "../architect/epic";
 
 /** POSIX single-quoting: the only interpolation this script does. */
 export function quote(value: string) {
@@ -279,4 +281,35 @@ export async function prMerged(pullRequest: string, cwd: string | null, signal?:
     // Unknown: the caller changes nothing.
   }
   return null;
+}
+
+/** chief_epic's script: one GitHub epic issue, one sub-issue per slice, then the sub-issue and blocked_by links. Every issue is reused by exact
+ * title and an "already linked" API error is ignored, so a rerun creates nothing new. Every value is sanitized and quoted here. */
+export function epicScript(epic: Epic) {
+  const oneLine = (text: string) => sanitizeForge(text).replace(/\s+/g, " ").trim();
+  const epicTitle = oneLine(epic.title);
+  const name = (id: string) => id.replace(/[^A-Za-z0-9]/g, "_");
+  return [
+    "set -u",
+    "command -v gh >/dev/null 2>&1 || { echo 'gh is not installed' >&2; exit 1; }",
+    "case \"$(git remote get-url origin 2>/dev/null)\" in *github*) ;; *) echo 'origin is not a GitHub repository' >&2; exit 1 ;; esac",
+    "# issue TITLE BODY: reuse the issue with exactly this title, else create it; sets URL, NUM and ID (the REST id the link APIs take).",
+    "issue() {",
+    "  URL=$(TITLE=\"$1\" gh issue list --search \"$1\" --state all --json title,url --jq '[.[] | select(.title == env.TITLE)][0].url // \"\"' 2>/dev/null || true)",
+    "  if [ -z \"$URL\" ]; then URL=$(gh issue create --title \"$1\" --body \"$2\" | grep -o 'https://[^ ]*' | tail -1 || true); fi",
+    "  [ -n \"$URL\" ] || { echo \"could not create issue: $1\" >&2; exit 1; }",
+    "  NUM=${URL##*/}",
+    "  ID=$(gh api \"repos/{owner}/{repo}/issues/$NUM\" --jq .id) || { echo \"could not read issue $URL\" >&2; exit 1; }",
+    "}",
+    `issue ${quote(`Epic: ${epicTitle}`)} ${quote(sanitizeForge(["## Summary", epic.summary, "", "## Decisions", epic.decisions].join("\n")))}`,
+    "EPIC_URL=$URL; EPIC_NUM=$NUM",
+    ...epic.slices.flatMap((slice) => [
+      `issue ${quote(`${epicTitle} — ${slice.id}: ${oneLine(slice.title)}`)} ${quote(sanitizeForge([slice.body, "", `Demo: ${slice.demo}`].join("\n")))}`,
+      `${name(slice.id)}_NUM=$NUM; ${name(slice.id)}_ID=$ID`,
+      "gh api \"repos/{owner}/{repo}/issues/$EPIC_NUM/sub_issues\" -F sub_issue_id=\"$ID\" >/dev/null 2>&1 || true",
+    ]),
+    ...epic.slices.flatMap((slice) => slice.blockedBy.map((blocker) =>
+      `gh api "repos/{owner}/{repo}/issues/$${name(slice.id)}_NUM/dependencies/blocked_by" -F issue_id="$${name(blocker)}_ID" >/dev/null 2>&1 || true`)),
+    "printf 'CHIEF_EPIC %s\\n' \"$EPIC_URL\"",
+  ].join("\n");
 }

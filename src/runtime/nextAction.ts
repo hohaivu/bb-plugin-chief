@@ -244,6 +244,12 @@ export function createNextAction(ctx: Ctx) {
    * chief_roster's Pending block so the two surfaces never disagree. Purely a
    * function of already-persisted row state — no new columns, no new tracking. */
   function nextAction(row: ManagedRow, forAlert = false): string | null {
+    // An advisor's plan_thread_id may name an epic Architect: only a planner target is a plan chain.
+    const advised = row.role === "advisor" && row.plan_thread_id ? store.get(row.plan_thread_id) : undefined;
+    if (advised?.role === "architect") {
+      if (row.state === "ready" || row.state === "blocked") return `The advisor reviewed epic Architect ${advised.thread_id}'s epic.md. Relay its full report to the Architect: chief_continue (threadId: ${advised.thread_id}) with the advisor's findings${row.report_path ? ` (${row.report_path})` : ""}; the Architect corrects epic.md and asks the user to approve it.`;
+      return null;
+    }
     if (row.role === "planner" || (row.role === "advisor" && row.plan_thread_id)) return planChainAction(row, forAlert);
     // A gate target or actor renders the gate's one line: on the gate's display target, and on any row in an alert.
     const gated = (row.role === "worker" || row.role === "reviewer") && row.state !== "complete" ? gateOf(row) : null;
