@@ -14,4 +14,5 @@ export function createResearchWiring(ctx: Ctx) {
     freshenCheckout: (chief) => ctx.freshenChiefCheckout(chief, "architect"), projectHost: ctx.projectHost, projectHostId: ctx.projectHostId,
     clip, maxResultLength: MAX_RESULT_LENGTH,
   });
+  return { architect };
 }
