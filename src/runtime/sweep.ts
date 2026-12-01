@@ -9,7 +9,7 @@ export function createSweep(ctx: Ctx) {
    * every branch's final wave is complete and every linked worker is terminal. */
   function absorbed(row: ManagedRow) {
     if (terminal(row.state) || BUSY_STATUSES.has(row.state)) return false;
-    if (row.role === "architect") return row.state === "ready";
+    if (row.role === "architect") return row.state === "ready" && row.architect_mode !== "epic"; // epic: Chief completes it after chief_epic
     if (row.role === "reviewer") {
       const covered = ledger.targets(row.thread_id);
       return covered.length > 0 && covered.every((target) => store.get(target.worker_thread_id)?.state === "complete");
