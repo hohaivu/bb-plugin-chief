@@ -223,7 +223,7 @@ describe("Coordinator", () => {
       ["chief_skip_specs", { planThreadId: "thr_x", wave: 1, reason: "r" }],
       ["chief_escalate", { request: "help" }],
       ["chief_sync", {}],
-      ["chief_research", { question: "q", design: false }],
+      ["chief_architect", { question: "q" }],
     ];
 
     test("a Coordinator is configured with exactly chief_roster, chief_spawn and chief_attach, and no skills", async () => {
@@ -1023,7 +1023,7 @@ describe("Coordinator", () => {
       for (const config of [linked, plain]) {
         const names = config.tools.map((tool) => tool.name);
         expect(names).toContain("chief_plan");
-        expect(names).toContain("chief_research");
+        expect(names).toContain("chief_architect");
         expect(config.instructions).toContain(name);
       }
       expect(linked.instructions).toContain(coord);
@@ -1039,13 +1039,13 @@ describe("Coordinator", () => {
       expect(coreEnd(plain.instructions)).toBeLessThan(CHIEF_BUDGET);
     });
 
-    test("a plain Chief has 18 tools, a child Chief 16 and a Coordinator 3, with planning and research on", async () => {
+    test("a plain Chief has 19 tools, a child Chief 17 and a Coordinator 3, with planning and research on", async () => {
       const state = await setup();
       const plain = await make(state);
       const coord = await coordinator(state);
       const child = (await spawnChild(state, coord)).id;
       const count = async (id: string) => (await configure(state, id)).tools.length;
-      expect([await count(plain), await count(child), await count(coord)]).toEqual([18, 16, 3]);
+      expect([await count(plain), await count(child), await count(coord)]).toEqual([19, 17, 3]);
     });
 
   });

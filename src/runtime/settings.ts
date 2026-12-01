@@ -1,4 +1,4 @@
-import { modelSelectionSchema, type ResearchSettings } from "../research/research";
+import { modelSelectionSchema, type ResearchSettings } from "../architect/architect";
 import { MODEL_FALLBACK, type ModelRole } from "../core/roles";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { clip } from "../core/text";
@@ -314,7 +314,7 @@ export function createSettingsRuntime(ctx: Ctx) {
     return { enabled: values.researchEnabled };
   }
 
-  /** A live read that also refreshes the cache. The chief_research gate calls this, never the cache. */
+  /** A live read that also refreshes the cache. The chief_architect gate calls this, never the cache. */
   async function researchSettings() {
     ctx.state.researchActive = researchFrom(await settings.get());
     return ctx.state.researchActive;

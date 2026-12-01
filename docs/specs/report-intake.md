@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The report intake accepts every `chief_report` call from a managed thread and publishes the result. It owns the order of the steps for all roles: worker, planner, reviewer, advisor, and researcher.
+The report intake accepts every `chief_report` call from a managed thread and publishes the result. It owns the order of the steps for all roles: worker, planner, reviewer, advisor, and Architect.
 
 ## Domain Terms
 
@@ -16,7 +16,7 @@ The report intake accepts every `chief_report` call from a managed thread and pu
 - **Pending alert**: a short alert that the transaction writes. Its key is `report:<cycle>:pending-<seq>`.
 - **Verdict file**: `verdict-<seq>.md`. It holds the full report of a reviewer verdict.
 - **Report file**: `report-<seq>.md`. It holds the full text of a long or clipped report.
-- **Stamp**: the `Read at <sha>` text of a researcher or planner report. `checkout-freshness.md` defines it.
+- **Stamp**: the `Read at <sha>` text of an Architect or planner report. `checkout-freshness.md` defines it.
 - **Implementation wave**: a plan wave that is not `design: true`.
 - **Turn**: one active cycle of a managed row. `active_cycle` counts the turns of the row.
 - **No-report alert**: a lifecycle alert with the key `noreport:<cycle>`. It says that a turn ended without `chief_report`.
@@ -58,7 +58,7 @@ This section covers acceptance and publication. It does not cover the alert layo
 
 ### Flow
 
-1. **Look up.** `report()` loads the row, or a pending row from spawn metadata. The pending row carries `plan_epic` when the spawn metadata marks an epic planner.
+1. **Look up.** `report()` loads the row, or a pending row from spawn metadata.
 2. **Check eligibility.** It refuses when no row exists, or the role is `chief`. The message is `chief_report is available only in managed worker, planner, reviewer, and advisor threads.`
 3. It refuses when the stored row state is `complete`, `archived`, or `deleted`. The message is `Managed thread <id> is <state> and can no longer report.`
 4. **Decode.** A `plan` string that starts with `[` and parses as an array becomes that array. A `fails` string and a `findings` string go through `JSON.parse`. A string that does not parse stays a string, and `checkReport` refuses it.
@@ -69,10 +69,10 @@ This section covers acceptance and publication. It does not cover the alert layo
 9. **Merge fails.** An entry in `fails` replaces a stored entry with the same scope and text. The code drops repeated entries within the report and stamps each new entry with the time. It keeps the newest 12 entries.
 10. **Trim findings.** The code trims `file`, `message`, and `fix` of each finding.
 11. **Commit.** One `store.batch` transaction runs the steps below in order.
-12. **Build the Next line.** `nextAction(current, true)`, else `waveWaitLine(current)`, else the researcher line, else the inspect line.
+12. **Build the Next line.** `nextAction(current, true)`, else `waveWaitLine(current)`, else the Architect line, else the inspect line.
 13. **Read recorded commands.** Only a worker ready report does this step.
 14. **Write the verdict file.** Only a reviewer report with a verdict does this step. It is best-effort.
-15. **Read the stamp.** Only a researcher or planner report does this step.
+15. **Read the stamp.** Only an Architect or planner report does this step.
 16. **Lay out the alert.** `reportAlert` builds the alert. The first pass decides whether the report is long or clipped.
 17. **Write the report file** when the rules in the Pointer table require it.
 18. **Attach the files.** `store.attachReportFiles` runs one time for each accepted report.
@@ -85,7 +85,8 @@ The transaction runs these steps in order:
 1. `reserveReport` stores the report columns, adds 1 to `report_seq`, and clears `report_path`.
 2. An advisor ready or blocked report marks the row advised. When the advisor has a plan thread, the first advice resolves the plan review. `approved` means a ready report with verdict `approve`. Any other advice means `changes`.
 3. A planner ready report with a plan sets the plan review to null only when the review is unset or `required`. A `required` review is stale when no advisor runs for the plan. A decided review (`approved` or `changes`) is kept. Reason: owner decision. The advisor is an opt-in consult that Chief starts, not a gate, so the plugin never requires a review. When the planner replaces a planner with review `changes`, the replaced planner completes.
-   - The intake refuses a planner ready report while an advisor for that plan is running. The epic planner has no plan files, so its guard covers its ready report and its blocked report. The guard also refuses any epic planner report whose plan review is `approved` or `changes`. It checks before the plan files are written and again before `reserveReport`. The advisor is running when its row has no advised report and its state is busy. The refusal says to wait for the advisor's report. Reason: a replacement plan must not drop the review gate of a running advisor. The intake checks again at the state write, because an advisor can launch while the plan files are written.
+   - The intake refuses a planner ready report while an advisor for that plan is running. The advisor is running when its row has no advised report and its state is busy. The refusal says to wait for the advisor's report. Reason: a replacement plan must not drop the review gate of a running advisor. The intake checks again at the state write, because an advisor can launch while the plan files are written.
+   - An epic Architect's ready report is gated by its advisor review. See the epic contracts below.
 4. An advisor or reviewer ready report with a `lesson` inserts one `chief_lessons` row. The row holds the project, the text, the reporting thread, the reviewed worker, the time, and the role. The row has the status `proposed`, so no prompt contains it until Chief accepts it. `observability.md` describes the lesson lifecycle.
 5. `ledger.recordVerdict` no longer changes `reject_streak`. A reviewer report with a verdict also inserts one `reviewer_verdicts` row for each covered target. A reviewer without targets inserts one row from the row's own worker and head. The plugin reads and writes no test field.
 6. A reviewer ready report with a verdict enqueues forge comments (one for each covered pull request). A worker blocked report enqueues one blocked comment. `forge-comments.md` describes them.
@@ -98,7 +99,8 @@ The transaction runs these steps in order:
 | --- | --- |
 | Any ready report | `verdict` (null when the report sends none). Other states store a null verdict. |
 | Planner ready with a plan | `plan_waves`: path, contracts, title, and the flags `dependsOn`, `design`, `spec`, `baseline`, `feature`, `reshape` for each wave. An array plan stores `feature` and `reshape` as booleans on every wave. A string plan stores neither. `checkReport` refuses a non-boolean `design`, `spec`, `feature` or `reshape`, and refuses a `dependsOn` that is not an array of at most one earlier wave number. It also refuses `feature` or `reshape` true together with `design` true. |
-| Epic planner ready with no `plan` | No plan waves. The row stores `plan_epic`. See [plan chains](plan-chains.md). |
+| Architect `active` with `epicReview: true` | `plan_review` becomes `requested`. See [architect.md](architect.md). |
+| Architect `active` with `waitingOnUser: true` | `waiting_on_user` is 1. Every later report stores 0. |
 | Worker or reviewer with `fails` | The merged `fails` JSON. A report without `fails` keeps the stored value. |
 | Reviewer | `findings` JSON. Every reviewer report replaces it. A report without findings clears it. |
 | Ready with `regression` true and verdict `request_changes` | `regression` is 1. |
@@ -122,7 +124,7 @@ A reviewer report with a verdict, a written verdict file, and a result shows a p
 
 The Next line has these texts:
 
-- Researcher: `Research is advisory: use its findings, check anything doubtful against the code, and note any failures or partial answers it reports. Nothing to review or complete.`
+- Architect: its Next line comes from `architectNextLine`. It names the next call for its outcome, Design or Answer, or its epic state. See [architect.md](architect.md).
 - Last choice: `Inspect live evidence with chief_inspect and choose: continue, review, complete, or escalate to the user.`
 
 The final alert key is `report:<cycle>:<first 16 hex of the sha1 of the alert text>`. It has the same `report:` kind as the pending alert. `writeAlert` deletes undelivered alerts of the same source and kind with another key. So the final alert evicts the pending alert while Chief has not received it.
@@ -154,14 +156,13 @@ The code of `report()` moves into `createReportIntake`. The behaviour stays the 
 
 Each contract carries its reason.
 
-- `checkReport` accepts a ready planner report with no `plan` only when the row has `plan_epic`. Reason: only an epic planner has no plan files.
-- `checkReport` refuses a `plan` from a row with `plan_epic`. Reason: an epic planner names its epic in `result`, not in plan files.
-- A planner report that arrives before its row is inserted reads `plan_epic` from the origin-verified spawn metadata. Reason: the pending row is only a candidate until the report validates, so the metadata is the only source of the mode before the insert.
-- An epic planner's ready report and blocked report are refused while its advisor review runs. The reviewed result stays until the review ends. Reason: a second epic report would overwrite the result that the advisor approved.
-- An epic planner's ready report and blocked report are refused after its plan review is `approved` or `changes`. The plan review keeps that value after completion. Reason: a decided epic is final, and Chief completes it or revises it.
-- After Chief completes an epic planner, a later report gets the complete-row refusal. The eligibility check runs first, so the epic guards cover only an epic that is not complete. Reason: a complete row can no longer report.
-- A ready epic revision refuses later reports from its row while its last report state is `ready`. A blocked epic revision may still retry. Reason: a delivered revision holds the epic that Chief completes, and a blocked revision holds none.
-- A task planner's reports keep their existing admission. Reason: the epic guards cover only epic planners.
+- `waitingOnUser` is accepted for any Architect report in state `active` or `blocked`. It is refused for other roles and other states. Reason: the marker only describes a design discussion.
+- `epicReview` is accepted only on an epic Architect's `active` report. Reason: only an epic has an advisor review.
+- An epic Architect's `active` report with `epicReview` sets `plan_review` to `requested`, unless a review already runs or ended. Reason: one advisor round per epic.
+- A ready report from an epic Architect is refused unless `plan_review` is `approved` or `changes`. Reason: the advisor review must finish before the owner's approval counts.
+- A ready report from an epic Architect is refused while the live epic.md fails `parseEpic`. The refusal lists each parser error on its own line. Reason: chief_epic creates issues only from a valid epic.
+- A ready Architect that is not an epic has no review gate. Reason: a Design waits for the owner's approval in its own thread.
+- A task planner's reports keep their existing admission. Reason: the epic gate covers only epic Architects.
 - A report refused by validation or eligibility writes nothing. This covers every `checkReport` line, a `chief` caller, and a `complete`, `archived`, or `deleted` row. A pending row is not inserted. Reason: a refusal must change nothing.
 - The intake decodes JSON strings of `plan`, `fails`, and `findings` before validation. Reason: the validation reads the decoded value.
 - The intake stores accepted findings with `file`, `message`, and `fix` trimmed. Reason: not stated in the code.
@@ -278,6 +279,6 @@ Contracts:
 ## Related
 
 - `forge-comments.md`: the comments that the transaction enqueues.
-- `checkout-freshness.md`: the stamp in researcher and planner reports.
+- `checkout-freshness.md`: the stamp in Architect and planner reports.
 - `plan-chains.md`: the plan waves and the review ledger.
 - `tracker.md`: the tracker sync that receives the plan and verdict files.

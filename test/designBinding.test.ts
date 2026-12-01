@@ -19,35 +19,35 @@ describe("approved design binding", () => {
   const FACTS = `Helpers: 2\nDesign: DESIGN_PATH\n## Facts\n${"- fact with evidence a.ts:1\n".repeat(60)}FACTS-TAIL\n## Unconfirmed\nNone`;
   const plannerSpawns = (state: State) => state.spawned.filter((args) => args.pluginMetadata?.role === "planner");
   const plannerRows = (state: State) => state.db.prepare("SELECT thread_id, research_thread_id, replaces_thread_id FROM managed_threads WHERE role='planner' ORDER BY rowid").all() as { thread_id: string; research_thread_id: string | null; replaces_thread_id: string | null }[];
-  const designFile = (state: State, researcher: string) => join(state.storageRoot, researcher, "design.md");
-  const artifact = (state: State, researcher: string, name: string) => join(state.storageRoot, "chief", "proj_1", researcher, name);
-  const snapshotsOf = (state: State, researcher: string) => ({ design: artifact(state, researcher, "design-approved-r1.md"), facts: artifact(state, researcher, "facts-approved-r1.md") });
+  const designFile = (state: State, architect: string) => join(state.storageRoot, architect, "design.md");
+  const artifact = (state: State, architect: string, name: string) => join(state.storageRoot, "chief", "proj_1", architect, name);
+  const snapshotsOf = (state: State, architect: string) => ({ design: artifact(state, architect, "design-approved-r1.md"), facts: artifact(state, architect, "facts-approved-r1.md") });
 
-  /** A Chief with a design researcher that reported ready after the user approved `design.md`. */
+  /** A Chief with a design architect that reported ready after the user approved `design.md`. */
   async function approved(options: Parameters<typeof setup>[0] = {}, design = DESIGN) {
     const state = await setup({ heavyFiles: true, ...options });
     await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
-    await state.harness.behavior.callAgentTool("chief_research", { question: "Add sessions", design: true }, opts);
-    const researcher = (await status(state)).threads.find((row: { role: string }) => row.role === "researcher")!.threadId;
-    await mkdir(join(state.storageRoot, researcher), { recursive: true });
-    await writeFile(designFile(state, researcher), design);
-    await report(state, researcher, { state: "ready", result: FACTS.replace("DESIGN_PATH", designFile(state, researcher)) });
-    return { state, chief: chief.threadId, opts, researcher };
+    await state.harness.behavior.callAgentTool("chief_architect", { question: "Add sessions" }, opts);
+    const architect = (await status(state)).threads.find((row: { role: string }) => row.role === "architect")!.threadId;
+    await mkdir(join(state.storageRoot, architect), { recursive: true });
+    await writeFile(designFile(state, architect), design);
+    await report(state, architect, { state: "ready", result: FACTS.replace("DESIGN_PATH", designFile(state, architect)) });
+    return { state, chief: chief.threadId, opts, architect };
   }
-  const planWith = (state: State, chief: string, researchThreadId: string, extra: object = {}) =>
-    tool(state, "chief_plan", { title: "Sessions", mission: "Plan the sessions work", researchThreadId, ...extra }, chief) as Promise<string>;
+  const planWith = (state: State, chief: string, architectThreadId: string, extra: object = {}) =>
+    tool(state, "chief_plan", { title: "Sessions", mission: "Plan the sessions work", architectThreadId, ...extra }, chief) as Promise<string>;
   const lastPlannerPrompt = (state: State) => plannerSpawns(state).at(-1)!.prompt as string;
 
-  // Contract (plan-chains.md Snapshots): the first bind writes design-approved-r<seq>.md (design.md's text) and facts-approved-r<seq>.md (the researcher row's full result);
+  // Contract (plan-chains.md Snapshots): the first bind writes design-approved-r<seq>.md (design.md's text) and facts-approved-r<seq>.md (the architect row's full result);
   // the planner brief names both paths and never holds their text. Regression: planner briefed with title and mission only, or with the design inlined.
   test("the first chief_plan writes both snapshots and briefs the planner with their paths, not their text", async () => {
-    const { state, chief, researcher } = await approved();
-    await planWith(state, chief, researcher);
-    const snap = snapshotsOf(state, researcher);
+    const { state, chief, architect } = await approved();
+    await planWith(state, chief, architect);
+    const snap = snapshotsOf(state, architect);
     expect(await readFile(snap.design, "utf8")).toBe(DESIGN);
-    expect(await readFile(snap.facts, "utf8")).toBe(rowOf(state, researcher).result);
+    expect(await readFile(snap.facts, "utf8")).toBe(rowOf(state, architect).result);
     const prompt = lastPlannerPrompt(state);
     expect(prompt).toContain(snap.design);
     expect(prompt).toContain(snap.facts);
@@ -55,37 +55,37 @@ describe("approved design binding", () => {
     expect(prompt.indexOf("## Approved design")).toBeLessThan(prompt.indexOf("## Problem"));
     expect(prompt).not.toContain("DESIGN-ORIGINAL");
     expect(prompt).not.toContain("FACTS-TAIL");
-    expect(plannerRows(state).at(-1)!.research_thread_id).toBe(researcher);
+    expect(plannerRows(state).at(-1)!.research_thread_id).toBe(architect);
   });
 
   // Contract (plan-chains.md Snapshots; plan 2): the facts snapshot is the row's full `result`, not the report file, which is best-effort.
   // Regression: facts read from report_path, so a failed report-file write loses the facts.
-  test("the facts snapshot holds the full result when the researcher has no report file", async () => {
+  test("the facts snapshot holds the full result when the architect has no report file", async () => {
     const state = await setup({ heavyFiles: true });
     await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
-    await state.harness.behavior.callAgentTool("chief_research", { question: "Add sessions", design: true }, { threadId: chief.threadId, projectId: "proj_1" });
-    const researcher = (await status(state)).threads.find((row: { role: string }) => row.role === "researcher")!.threadId;
-    await mkdir(join(state.storageRoot, researcher), { recursive: true });
-    await writeFile(designFile(state, researcher), DESIGN);
+    await state.harness.behavior.callAgentTool("chief_architect", { question: "Add sessions" }, { threadId: chief.threadId, projectId: "proj_1" });
+    const architect = (await status(state)).threads.find((row: { role: string }) => row.role === "architect")!.threadId;
+    await mkdir(join(state.storageRoot, architect), { recursive: true });
+    await writeFile(designFile(state, architect), DESIGN);
     state.failWritesMatching(/report-\d+\.md/);
-    await report(state, researcher, { state: "ready", result: FACTS });
+    await report(state, architect, { state: "ready", result: FACTS });
     state.failWritesMatching(null);
-    const row = rowOf(state, researcher);
+    const row = rowOf(state, architect);
     expect(row.report_path).toBeNull();
     expect(row.result.length).toBeGreaterThan(800);
-    await planWith(state, chief.threadId, researcher);
-    expect(await readFile(snapshotsOf(state, researcher).facts, "utf8")).toBe(row.result);
+    await planWith(state, chief.threadId, architect);
+    expect(await readFile(snapshotsOf(state, architect).facts, "utf8")).toBe(row.result);
   });
 
   // Contract (plan-chains.md Snapshots, Invariants): a snapshot never changes after its first write; a later bind, a revision and the pull request body read the same text.
   // Regression: a second plan, or a revision, re-snapshotting the edited design.md.
   test("after design.md changes, a second plan and a revises planner reference the same unchanged snapshots", async () => {
-    const { state, chief, researcher } = await approved();
-    await planWith(state, chief, researcher);
-    const snap = snapshotsOf(state, researcher);
-    await writeFile(designFile(state, researcher), EDITED);
-    await planWith(state, chief, researcher);
+    const { state, chief, architect } = await approved();
+    await planWith(state, chief, architect);
+    const snap = snapshotsOf(state, architect);
+    await writeFile(designFile(state, architect), EDITED);
+    await planWith(state, chief, architect);
     expect(await readFile(snap.design, "utf8")).toBe(DESIGN);
     const second = lastPlannerPrompt(state);
     expect(second).toContain(snap.design);
@@ -97,7 +97,7 @@ describe("approved design binding", () => {
     const advisor = (await status(state)).threads.filter((row: { role: string }) => row.role === "advisor").at(-1)!;
     await report(state, advisor.threadId, { state: "ready", result: "Split the waves differently.", verdict: "request_changes" });
     await tool(state, "chief_plan", { title: "Revise", mission: "Propose again", revises: original }, chief);
-    expect(plannerRows(state).at(-1)).toMatchObject({ replaces_thread_id: original, research_thread_id: researcher });
+    expect(plannerRows(state).at(-1)).toMatchObject({ replaces_thread_id: original, research_thread_id: architect });
     const revision = lastPlannerPrompt(state);
     expect(revision).toContain(snap.design);
     expect(revision).toContain(snap.facts);
@@ -109,28 +109,28 @@ describe("approved design binding", () => {
   // from the current design.md. Regression: readArtifact failing (a transient host error) is treated as "no snapshot yet", and the edited design replaces the approved one.
   test("a failed read of an existing design snapshot never overwrites it", async () => {
     let failSnapshotReads = false;
-    const { state, chief, researcher } = await approved({ onFileRead: (path) => { if (failSnapshotReads && path.includes("-approved-")) throw new Error("HTTP 503: host unavailable"); } });
-    await planWith(state, chief, researcher);
-    const snap = snapshotsOf(state, researcher);
-    await writeFile(designFile(state, researcher), EDITED);
+    const { state, chief, architect } = await approved({ onFileRead: (path) => { if (failSnapshotReads && path.includes("-approved-")) throw new Error("HTTP 503: host unavailable"); } });
+    await planWith(state, chief, architect);
+    const snap = snapshotsOf(state, architect);
+    await writeFile(designFile(state, architect), EDITED);
     failSnapshotReads = true;
-    await planWith(state, chief, researcher).catch(() => undefined);
+    await planWith(state, chief, architect).catch(() => undefined);
     failSnapshotReads = false;
     expect(await readFile(snap.design, "utf8")).toBe(DESIGN);
-    expect(await readFile(snap.facts, "utf8")).toBe(rowOf(state, researcher).result);
+    expect(await readFile(snap.facts, "utf8")).toBe(rowOf(state, architect).result);
   });
 
   // Contract (plan-chains.md Approved Design Binding): an unreadable snapshot refuses the plan before any planner starts; it is never replaced from the edited design.md.
   // Regression: the refusal swallowed (plan starts on no design) or the bind falling back to the live design.md.
   test("an unreadable design snapshot refuses a later plan before any planner starts", async () => {
     let failSnapshotReads = false;
-    const { state, chief, researcher } = await approved({ onFileRead: (path) => { if (failSnapshotReads && path.includes("-approved-")) throw new Error("HTTP 503: host unavailable"); } });
-    await planWith(state, chief, researcher);
-    const snap = snapshotsOf(state, researcher);
-    await writeFile(designFile(state, researcher), EDITED);
+    const { state, chief, architect } = await approved({ onFileRead: (path) => { if (failSnapshotReads && path.includes("-approved-")) throw new Error("HTTP 503: host unavailable"); } });
+    await planWith(state, chief, architect);
+    const snap = snapshotsOf(state, architect);
+    await writeFile(designFile(state, architect), EDITED);
     failSnapshotReads = true;
     const spawned = plannerSpawns(state).length;
-    await expect(planWith(state, chief, researcher)).rejects.toThrow(/Could not read design-approved-r1\.md.*nothing was started/);
+    await expect(planWith(state, chief, architect)).rejects.toThrow(/Could not read design-approved-r1\.md.*nothing was started/);
     failSnapshotReads = false;
     expect(plannerSpawns(state)).toHaveLength(spawned);
     expect(plannerRows(state)).toHaveLength(spawned);
@@ -140,9 +140,9 @@ describe("approved design binding", () => {
   // Contract (plan-chains.md Approved Design Binding): a revision reads only its bound snapshot pair; a missing snapshot refuses before any spawn and is never recreated from design.md.
   // Regression: a revision that re-snapshots the live design.md or starts without the design.
   test("a revision whose bound snapshot is missing refuses before any planner starts and recreates nothing", async () => {
-    const { state, chief, researcher } = await approved();
-    await planWith(state, chief, researcher);
-    const snap = snapshotsOf(state, researcher);
+    const { state, chief, architect } = await approved();
+    await planWith(state, chief, architect);
+    const snap = snapshotsOf(state, architect);
     const original = plannerRows(state).at(-1)!.thread_id;
     await report(state, original, { state: "ready", result: "Waves written.", plan: [planWave(1), planWave(2)] });
     await tool(state, "chief_consult", { planThreadId: original, title: "Plan", mission: "Review this plan" }, chief);
@@ -157,15 +157,15 @@ describe("approved design binding", () => {
 
   describe("chief_plan refusals", () => {
     const refusals: [string, (ctx: Awaited<ReturnType<typeof approved>>) => Promise<object> | object, RegExp][] = [
-      ["an unknown researcher", () => ({ researchThreadId: "thr_missing" }), /No managed researcher/],
-      ["a thread that is not a researcher", async ({ state, chief }) => ({ researchThreadId: (await delegate(state, chief)).threadId }), /No managed researcher/],
-      ["a researcher another Chief owns", ({ state, researcher }) => { state.db.prepare("UPDATE managed_threads SET chief_thread_id='thr_other' WHERE thread_id=?").run(researcher); return { researchThreadId: researcher }; }, /No managed researcher/],
-      ["a researcher whose last report is not ready", ({ state, researcher }) => { state.db.prepare("UPDATE managed_threads SET state='active', last_report_state='active' WHERE thread_id=?").run(researcher); return { researchThreadId: researcher }; }, /no approved design yet/],
-      ["a design.md that is empty", async ({ state, researcher }) => { await writeFile(designFile(state, researcher), "  \n"); return { researchThreadId: researcher }; }, /missing or empty/],
-      ["a design.md that is missing", async ({ state, researcher }) => { await writeFile(designFile(state, researcher), ""); return { researchThreadId: researcher }; }, /missing or empty/],
-      ["a design.md over 40,000 characters", async ({ state, researcher }) => { await writeFile(designFile(state, researcher), "x".repeat(40_001)); return { researchThreadId: researcher }; }, /over the 40,000 limit/],
-      ["researchThreadId and undesignedReason together", ({ researcher }) => ({ researchThreadId: researcher, undesignedReason: "small fix" }), /not both/],
-      ["neither input while research is on", () => ({}), /researchThreadId|undesignedReason/],
+      ["an unknown architect", () => ({ architectThreadId: "thr_missing" }), /No managed Architect/],
+      ["a thread that is not a architect", async ({ state, chief }) => ({ architectThreadId: (await delegate(state, chief)).threadId }), /No managed Architect/],
+      ["a architect another Chief owns", ({ state, architect }) => { state.db.prepare("UPDATE managed_threads SET chief_thread_id='thr_other' WHERE thread_id=?").run(architect); return { architectThreadId: architect }; }, /No managed Architect/],
+      ["a architect whose last report is not ready", ({ state, architect }) => { state.db.prepare("UPDATE managed_threads SET state='active', last_report_state='active' WHERE thread_id=?").run(architect); return { architectThreadId: architect }; }, /no approved design yet/],
+      ["a design.md that is empty", async ({ state, architect }) => { await writeFile(designFile(state, architect), "  \n"); return { architectThreadId: architect }; }, /missing or empty/],
+      ["a design.md that is missing", async ({ state, architect }) => { await writeFile(designFile(state, architect), ""); return { architectThreadId: architect }; }, /missing or empty/],
+      ["a design.md over 40,000 characters", async ({ state, architect }) => { await writeFile(designFile(state, architect), "x".repeat(40_001)); return { architectThreadId: architect }; }, /over the 40,000 limit/],
+      ["architectThreadId and undesignedReason together", ({ architect }) => ({ architectThreadId: architect, undesignedReason: "small fix" }), /not both/],
+      ["neither input while research is on", () => ({}), /architectThreadId|undesignedReason/],
     ];
     // Contract (plan-chains.md Approved Design Binding): every refusal happens before any spawn, freshen or row insert. Regression: a refusal that leaves a planner row or thread behind.
     test.each(refusals)("%s is refused before any thread starts", async (_name, arrange, message) => {
@@ -181,14 +181,14 @@ describe("approved design binding", () => {
       expect(execFileMock).not.toHaveBeenCalled();
     });
 
-    test("a light researcher is refused", async () => {
+    test("an Architect without design.md is refused", async () => {
       const state = await setup({ heavyFiles: true });
       await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
-      await state.harness.behavior.callAgentTool("chief_research", { question: "Who calls this?", design: false }, { threadId: chief.threadId, projectId: "proj_1" });
-      const researcher = (await status(state)).threads.find((row: { role: string }) => row.role === "researcher")!.threadId;
-      await report(state, researcher, { state: "ready", result: "Helpers: 0\nAnswer." });
-      await expect(planWith(state, chief.threadId, researcher)).rejects.toThrow(/ran without design/);
+      await state.harness.behavior.callAgentTool("chief_architect", { question: "Who calls this?" }, { threadId: chief.threadId, projectId: "proj_1" });
+      const architect = (await status(state)).threads.find((row: { role: string }) => row.role === "architect")!.threadId;
+      await report(state, architect, { state: "ready", result: "Helpers: 0\nAnswer." });
+      await expect(planWith(state, chief.threadId, architect)).rejects.toThrow(/design\.md is missing/);
       expect(plannerSpawns(state)).toHaveLength(0);
     });
 
@@ -218,25 +218,25 @@ describe("approved design binding", () => {
   describe("bb chief plan", () => {
     const cli = (state: State, chief: string, ...args: string[]) => state.harness.behavior.runCli(["plan", "--title", "Sessions", "--mission", "Plan it", ...args], { threadId: chief, projectId: "proj_1" });
 
-    // Contract (plan-1/2 CLI parity): `bb chief plan` takes --research-thread and --undesigned-reason with the tool's rules. Regression: a flag the tool has and the CLI lacks.
-    test("accepts --research-thread and --undesigned-reason as the tool does", async () => {
-      const { state, chief, researcher } = await approved();
-      const bound = await cli(state, chief, "--research-thread", researcher);
+    // Contract (plan-1/2 CLI parity): `bb chief plan` takes --architect-thread and --undesigned-reason with the tool's rules. Regression: a flag the tool has and the CLI lacks.
+    test("accepts --architect-thread and --undesigned-reason as the tool does", async () => {
+      const { state, chief, architect } = await approved();
+      const bound = await cli(state, chief, "--architect-thread", architect);
       expect(bound.exitCode).toBe(0);
-      expect(plannerRows(state).at(-1)!.research_thread_id).toBe(researcher);
-      expect(lastPlannerPrompt(state)).toContain(snapshotsOf(state, researcher).design);
+      expect(plannerRows(state).at(-1)!.research_thread_id).toBe(architect);
+      expect(lastPlannerPrompt(state)).toContain(snapshotsOf(state, architect).design);
       expect((await cli(state, chief, "--undesigned-reason", "small fix")).exitCode).toBe(0);
       expect(section(lastPlannerPrompt(state), "Context")).toContain("small fix");
     });
 
     test.each([
-      ["both inputs", (r: string) => ["--research-thread", r, "--undesigned-reason", "x"], /not both/],
-      ["neither input", () => [], /researchThreadId or undesignedReason|researchThreadId/],
-      ["--revises with an input", (r: string) => ["--revises", "thr_x", "--research-thread", r], /inherits/],
+      ["both inputs", (r: string) => ["--architect-thread", r, "--undesigned-reason", "x"], /not both/],
+      ["neither input", () => [], /architectThreadId or undesignedReason|architectThreadId/],
+      ["--revises with an input", (r: string) => ["--revises", "thr_x", "--architect-thread", r], /inherits/],
     ])("refuses %s before any thread starts", async (_name, args, message) => {
-      const { state, chief, researcher } = await approved();
+      const { state, chief, architect } = await approved();
       const spawned = state.spawned.length;
-      const result = await cli(state, chief, ...args(researcher));
+      const result = await cli(state, chief, ...args(architect));
       expect(result.exitCode).not.toBe(0);
       expect(`${result.stdout ?? ""}${result.stderr ?? ""}`).toMatch(message);
       expect(state.spawned).toHaveLength(spawned);
@@ -262,11 +262,11 @@ describe("approved design binding", () => {
     test("the body has one full design block, read from the snapshot, with the marker", async () => {
       const long = `${DESIGN}${"- A long resolved decision. ".repeat(900)}DESIGN-TAIL\n`;
       const ctx = await approved({}, long);
-      await planWith(ctx.state, ctx.chief, ctx.researcher);
-      const snap = snapshotsOf(ctx.state, ctx.researcher);
-      await writeFile(designFile(ctx.state, ctx.researcher), EDITED);
+      await planWith(ctx.state, ctx.chief, ctx.architect);
+      const snap = snapshotsOf(ctx.state, ctx.architect);
+      await writeFile(designFile(ctx.state, ctx.architect), EDITED);
       const script = await forgeBody(ctx, plannerRows(ctx.state).at(-1)!.thread_id);
-      const marker = `<!-- chief-design ${ctx.researcher} r1 -->`;
+      const marker = `<!-- chief-design ${ctx.architect} r1 -->`;
       expect(script.split(marker)).toHaveLength(2);
       expect(script.split("DESIGN-TAIL")).toHaveLength(2);
       expect(script).toContain("DESIGN-ORIGINAL");
@@ -296,14 +296,14 @@ describe("approved design binding", () => {
     // Contract (plan-chains.md Pull request body): a reused pull request whose script reports the design block missing refuses the call. Regression: the call hands Chief a pull request with no design.
     test("a reused pull request that still lacks the design block refuses the call", async () => {
       const ctx = await approved({ projectPath: "/repo/proj1" });
-      await planWith(ctx.state, ctx.chief, ctx.researcher);
+      await planWith(ctx.state, ctx.chief, ctx.architect);
       execFileMock.mockResolvedValue({ stdout: "CHIEF_FORGE branch=feature/x base=main issue_url=https://i/1 pr_url=https://p/2 forge=gh design=missing\n", stderr: "" });
       await expect(forgeBody(ctx, plannerRows(ctx.state).at(-1)!.thread_id)).rejects.toThrow(/lacks the approved design block/);
     });
 
     test("a pull request whose script reports the design block present is handed to Chief", async () => {
       const ctx = await approved({ projectPath: "/repo/proj1" });
-      await planWith(ctx.state, ctx.chief, ctx.researcher);
+      await planWith(ctx.state, ctx.chief, ctx.architect);
       execFileMock.mockResolvedValue({ stdout: "CHIEF_FORGE branch=feature/x base=main issue_url=https://i/1 pr_url=https://p/2 forge=gh design=ok\n", stderr: "" });
       expect(await forgeBody(ctx, plannerRows(ctx.state).at(-1)!.thread_id)).toContain("pr_url=https://p/2");
     });

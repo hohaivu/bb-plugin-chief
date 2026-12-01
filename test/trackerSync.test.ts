@@ -238,7 +238,7 @@ describe("unit resolution", () => {
     w.add({ thread_id: "R3", role: "reviewer", worker_thread_id: "U1" });
     w.add({ thread_id: "R4", role: "reviewer" });
     w.add({ thread_id: "A4", role: "advisor" });
-    w.add({ thread_id: "X1", role: "researcher" });
+    w.add({ thread_id: "X1", role: "architect" });
     w.targets = { R1: ["W1"], R2: ["U2"], R3: [] };
     await w.sync.start(w.rows[0]!, "plan");
     await w.sync.start(w.rows.find((r) => r.thread_id === "U1")!, "task");
@@ -259,7 +259,7 @@ describe("unit resolution", () => {
     ["reviewer with no target falls back to its worker", "R3", "U1"],
     ["branch-only reviewer", "R4", null],
     ["advisor-only consult", "A4", null],
-    ["researcher", "X1", null],
+    ["architect", "X1", null],
   ])("%s → %s", async (_name, threadId, root) => {
     const w = await family();
     await w.sync.attachFiles(w.rows.find((r) => r.thread_id === threadId)!, [{ name: "f.md", content: "x" }]);
@@ -522,7 +522,7 @@ describe("decisions", () => {
 
   test("a row with no unit takes no decision", async () => {
     const w = world();
-    await w.sync.decide(w.add({ thread_id: "X1", role: "researcher" }), "Pick?");
+    await w.sync.decide(w.add({ thread_id: "X1", role: "architect" }), "Pick?");
     await w.sync.decide(w.add({ thread_id: "P9", role: "planner" }), "Pick?");
     expect(w.rowCount()).toBe(0);
   });

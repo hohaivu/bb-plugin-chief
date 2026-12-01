@@ -6,6 +6,8 @@
 import { createHash } from "node:crypto";
 import { clip } from "../core/text";
 import { execFileAsync } from "../runtime/exec";
+import { sanitizeForge } from "./forgeComments";
+import type { Epic } from "../architect/epic";
 
 /** POSIX single-quoting: the only interpolation this script does. */
 export function quote(value: string) {
@@ -23,6 +25,9 @@ function slug(title: string) {
   const hash = createHash("sha256").update(title).digest("hex").slice(0, 8);
   return `${full.slice(0, 51).replace(/-+$/, "") || "task"}-${hash}`;
 }
+
+/** The URL of the GitHub issue whose title is exactly `title` (a shell word), else empty: a bare term search returns near matches. */
+const ghIssueByTitle = (title: string) => `$(TITLE=${title} gh issue list --search ${title} --state all --json title,url --jq '[.[] | select(.title == env.TITLE)][0].url // ""' 2>/dev/null || true)`;
 
 /** issueUrl reuses a plan's shared tracking issue; issueTitle and issueBody replace the task's own title and body on a newly created issue (the pull request keeps title and body). */
 export function forgeInitScript(input: { title: string; base?: string; body?: string; issueUrl?: string; issueTitle?: string; issueBody?: string; designMarker?: string }) {
@@ -74,8 +79,7 @@ export function forgeInitScript(input: { title: string; base?: string; body?: st
     "# A plan's shared issue arrives preset in ISSUE_URL; then none of this runs.",
     'if [ -n "$ISSUE_URL" ]; then :',
     'elif [ "$FORGE" = gh ]; then',
-    '  ISSUE_URL=$(TITLE="$ISSUE_TITLE" gh issue list --search "$ISSUE_TITLE" --state all --json title,url \\',
-    "    --jq '[.[] | select(.title == env.TITLE)][0].url // \"\"' 2>/dev/null || true)",
+    `  ISSUE_URL=${ghIssueByTitle('"$ISSUE_TITLE"')}`,
     '  if [ -z "$ISSUE_URL" ]; then',
     '    ISSUE_URL=$(gh issue create --title "$ISSUE_TITLE" --body "$ISSUE_BODY" 2>/dev/null | grep -o "https://[^ ]*" | tail -1 || true)',
     "  fi",
@@ -157,6 +161,21 @@ export const forgeEnv = () => ({ ...process.env, PATH: serverPath() });
 
 export const FORGE_SCRIPT_TIMEOUT_MS = 120_000;
 
+/** Runs a forge script in the project checkout, serialized behind every other forge script run on this server (one gh/glab writer at a time).
+ * `script` is built inside the queue so it sees what the previous run recorded; `after` records this run's result before the next one starts. */
+export function runForgeScript(state: { forgeRuns: Promise<unknown> }, cwd: string, script: () => string, after?: (stdout: string) => void) {
+  const run = state.forgeRuns.then(async () => {
+    const stdout = String((await execFileAsync("sh", ["-c", script()], { cwd, timeout: FORGE_SCRIPT_TIMEOUT_MS, env: forgeEnv() })).stdout);
+    after?.(stdout);
+    return stdout;
+  });
+  state.forgeRuns = run.catch(() => undefined);
+  return run;
+}
+
+/** The fallback a forge tool returns when the server could not run its script: Chief runs it from the project checkout. */
+export const scriptFallback = (lead: string, script: string, tail: string) => [lead, "", "```sh", script, "```", "", tail].join("\n");
+
 export type Forge = "github" | "gitlab";
 
 /** Pulls the forge target (and, when the reference names its own repo, the repo
@@ -173,16 +192,16 @@ export function parsePullRequestRef(input: string): { target: string; repo: stri
   return { target: input.replace(/^#/, ""), repo: null, forge: null };
 }
 
+/** The checkout's origin URL, or empty when it has none or git fails. */
+export const originUrl = (cwd: string) => execFileAsync("git", ["remote", "get-url", "origin"], { cwd, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() })
+  .then((result) => result.stdout.trim(), () => "");
+
 /** The forge targets a pull request reference could live on, with its number and repo. */
 export async function pullRequestForges(pullRequest: string, cwd: string | null, signal?: AbortSignal) {
   const { target, repo, forge } = parsePullRequestRef(pullRequest);
   let forges: Forge[] = forge ? [forge] : [];
   if (!forges.length) {
-    const remote = cwd && !signal?.aborted
-      ? await execFileAsync("git", ["remote", "get-url", "origin"], { cwd, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() })
-          .then((result) => result.stdout.trim())
-          .catch(() => "")
-      : "";
+    const remote = cwd && !signal?.aborted ? await originUrl(cwd) : "";
     // A self-hosted forge under another name could be either; ask gh, then glab.
     forges = remote.includes("github") ? ["github"] : remote.includes("gitlab") ? ["gitlab"] : ["github", "gitlab"];
   }
@@ -279,4 +298,58 @@ export async function prMerged(pullRequest: string, cwd: string | null, signal?:
     // Unknown: the caller changes nothing.
   }
   return null;
+}
+
+/** A GitHub origin URL: https (optionally with user info), scp-style or ssh; group 4 is owner/repo with any `.git`. Shared by githubRepo and epicScript's shell check. */
+const GITHUB_REMOTE = "^(https://([^@/]+@)?github\\.com/|(ssh://)?git@github\\.com[:/])([^/]+/[^/]+)$";
+
+/** The owner/repo of a GitHub origin URL, else null: the host is checked, never a substring of the URL. */
+export function githubRepo(remote: string) {
+  return new RegExp(GITHUB_REMOTE).exec(remote.trim().replace(/\/$/, ""))?.[4]?.replace(/\.git$/, "") ?? null;
+}
+
+/** chief_epic's script: one GitHub epic issue, one sub-issue per slice, then the sub-issue and blocked_by links, all on origin's repository.
+ * An issue is reused by exact title after one complete, paginated scan of the repository's issues; a failed scan fails the script before any create.
+ * A failed link write passes only when GitHub lists that link as present. So a rerun creates nothing new. Every value is sanitized and quoted here. */
+export function epicScript(epic: Epic) {
+  const oneLine = (text: string) => sanitizeForge(text).replace(/\s+/g, " ").trim();
+  const epicTitle = oneLine(epic.title);
+  const name = (id: string) => id.replace(/[^A-Za-z0-9]/g, "_");
+  return [
+    "set -u",
+    "command -v gh >/dev/null 2>&1 || { echo 'gh is not installed' >&2; exit 1; }",
+    `REPO=$(git remote get-url origin 2>/dev/null | sed -E 's#/$##' | sed -nE ${quote(`s#${GITHUB_REMOTE}#\\4#p`)} | sed 's/[.]git$//')`,
+    '[ -n "$REPO" ] || { echo \'origin is not a GitHub repository\' >&2; exit 1; }',
+    "# GITHUB_REMOTE admits only github.com, so that is origin's host: every gh call names it, whatever GH_HOST says.",
+    "HOST=github.com",
+    "# Every issue of the repository (pull requests left out), one `number id url title` line each, tab-separated.",
+    'ISSUES=$(gh api --hostname "$HOST" --paginate "repos/$REPO/issues?state=all&per_page=100" --jq \'.[] | select(.pull_request == null) | "\\(.number)\\t\\(.id)\\t\\(.html_url)\\t\\(.title)"\') || { echo "could not list the issues of $REPO" >&2; exit 1; }',
+    "TAB=$(printf '\\t')",
+    "# issue TITLE BODY: reuse the issue with exactly this title, else create it; sets URL, NUM and ID (the REST id the link APIs take).",
+    "issue() {",
+    '  HIT=$(printf \'%s\\n\' "$ISSUES" | T="$1" awk -F "$TAB" \'{ t = $0; sub(/^[^\\t]*\\t[^\\t]*\\t[^\\t]*\\t/, "", t) } t == ENVIRON["T"] { print $1 " " $2 " " $3; exit }\')',
+    '  if [ -n "$HIT" ]; then NUM=${HIT%% *}; URL=${HIT##* }; ID=${HIT#* }; ID=${ID% *}; else',
+    '    URL=$(gh issue create -R "$HOST/$REPO" --title "$1" --body "$2") || { echo "could not create issue: $1" >&2; exit 1; }',
+    "    NUM=${URL##*/}",
+    '    ID=$(gh api --hostname "$HOST" "repos/$REPO/issues/$NUM" --jq .id) || { echo "could not read issue $URL" >&2; exit 1; }',
+    '    ISSUES=$(printf \'%s\\n%s\\t%s\\t%s\\t%s\' "$ISSUES" "$NUM" "$ID" "$URL" "$1")',
+    "  fi",
+    '  case "$URL" in "https://$HOST/$REPO/issues/$NUM") ;; *) echo "issue $URL is not on $HOST/$REPO" >&2; exit 1 ;; esac',
+    "}",
+    "# link PATH FIELD ID: write the link, or confirm GitHub already lists it; any other outcome fails the script.",
+    "link() {",
+    '  gh api --hostname "$HOST" "repos/$REPO/$1" -F "$2=$3" >/dev/null 2>&1 && return',
+    '  gh api --hostname "$HOST" --paginate "repos/$REPO/$1" --jq \'.[].id\' 2>/dev/null | grep -qx "$3" || { echo "could not link $1 to $3" >&2; exit 1; }',
+    "}",
+    `issue ${quote(`Epic: ${epicTitle}`)} ${quote(sanitizeForge(["## Summary", epic.summary, "", "## Decisions", epic.decisions].join("\n")))}`,
+    "EPIC_URL=$URL; EPIC_NUM=$NUM",
+    ...epic.slices.flatMap((slice) => [
+      `issue ${quote(`${epicTitle} — ${slice.id}: ${oneLine(slice.title)}`)} ${quote(sanitizeForge([slice.body, "", `Demo: ${slice.demo}`].join("\n")))}`,
+      `${name(slice.id)}_NUM=$NUM; ${name(slice.id)}_ID=$ID`,
+      'link "issues/$EPIC_NUM/sub_issues" sub_issue_id "$ID"',
+    ]),
+    ...epic.slices.flatMap((slice) => slice.blockedBy.map((blocker) =>
+      `link "issues/$${name(slice.id)}_NUM/dependencies/blocked_by" issue_id "$${name(blocker)}_ID"`)),
+    "printf 'CHIEF_EPIC %s\\n' \"$EPIC_URL\"",
+  ].join("\n");
 }

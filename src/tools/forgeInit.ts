@@ -1,10 +1,8 @@
-import { forgeInitScript } from "../forge/forge";
+import { forgeInitScript, runForgeScript, scriptFallback } from "../forge/forge";
 import { sanitizeForge } from "../forge/forgeComments";
 import { clip } from "../core/text";
 import { chainOf, type PlanWave } from "../plan/waveSchedule";
 import { z } from "zod";
-import { execFileAsync } from "../runtime/exec";
-import { FORGE_SCRIPT_TIMEOUT_MS, serverPath } from "../forge/forge";
 import type { Ctx } from "../runtime/context";
 
 /** Longest mission, success criteria or constraints text chief_forge_init puts in a pull request body. */
@@ -79,10 +77,10 @@ export function registerForgeInitTool(ctx: Ctx) {
           stacked = true;
         }
         // The approved design rides in full from its write-once snapshot (never design.md); a binding failure refuses before the script runs.
-        const researcherId = planner.research_thread_id;
-        const design = researcherId ? await ctx.approvedDesign(researcherId, planner.research_report_seq, caller.project_id) : undefined;
+        const architectId = planner.research_thread_id;
+        const design = architectId ? await ctx.approvedDesign(architectId, planner.research_report_seq, caller.project_id) : undefined;
         // Plain text without < or >: glab's JSON escapes those, so a grep on the marker still matches.
-        designMarker = researcherId ? `chief-design ${researcherId} r${planner.research_report_seq}` : undefined;
+        designMarker = architectId ? `chief-design ${architectId} r${planner.research_report_seq}` : undefined;
         body = [
           params.body ?? `Tracking work for ${params.title}.`,
           ...(briefSections.length ? ["", ...briefSections] : []),
@@ -90,7 +88,7 @@ export function registerForgeInitTool(ctx: Ctx) {
           "", clip(planner.result ?? "", 1_500),
           "</details>",
           ...(design ? [
-            "", `<details><summary>Design — approved by the user (researcher ${researcherId})</summary>`,
+            "", `<details><summary>Design — approved by the user (architect ${architectId})</summary>`,
             `<!-- ${designMarker} -->`,
             "", sanitizeForge(design.designText),
             "", `Fact report: ${design.factsPath}`,
@@ -136,21 +134,12 @@ export function registerForgeInitTool(ctx: Ctx) {
               return [pair.slice(0, at), pair.slice(at + 1)];
             })) as Record<string, string> };
           };
-          const run = ctx.state.forgeRuns.then(async () => {
-            script = forgeInitScript({ ...params, body, designMarker, ...planIssue() }).script;
-            const out = await execFileAsync("sh", ["-c", script], {
-              cwd, timeout: FORGE_SCRIPT_TIMEOUT_MS,
-              env: { ...process.env, PATH: serverPath() },
-            });
+          const stdout = await runForgeScript(ctx.state, cwd, () => script = forgeInitScript({ ...params, body, designMarker, ...planIssue() }).script, (out) => {
             // Recorded before the next wave's run starts, so that run reuses this issue.
-            const { values } = parse(out.stdout);
-            if (planner && values.branch && values.forge && values.issue_url) {
-              store.setPlanIssueUrl(planner.thread_id, values.issue_url);
-            }
-            return out;
+            const { values } = parse(out);
+            if (planner && values.branch && values.forge && values.issue_url) store.setPlanIssueUrl(planner.thread_id, values.issue_url);
           });
-          ctx.state.forgeRuns = run.catch(() => undefined);
-          const { line, values } = parse((await run).stdout);
+          const { line, values } = parse(stdout);
           if (line && values.pr_url && values.design === "missing") designMissing = values.pr_url;
           else if (line && values.branch && values.forge) {
             return `The forge pre-flight already ran in the project checkout: branch=${values.branch} base=${values.base ?? ""} issue_url=${values.issue_url ?? ""} pr_url=${values.pr_url ?? ""}. Pass branch, issueUrl and prUrl to chief_delegate, omitting whatever came back empty — an empty issue_url usually means the repository has issues disabled, not a failure. Do not run anything yourself.`;
@@ -163,12 +152,10 @@ export function registerForgeInitTool(ctx: Ctx) {
         failure = clip(failure, 200);
         bb.log.warn(`Server-side forge pre-flight fell back to Chief: ${failure}`);
       }
-      return [
-        ...(failure ? [`Running it on the server did not finish (${failure}), so run it yourself.`] : []),
-        "Run this from the project checkout, verbatim. Every value is already substituted and quoted, every forge step is best-effort, and your own checkout never moves:",
-        "", "```sh", script, "```", "",
-        `The last line is CHIEF_FORGE branch=… base=… issue_url=… pr_url=…. Pass those to chief_delegate as branch, issueUrl and prUrl, omitting whatever came back empty — an empty issue_url usually means the repository has issues disabled, and an empty branch means the cut failed, so ${stacked ? "the stacked base branch could not be cut: rerun chief_forge_init, and do not delegate without a branch" : "delegate without one and the worktree uses the project default"}. Neither is a failure to report as one. The branch will be ${branch}.${designMarker ? " If it ends design=missing, the pull request lacks the approved design block: run chief_forge_init again." : ""}`,
-      ].join("\n");
+      return scriptFallback(
+        `${failure ? `Running it on the server did not finish (${failure}), so run it yourself.\n` : ""}Run this from the project checkout, verbatim. Every value is already substituted and quoted, every forge step is best-effort, and your own checkout never moves:`,
+        script,
+        `The last line is CHIEF_FORGE branch=… base=… issue_url=… pr_url=…. Pass those to chief_delegate as branch, issueUrl and prUrl, omitting whatever came back empty — an empty issue_url usually means the repository has issues disabled, and an empty branch means the cut failed, so ${stacked ? "the stacked base branch could not be cut: rerun chief_forge_init, and do not delegate without a branch" : "delegate without one and the worktree uses the project default"}. Neither is a failure to report as one. The branch will be ${branch}.${designMarker ? " If it ends design=missing, the pull request lacks the approved design block: run chief_forge_init again." : ""}`);
     },
   });}
 

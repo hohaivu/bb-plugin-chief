@@ -1,3 +1,4 @@
+import { isEpicArchitect, parseEpic } from "../architect/epic";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -31,10 +32,12 @@ export interface ReportIntakeAdapters {
   enqueueBlockedComment(row: ManagedRow, seq: number, blocker: string | undefined, recommendation: string | undefined): void;
   /** In-batch plan log append (server.ts appendPlanLog). */
   appendPlanLog(row: ManagedRow, entries: (FailEntry & { kind: "FAIL" })[]): void;
-  /** The alert's Next line for the row as committed: nextAction(row, true) ?? waveWaitLine(row) ?? the researcher line ?? the inspect line, word for word as today. */
+  /** The alert's Next line for the row as committed: nextAction(row, true) ?? waveWaitLine(row) ?? the architect line ?? the inspect line, word for word as today. */
   actionLine(row: ManagedRow): string;
   recordedCommands(threadId: string): Promise<RecordedCommand[] | null>;
   reportStamp(threadId: string): Promise<string | null>;
+  /** An epic Architect's live epic.md, or null when it is missing or unreadable. */
+  readEpic(threadId: string): Promise<string | null>;
   /** Hands the files an accepted report wrote to the tracker sync. Called after the commit and before the alert; never awaited, never throws. */
   trackFiles(row: ManagedRow, files: { name: string; content: string }[]): void;
   warn(message: string): void;
@@ -73,7 +76,7 @@ export function hasSpecBaseline(body: string): boolean {
 }
 
 /** Every reason a report cannot be saved, one line per failing field: the field, its actual size or value, the limit, and the fix. */
-export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id" | "research_design" | "plan_epic">, params: ReportParams, plan: string | unknown[] | undefined): string[] {
+export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & { architect_mode?: string | null }, params: ReportParams, plan: string | unknown[] | undefined): string[] {
   const errors: string[] = [];
   const num = (n: number) => n.toLocaleString("en-US");
   const ready = params.state === "ready";
@@ -103,8 +106,11 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id" | "r
   onlyWhenReady("regression", params.regression);
   onlyWhenReady("plan", params.plan);
   onlyWhenReady("findings", params.findings);
-  if (params.waitingOnUser !== undefined && !(row.role === "researcher" && row.research_design === 1 && (params.state === "active" || params.state === "blocked"))) {
-    errors.push(`waitingOnUser is only for a design researcher's active or blocked report (role ${row.role}, state "${params.state}"); remove it.`);
+  if (params.waitingOnUser !== undefined && !(row.role === "architect" && (params.state === "active" || params.state === "blocked"))) {
+    errors.push(`waitingOnUser is only for an Architect's active or blocked report (role ${row.role}, state "${params.state}"); remove it.`);
+  }
+  if (params.epicReview !== undefined && !(isEpicArchitect(row) && params.state === "active")) {
+    errors.push(`epicReview is only for an epic Architect's active report (role ${row.role}, state "${params.state}"); remove it.`);
   }
   // Emptiness, length and role are independent of each other and of state: each failing one gets its own line.
   if (params.lesson !== undefined) {
@@ -171,9 +177,8 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id" | "r
   // The plan's own shape and rules are checked whatever the state and role; those two have their own lines.
   if (plan !== undefined) {
     if (row.role !== "planner") errors.push(`plan is only for a planner's ready report (role is ${row.role}); remove it.`);
-    if (row.role === "planner" && row.plan_epic) errors.push("plan is not allowed from an epic planner; report ready with no plan and put the epic URL in result.");
     else errors.push(...checkPlan(plan));
-  } else if (row.role === "planner" && ready && !row.plan_epic) {
+  } else if (row.role === "planner" && ready) {
     errors.push("plan is missing; a planner's ready report requires the full plan body, as a string or an array of {body, dependsOn?, design?}.");
   }
   return errors;
@@ -305,7 +310,7 @@ export type ReportAlertInput = {
   preview: boolean;
   /** The id of the proposed lesson this report stored, else null. */
   lessonId: number | null;
-  /** `Read at <sha>…` for a researcher or planner report, else null. */
+  /** `Read at <sha>…` for an architect or planner report, else null. */
   stamp: string | null;
 };
 
@@ -438,11 +443,11 @@ export function reportFileBody(input: {
 
 /** The one owner of chief_report acceptance and publication: required state commits first, then the optional files and the alert. */
 export function createReportIntake(adapters: ReportIntakeAdapters): { report(threadId: string, params: ReportParams, callerProjectId: string): Promise<boolean> } {
-  const { db, store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, trackFiles, warn, event } = adapters;
+  const { db, store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, readEpic, trackFiles, warn, event } = adapters;
   async function report(threadId: string, params: ReportParams, callerProjectId: string) {
     const found = await lookupRow(threadId, callerProjectId);
     // A row recovered from spawn metadata is only a candidate until the report validates: a rejection writes nothing.
-    const candidate = found.row ?? (found.pending && { role: found.pending.role, plan_thread_id: null, research_design: null, plan_epic: found.pending.planEpic ? 1 : null });
+    const candidate = found.row ?? (found.pending && { role: found.pending.role, plan_thread_id: null });
     if (!candidate || candidate.role === "chief") throw new Error("chief_report is available only in managed worker, planner, reviewer, and advisor threads.");
     if (found.row && ["complete", "archived", "deleted"].includes(found.row.state)) {
       throw new Error(`Managed thread ${threadId} is ${found.row.state} and can no longer report.`);
@@ -467,28 +472,28 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     // The launch row may have landed while the lookup awaited; keep it, as a recovery candidate has no PR or branch.
     if (found.pending && !store.get(threadId)) store.insert(found.pending);
     const row = store.get(threadId)!;
+    if (isEpicArchitect(row) && params.state === "ready") {
+      // The epic's one advisor round must have reported, and the epic.md chief_epic will snapshot must parse.
+      if (row.plan_review !== "approved" && row.plan_review !== "changes") {
+        throw new Error(`chief_report was not saved: epic.md has not had its advisor review (review ${row.plan_review ?? "not requested"}). Report active with epicReview: true when epic.md is complete, wait for Chief to relay the advisor's report, correct epic.md, get the user's approval, then report ready.`);
+      }
+      const text = await readEpic(threadId);
+      const parsed = text?.trim() ? parseEpic(text) : { errors: ["epic.md is missing or empty."] };
+      if ("errors" in parsed) throw new Error(`chief_report was not saved: epic.md does not parse; fix it and report ready again:\n${parsed.errors.map((line) => `- ${line}`).join("\n")}`);
+    }
     // checkReport proved the shape: a wave array here is {body, dependsOn?, design?, spec?, feature?, reshape?}[], with bodies not yet trimmed if JSON-decoded.
     const waveList = Array.isArray(plan) ? (plan as WaveInput[]).map((wave) => ({ ...wave, body: wave.body.trim() })) : undefined;
     const planInput: string | WaveInput[] | undefined = waveList ?? (plan as string | undefined);
     const verdict = params.state === "ready" ? params.verdict ?? null : null;
     const plannerReady = row.role === "planner" && params.state === "ready";
-    // A replacement plan (or epic) would drop the live advisor's gate: refuse it before the plan files or the state change.
-    // An epic has no plan payload, so any of its reports mid-review, or after the review decided it, would overwrite the reviewed result and its completion route.
-    const epicReview = row.role === "planner" && !!row.plan_epic;
+    // A replacement plan would drop the live advisor's gate: refuse it before the plan files or the state change.
     const guarded = planReview.reportGuard(row, plannerReady && !!planInput);
-    const kind = epicReview ? "epic" : "plan";
     const advisorBusy = () => {
-      if (!guarded) return;
-      const refusal = planReview.reportRefusal(threadId);
-      if (!refusal) return;
-      switch (refusal.kind) {
-        case "inReview": throw new Error(`chief_report was not saved: ${kind} ${threadId} is in its one advisor review (${refusal.advisor.thread_id}); wait for its report before submitting a new ${epicReview ? "report" : "plan"}.`);
-        case "delivered": throw new Error(`chief_report was not saved: epic revision ${threadId} already delivered; its result stands. Chief completes it.`);
-        case "decided": throw new Error(`chief_report was not saved: epic ${threadId} already has its review outcome (${refusal.outcome}); its result stands. Chief completes it, or revises it with chief_plan revises.`);
-      }
+      const refusal = guarded ? planReview.reportRefusal(threadId) : null;
+      if (refusal) throw new Error(`chief_report was not saved: plan ${threadId} is in its one advisor review (${refusal.advisor.thread_id}); wait for its report before submitting a new plan.`);
     };
     advisorBusy();
-    if (guarded && planAdmissions.has(threadId)) throw new Error(`chief_report was not saved: an advisor review of ${kind} ${threadId} is starting; wait for its report before submitting a new ${epicReview ? "report" : "plan"}.`);
+    if (guarded && planAdmissions.has(threadId)) throw new Error(`chief_report was not saved: an advisor review of plan ${threadId} is starting; wait for its report before submitting a new plan.`);
     if (guarded) planAdmissions.add(threadId);
     try {
     const planWaves = plannerReady && planInput ? await writePlan(threadId, row.project_id, planInput) : null;
@@ -542,6 +547,8 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         findings: row.role === "reviewer" && findingList ? JSON.stringify(findingList) : null,
         waitingOnUser: params.waitingOnUser ? 1 : 0, now,
       });
+      // An epic Architect asks for its one advisor round; a decided or running round is never reset.
+      if (params.epicReview) store.requestEpicReview(threadId);
       if (row.role === "advisor" && (params.state === "ready" || params.state === "blocked")) {
         store.markAdvised(threadId, now);
         // The plan's one review: the first advice from any of its advisors decides it.
@@ -614,7 +621,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const preview = reviewerVerdict && !!verdictPath && !!params.result;
     const waveLines = plannerReady && planWaves ? planWaves.map((wave, index) => `Wave ${index + 1} of ${planWaves.length}: ${wave.path}`) : [];
     // Optional enrichment: the state, seq and pending alert are already committed above.
-    const stamp = row.role === "researcher" || row.role === "planner" ? await reportStamp(threadId) : null;
+    const stamp = row.role === "architect" || row.role === "planner" ? await reportStamp(threadId) : null;
     const layout = reportAlert({ role: row.role, title: row.title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp, lessonId });
     // Long-or-clipped is decided from this first pass; the pass that follows only adds the pointer.
     const first = layout(null);

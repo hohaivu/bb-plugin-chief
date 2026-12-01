@@ -6,7 +6,6 @@ interface ReviewRow {
   created_at: number;
   plan_thread_id: string | null;
   plan_waves: string | null;
-  plan_epic: number | null;
   plan_review: string | null;
   replaces_thread_id: string | null;
   last_report_state: string | null;
@@ -33,21 +32,18 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     return { attempt, decider };
   }
 
-  /** A planner has a reviewable result: a task plan's waves, or an epic's ready report (an epic has no waves). */
-  const hasResult = (planner: Row) => !!planner.plan_waves || (!!planner.plan_epic && planner.last_report_state === "ready");
+  /** An advisor of an epic Architect's epic.md (its plan_thread_id names the Architect): no plan chain. */
+  const reviewsEpic = (row: Row) => row.role === "advisor" && !!row.plan_thread_id && get(row.plan_thread_id)?.role === "architect";
 
-  /** A planner worth a next-action line: it carries a task plan's waves or is an epic, whatever its last report says. Wider than hasResult on purpose. */
-  const hasPlan = (planner: Row) => !!planner.plan_waves || !!planner.plan_epic;
-
-  /** A revision delivers with its stored result: an epic's ready report, a task's plan. Live state never enters this rule: a thread that goes busy again keeps its report. */
-  const delivers = (r: Row) => r.plan_epic ? r.last_report_state === "ready" : !!r.plan_waves;
+  /** A planner has a reviewable result, and a revision has delivered: its stored plan's waves. Live state never enters this rule. */
+  const hasResult = (planner: Row) => !!planner.plan_waves;
 
   /** The planners revising planner P, newest first: the delivered one, and the attempt (usable, busy, idle or blocked, not delivered; a superseded complete or a failed one is not). */
   function revisions(plannerId: string) {
     const rows = all().filter((r) => r.role === "planner" && r.replaces_thread_id === plannerId).reverse();
     const live = rows.filter(usable);
-    const attempt = live.find((r) => !delivers(r) && (busy(r.state) || r.state === "idle" || r.state === "blocked"));
-    return { all: rows, delivered: live.find(delivers), attempt, busy: attempt && busy(attempt.state) ? attempt : undefined };
+    const attempt = live.find((r) => !hasResult(r) && (busy(r.state) || r.state === "idle" || r.state === "blocked"));
+    return { all: rows, delivered: live.find(hasResult), attempt, busy: attempt && busy(attempt.state) ? attempt : undefined };
   }
 
   type Review =
@@ -59,10 +55,9 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     // A stored value no tool writes: no refusal or next action, only the roster's changes-requested wording.
     | { kind: "unrecognized"; decider?: Row; by?: Row };
 
-  /** A planner's review state. `delivered` (changes only) is the one delivered-revision rule: a usable delivered revision, or a completed task original
-   * (a task revision's plan intake completes it: completeSuperseded). An epic original stays open until Chief completes both. */
+  /** A planner's review state. `delivered` (changes only) is the one delivered-revision rule: a usable delivered revision, or a completed original
+   * (a revision's plan intake completes it: completeSuperseded). */
   function status(planner: Row) {
-    const epic = !!planner.plan_epic;
     const { attempt, decider } = advisors(planner.thread_id);
     let review: Review;
     if (!planner.plan_review) review = { kind: "unreviewed" };
@@ -71,9 +66,9 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     else if (planner.plan_review !== "changes") review = { kind: "unrecognized", decider, by: revisions(planner.thread_id).delivered };
     else {
       const { delivered: by, busy: working } = revisions(planner.thread_id);
-      review = { kind: "changes", decider, by, busy: working, delivered: !!by || (!epic && planner.state === "complete") };
+      review = { kind: "changes", decider, by, busy: working, delivered: !!by || planner.state === "complete" };
     }
-    return { epic, closed: epic && planner.state === "complete", revises: planner.replaces_thread_id, review };
+    return { revises: planner.replaces_thread_id, review };
   }
 
   /** Why chief_consult may not review planner P now, or null. */
@@ -89,7 +84,6 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
   /** Why chief_plan revises may not start a revision of planner P, or `ok` with the advisor that asked for changes. */
   function revisionRefusal(planner: Row) {
     const s = status(planner);
-    if (s.closed) return { kind: "closed" } as const;
     const r = s.review;
     if (r.kind !== "changes") return { kind: r.kind === "unreviewed" && s.revises ? "isRevision" : "notChanges" } as const;
     if (r.delivered) return { kind: "delivered", by: r.by } as const;
@@ -103,18 +97,13 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
   /** A task revision's ready plan completes its original only when the original's review asked for changes. */
   const completesOriginal = (original: Row | undefined) => original?.role === "planner" && original.plan_review === "changes";
 
-  /** A planner report the advisor review must guard: any epic report, or a ready report carrying a plan. */
-  const reportGuard = (row: Row, readyWithPlan: boolean) => row.role === "planner" && (!!row.plan_epic || readyWithPlan);
+  /** A planner report the advisor review must guard: a ready report carrying a plan. */
+  const reportGuard = (row: Row, readyWithPlan: boolean) => row.role === "planner" && readyWithPlan;
 
   /** Why a guarded report from planner `threadId` is refused, read from the live rows, or null. */
   function reportRefusal(threadId: string) {
     const { attempt } = advisors(threadId);
     if (attempt) return { kind: "inReview", advisor: attempt } as const;
-    const planner = get(threadId);
-    if (!planner?.plan_epic) return null;
-    // A revision gets no review: its ready report is its delivery, so a later report must not replace it (a blocked attempt may still retry).
-    if (planner.replaces_thread_id && delivers(planner)) return { kind: "delivered" } as const;
-    if (planner.plan_review === "approved" || planner.plan_review === "changes") return { kind: "decided", outcome: planner.plan_review } as const;
     return null;
   }
 
@@ -130,22 +119,21 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
    * a delivered revision is checked before an attempt so it keeps the chain when it goes busy or idle again. */
   function owner(row: Row): Chain {
     const P = row.role === "advisor" ? (row.plan_thread_id ? get(row.plan_thread_id) : undefined) : row.replaces_thread_id ? get(row.replaces_thread_id) : row;
-    if (!P || !usable(P)) return { kind: "closed", owner: null };
+    if (!P || !usable(P) || reviewsEpic(row)) return { kind: "closed", owner: null };
     const { delivered, attempt } = revisions(P.thread_id);
-    if (P.state === "complete") return !P.plan_epic && delivered ? { kind: "revised", owner: delivered.thread_id } : { kind: "closed", owner: null };
+    if (P.state === "complete") return delivered ? { kind: "revised", owner: delivered.thread_id } : { kind: "closed", owner: null };
     if (!hasResult(P)) return { kind: "planning", owner: P.thread_id };
     const { attempt: advisor, decider } = advisors(P.thread_id);
     switch (P.plan_review) {
       case "required": return advisor ? { kind: "advising", owner: advisor.thread_id } : { kind: "consult", owner: P.thread_id };
       case "approved": return { kind: "approved", owner: P.thread_id };
       case "changes":
-        // A completed epic revision hands the chain back to P: its only open call is chief_complete (P).
-        if (delivered) return { kind: "revised", owner: P.plan_epic && delivered.state === "complete" ? P.thread_id : delivered.thread_id };
+        if (delivered) return { kind: "revised", owner: delivered.thread_id };
         if (attempt) return { kind: "revising", owner: attempt.thread_id };
         return { kind: "revise", owner: P.thread_id, decider };
       default: return { kind: "plan", owner: P.thread_id };
     }
   }
 
-  return { advisors, revisions, owner, hasResult, hasPlan, clearsReview, completesOriginal, status, consultRefusal, revisionRefusal, reportGuard, reportRefusal, advisorStale };
+  return { reviewsEpic, advisors, revisions, owner, hasResult, clearsReview, completesOriginal, status, consultRefusal, revisionRefusal, reportGuard, reportRefusal, advisorStale };
 }

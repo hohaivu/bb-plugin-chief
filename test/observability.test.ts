@@ -284,23 +284,23 @@ describe("plugin warnings leave no script, prompt or code in the Sentry envelope
   const CODE = "C1_CODE";
   const TEXT = "P1_PROMPT";
 
-  // The surviving warning that carries an arbitrary diagnostic: a chief_research call whose ledger row cannot be written. A trigger makes the database error hold the sentinels, as a CLI error would.
+  // The surviving warning that carries an arbitrary diagnostic: a chief_architect call whose ledger row cannot be written. A trigger makes the database error hold the sentinels, as a CLI error would.
   test.each([
     ["an execFile timeout echoing the command", [SCRIPT, PROMPT], echoed],
     ["a marker-free JSON error.message", [CODE, TEXT], `Invalid workflow: const ${CODE} = 1; prompt ${TEXT}`],
     ["malformed CLI output", [CODE, TEXT], `${CODE} ${TEXT}`],
-  ] as [string, string[], string][])("%s in a chief_research call record: the log keeps the diagnostic, the serialized envelope is the fixed code only", async (_name, sentinels, diagnostic) => {
+  ] as [string, string[], string][])("%s in a chief_architect call record: the log keeps the diagnostic, the serialized envelope is the fixed code only", async (_name, sentinels, diagnostic) => {
     const state = await setup();
     await state.harness.behavior.setSettings({ plannerEnabled: true, sentryDsn: DSN });
     const chief = await start(state);
     state.db.exec(`CREATE TRIGGER refuse_call_row BEFORE INSERT ON chief_research_calls BEGIN SELECT RAISE(ABORT, '${diagnostic.replace(/'/g, "''")}'); END`);
 
-    const reply = await state.harness.behavior.callAgentTool("chief_research", { question: "Who calls this?", design: false }, { threadId: chief.threadId, projectId: "proj_1" }) as string;
+    const reply = await state.harness.behavior.callAgentTool("chief_architect", { question: "Who calls this?" }, { threadId: chief.threadId, projectId: "proj_1" }) as string;
     await flush();
 
     expect(reply).toMatch(/thr_\w+/);
     // Non-vacuous: the local log still holds the real diagnostic with every sentinel, so the outbound copy was never built from it.
-    const local = state.harness.logEntries.filter((entry) => entry.level === "warn" && entry.message.includes("Could not record chief_research call"));
+    const local = state.harness.logEntries.filter((entry) => entry.level === "warn" && entry.message.includes("Could not record chief_architect call"));
     expect(local.some((entry) => sentinels.every((sentinel) => entry.message.includes(sentinel)))).toBe(true);
     expect(fetchMock).toHaveBeenCalledOnce();
     const body = fetchMock.mock.calls[0]![1].body as string;
