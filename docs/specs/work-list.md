@@ -260,15 +260,18 @@ Only the owner row renders a line in Pending. The lines are:
 
 ### Epic Architect and its advisor
 
-An epic Architect has `architect_mode` `epic`. No plan chain owns it. Its line comes from `architectNextLine` in `src/architect/architect.ts`:
+An epic Architect has `architect_mode` `epic`. No plan chain owns it. Its line comes from `architectNextLine` in `src/architect/architect.ts`. The first matching check gives the line:
 
-| Architect state | Line |
-| --- | --- |
-| `active`, `plan_review` `requested` | Start the one advisor review: `chief_consult` with `architectThreadId`. |
-| `active`, `plan_review` `required` | Wait for the advisor's report, then relay it with `chief_continue`. |
-| `ready` | The user approved epic.md. Create the issues with `chief_epic`, then complete the Architect. |
-| `blocked`, `waitingOnUser` | Read the round in epic.md, escalate it with `chief_escalate`, and write it under Need you. |
-| Other states | The generic line of `nextAction`. |
+| Order | Condition | Line |
+| --- | --- | --- |
+| 1 | `active` or `blocked`, `waitingOnUser` | Owner-wait route. `active` gives the design discussion line. `blocked` reads epic.md, escalates the round with `chief_escalate`, and writes it under Need you. |
+| 2 | `ready` | The user approved epic.md. Create the issues with `chief_epic`, then complete the Architect. |
+| 3 | `plan_review` `requested` | Start the one advisor review: `chief_consult` with `architectThreadId`. |
+| 4 | `plan_review` `required` | Wait for the advisor's report, then relay it with `chief_continue`. |
+| 5 | None of the above | Generic fallback: the generic line of `nextAction`. No epic line applies. |
+
+- Checks 3 and 4 do not require `active`. A `blocked` epic without `waitingOnUser` gets the consult or wait line when its `plan_review` matches. Reason: the review state, not the Architect state, decides the epic's next step.
+- Checks 1 and 2 never match together, because each needs a different state. Reason: `ready` never waits on the owner.
 
 An epic advisor is the advisor row whose `plan_thread_id` names an Architect. Reason: the row reviews epic.md, not a plan.
 

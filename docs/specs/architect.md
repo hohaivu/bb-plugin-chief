@@ -151,7 +151,7 @@ The epic rules set the content of the slices. They require vertical thin slices,
 ### Epic advisor review
 
 - `chief_consult` with `architectThreadId` starts the one advisor review of an epic. It needs `plan_review` `requested`. Reason: one review per epic.
-- The consult writes the write-once snapshot `epic-review-r<seq>.md` from the live epic.md. `<seq>` is the sequence of the Architect's latest report at consult time, the `active` report with `epicReview`. Reason: the consult runs before the ready report, so no ready sequence exists yet.
+- The consult writes the write-once snapshot `epic-review-r<seq>.md` from the live epic.md. `<seq>` is the stored `report_seq` of the Architect at consult time. It may be later than the `active` report with `epicReview`, because a progress report increments `report_seq` and keeps `plan_review` `requested`. Reason: the file name records the stored sequence at consult, not the report that asked for review.
 - `chief_epic` names its snapshot `epic-approved-r<seq>.md` with the ready-report sequence. The review snapshot and the approved snapshot are different files, and the review snapshot never feeds `chief_epic`.
 - The advisor reads that snapshot. Its brief holds the epic checklist and the snapshot path.
 - The advisor thread links to the Architect as `plan_thread_id`. The server sets `plan_review` to `required`.
@@ -165,13 +165,13 @@ The epic rules set the content of the slices. They require vertical thin slices,
 | --- | --- |
 | `active`, waiting, Design | Tell the user once that the discussion waits in the Architect thread. Do not poll or stop it. |
 | `blocked`, waiting, Design | Read the round in design.md, escalate it with `chief_escalate`, and write it under Need you. The user answers in the Architect thread. |
-| `active`, epic, `plan_review` `requested` | Start the one advisor review: `chief_consult` with `architectThreadId`. |
-| `active`, epic, `plan_review` `required` | Wait for the advisor's report, then relay it with `chief_continue`. |
+| Epic, `plan_review` `requested`, not ready and no owner wait | Start the one advisor review: `chief_consult` with `architectThreadId`. |
+| Epic, `plan_review` `required`, not ready and no owner wait | Wait for the advisor's report, then relay it with `chief_continue`. |
 | `ready`, epic | The user approved epic.md. Create the issues with `chief_epic`, then complete the Architect. |
 | `ready`, Design (the result has a `Design:` line) | Plan it with `chief_plan` and `architectThreadId`, or delegate it with `chief_delegate` and the `Design:` path. |
 | `ready`, Answer | Relay the answer and the recommendation to the user, then complete the Architect. |
 
-- A light Architect, or a blocked Architect without `waiting_on_user`, keeps the generic Next lines. Reason: only a design discussion has a user wait.
+- A light Architect keeps the generic Next lines. A blocked Architect without `waiting_on_user` also keeps them, unless it is an epic with `plan_review` `requested` or `required`. Reason: only a design discussion or an epic review has its own line.
 - nextAction keys the Design outcome on a line that starts with `Design:` in the ready result. Reason: nextAction is synchronous and cannot read a file.
 
 ### Report
