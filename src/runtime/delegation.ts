@@ -9,7 +9,7 @@ import { repairTarget, type ReviewGate } from "../db/threadStore";
 import { CONTINUE_REMINDERS, planAdmissions, planOnly } from "../core/roles";
 import { type FailEntry, type ManagedRow, type ReportFinding, terminal } from "../types";
 import { clip } from "../core/text";
-import { parseEpic } from "../architect/epic";
+import { isEpicArchitect, parseEpic } from "../architect/epic";
 import { prMerged } from "../forge/forge";
 import { z } from "zod";
 import { consultParams, delegateParams, logParams, planParams } from "../tools/shapes";
@@ -51,7 +51,7 @@ export function createDelegation(ctx: Ctx) {
     } else if (architectThreadId) {
       const architect = store.get(architectThreadId);
       if (!architect || architect.role !== "architect" || !ctx.controlsThread(architect, chief.thread_id)) throw new Error(`No managed Architect ${architectThreadId} for this Chief.`);
-      if (architect.architect_mode === "epic") throw new Error(`Architect ${architectThreadId} is an epic Architect: its epic becomes issues through chief_epic, not a plan. Plan each slice later with its own chief_architect or chief_plan.`);
+      if (isEpicArchitect(architect)) throw new Error(`Architect ${architectThreadId} is an epic Architect: its epic becomes issues through chief_epic, not a plan. Plan each slice later with its own chief_architect or chief_plan.`);
       if (architect.last_report_state !== "ready" || (architect.state !== "ready" && architect.state !== "complete")) {
         throw new Error(`Architect ${architectThreadId} has no approved design yet: its last report is ${architect.last_report_state ?? "missing"}; wait for its ready report.`);
       }
@@ -175,7 +175,7 @@ export function createDelegation(ctx: Ctx) {
   /** chief_consult architectThreadId: the one advisor round of an epic Architect's epic.md, reviewed from a write-once snapshot. */
   async function startEpicConsult(params: z.infer<typeof consultParams>, architectId: string, chiefThreadId: string, projectId: string) {
     const architect = store.get(architectId);
-    if (!architect || architect.role !== "architect" || architect.architect_mode !== "epic" || !ctx.controlsThread(architect, chiefThreadId)) {
+    if (!architect || !isEpicArchitect(architect) || !ctx.controlsThread(architect, chiefThreadId)) {
       throw new Error(`No managed epic Architect ${architectId} for this Chief.`);
     }
     if (architect.plan_review !== "requested") {

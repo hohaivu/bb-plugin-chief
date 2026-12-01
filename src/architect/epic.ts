@@ -64,3 +64,6 @@ export function parseEpic(text: string): Epic | { errors: string[] } {
   if (errors.length) return { errors };
   return { title, summary: section("summary"), decisions: section("decisions"), slices };
 }
+
+/** An Architect in epic mode: its result is an epic.md that becomes issues through chief_epic, never a plan. */
+export const isEpicArchitect = (row: { role: string; architect_mode?: string | null } | undefined) => row?.role === "architect" && row.architect_mode === "epic";

@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { clip } from "../core/text";
-import { epicScript, FORGE_SCRIPT_TIMEOUT_MS, forgeEnv } from "../forge/forge";
-import { execFileAsync } from "../runtime/exec";
+import { epicScript, originUrl, runForgeScript, scriptFallback } from "../forge/forge";
 import type { Ctx } from "../runtime/context";
+import { isEpicArchitect } from "../architect/epic";
 
 export function registerEpicTool(ctx: Ctx) {
   const { bb, store } = ctx;
@@ -17,7 +17,7 @@ export function registerEpicTool(ctx: Ctx) {
       const caller = context.threadId ? store.get(context.threadId) : undefined;
       if (!ctx.isActiveChief(caller)) throw new Error("chief_epic requires an active registered Chief thread.");
       const architect = store.get(architectThreadId);
-      if (!architect || architect.role !== "architect" || architect.architect_mode !== "epic" || !ctx.controlsThread(architect, caller.thread_id)) {
+      if (!architect || !isEpicArchitect(architect) || !ctx.controlsThread(architect, caller.thread_id)) {
         throw new Error(`No managed epic Architect ${architectThreadId} for this Chief.`);
       }
       if (architect.state !== "ready" || architect.last_report_state !== "ready") {
@@ -25,7 +25,7 @@ export function registerEpicTool(ctx: Ctx) {
       }
       const cwd = await ctx.projectPath(caller.project_id);
       if (cwd) {
-        const remote = await execFileAsync("git", ["remote", "get-url", "origin"], { cwd, timeout: 10_000, env: forgeEnv() }).then((r) => r.stdout.trim(), () => "");
+        const remote = await originUrl(cwd);
         if (!remote.includes("github")) {
           throw new Error(`chief_epic creates GitHub issues only, and this project's origin is ${remote ? "not GitHub" : "unknown"}. The approved epic.md stays the epic record: give the user its path.`);
         }
@@ -36,10 +36,7 @@ export function registerEpicTool(ctx: Ctx) {
       let failure = "the project has no checkout on this server";
       if (cwd) {
         try {
-          // Serialized with forge pre-flight runs: one gh writer per server.
-          const run = ctx.state.forgeRuns.then(() => execFileAsync("sh", ["-c", script], { cwd, timeout: FORGE_SCRIPT_TIMEOUT_MS, env: forgeEnv() }));
-          ctx.state.forgeRuns = run.catch(() => undefined);
-          const url = String((await run).stdout).match(/^CHIEF_EPIC (\S+)$/m)?.[1];
+          const url = (await runForgeScript(ctx.state, cwd, () => script)).match(/^CHIEF_EPIC (\S+)$/m)?.[1];
           if (url) return `Created the epic: ${url} (${epic.slices.length} sub-issues, blocked_by links set). Give the user this link, then complete the Architect: chief_complete (threadId: ${architectThreadId}).`;
           failure = "no CHIEF_EPIC line";
         } catch (error) {
@@ -48,11 +45,10 @@ export function registerEpicTool(ctx: Ctx) {
         failure = clip(failure, 300);
         bb.log.warn(`Server-side chief_epic fell back to Chief: ${failure}`);
       }
-      return [
+      return scriptFallback(
         `Running it on the server did not finish (${failure}); no epic was confirmed. Run this from the project checkout, verbatim. Every value is already quoted, and a rerun reuses existing issues by title:`,
-        "", "```sh", script, "```", "",
-        `The last line is CHIEF_EPIC <epic url>. Give the user that link, then complete the Architect: chief_complete (threadId: ${architectThreadId}).`,
-      ].join("\n");
+        script,
+        `The last line is CHIEF_EPIC <epic url>. Give the user that link, then complete the Architect: chief_complete (threadId: ${architectThreadId}).`);
     },
   });
 }

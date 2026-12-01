@@ -26,6 +26,9 @@ function slug(title: string) {
   return `${full.slice(0, 51).replace(/-+$/, "") || "task"}-${hash}`;
 }
 
+/** The URL of the GitHub issue whose title is exactly `title` (a shell word), else empty: a bare term search returns near matches. */
+const ghIssueByTitle = (title: string) => `$(TITLE=${title} gh issue list --search ${title} --state all --json title,url --jq '[.[] | select(.title == env.TITLE)][0].url // ""' 2>/dev/null || true)`;
+
 /** issueUrl reuses a plan's shared tracking issue; issueTitle and issueBody replace the task's own title and body on a newly created issue (the pull request keeps title and body). */
 export function forgeInitScript(input: { title: string; base?: string; body?: string; issueUrl?: string; issueTitle?: string; issueBody?: string; designMarker?: string }) {
   const branch = `feature/${slug(input.title)}`;
@@ -76,8 +79,7 @@ export function forgeInitScript(input: { title: string; base?: string; body?: st
     "# A plan's shared issue arrives preset in ISSUE_URL; then none of this runs.",
     'if [ -n "$ISSUE_URL" ]; then :',
     'elif [ "$FORGE" = gh ]; then',
-    '  ISSUE_URL=$(TITLE="$ISSUE_TITLE" gh issue list --search "$ISSUE_TITLE" --state all --json title,url \\',
-    "    --jq '[.[] | select(.title == env.TITLE)][0].url // \"\"' 2>/dev/null || true)",
+    `  ISSUE_URL=${ghIssueByTitle('"$ISSUE_TITLE"')}`,
     '  if [ -z "$ISSUE_URL" ]; then',
     '    ISSUE_URL=$(gh issue create --title "$ISSUE_TITLE" --body "$ISSUE_BODY" 2>/dev/null | grep -o "https://[^ ]*" | tail -1 || true)',
     "  fi",
@@ -159,6 +161,21 @@ export const forgeEnv = () => ({ ...process.env, PATH: serverPath() });
 
 export const FORGE_SCRIPT_TIMEOUT_MS = 120_000;
 
+/** Runs a forge script in the project checkout, serialized behind every other forge script run on this server (one gh/glab writer at a time).
+ * `script` is built inside the queue so it sees what the previous run recorded; `after` records this run's result before the next one starts. */
+export function runForgeScript(state: { forgeRuns: Promise<unknown> }, cwd: string, script: () => string, after?: (stdout: string) => void) {
+  const run = state.forgeRuns.then(async () => {
+    const stdout = String((await execFileAsync("sh", ["-c", script()], { cwd, timeout: FORGE_SCRIPT_TIMEOUT_MS, env: forgeEnv() })).stdout);
+    after?.(stdout);
+    return stdout;
+  });
+  state.forgeRuns = run.catch(() => undefined);
+  return run;
+}
+
+/** The fallback a forge tool returns when the server could not run its script: Chief runs it from the project checkout. */
+export const scriptFallback = (lead: string, script: string, tail: string) => [lead, "", "```sh", script, "```", "", tail].join("\n");
+
 export type Forge = "github" | "gitlab";
 
 /** Pulls the forge target (and, when the reference names its own repo, the repo
@@ -175,16 +192,16 @@ export function parsePullRequestRef(input: string): { target: string; repo: stri
   return { target: input.replace(/^#/, ""), repo: null, forge: null };
 }
 
+/** The checkout's origin URL, or empty when it has none or git fails. */
+export const originUrl = (cwd: string) => execFileAsync("git", ["remote", "get-url", "origin"], { cwd, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() })
+  .then((result) => result.stdout.trim(), () => "");
+
 /** The forge targets a pull request reference could live on, with its number and repo. */
 export async function pullRequestForges(pullRequest: string, cwd: string | null, signal?: AbortSignal) {
   const { target, repo, forge } = parsePullRequestRef(pullRequest);
   let forges: Forge[] = forge ? [forge] : [];
   if (!forges.length) {
-    const remote = cwd && !signal?.aborted
-      ? await execFileAsync("git", ["remote", "get-url", "origin"], { cwd, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() })
-          .then((result) => result.stdout.trim())
-          .catch(() => "")
-      : "";
+    const remote = cwd && !signal?.aborted ? await originUrl(cwd) : "";
     // A self-hosted forge under another name could be either; ask gh, then glab.
     forges = remote.includes("github") ? ["github"] : remote.includes("gitlab") ? ["gitlab"] : ["github", "gitlab"];
   }
@@ -295,7 +312,7 @@ export function epicScript(epic: Epic) {
     "case \"$(git remote get-url origin 2>/dev/null)\" in *github*) ;; *) echo 'origin is not a GitHub repository' >&2; exit 1 ;; esac",
     "# issue TITLE BODY: reuse the issue with exactly this title, else create it; sets URL, NUM and ID (the REST id the link APIs take).",
     "issue() {",
-    "  URL=$(TITLE=\"$1\" gh issue list --search \"$1\" --state all --json title,url --jq '[.[] | select(.title == env.TITLE)][0].url // \"\"' 2>/dev/null || true)",
+    `  URL=${ghIssueByTitle('"$1"')}`,
     "  if [ -z \"$URL\" ]; then URL=$(gh issue create --title \"$1\" --body \"$2\" | grep -o 'https://[^ ]*' | tail -1 || true); fi",
     "  [ -n \"$URL\" ] || { echo \"could not create issue: $1\" >&2; exit 1; }",
     "  NUM=${URL##*/}",

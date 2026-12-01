@@ -191,7 +191,7 @@ export function createNextAction(ctx: Ctx) {
 
   /** A chain owner's held route: the plan's deliver, consult or complete call. A planner that went ready -> active -> idle without a new report still holds it. */
   function plannerRoute(P: ManagedRow): string | null {
-    if (!planReview.hasPlan(P)) return null;
+    if (!planReview.hasResult(P)) return null;
     const refusal = planReviewRefusal(P);
     if (refusal) return refusal;
     if (planReview.status(P).review.kind === "unadvised") return `The advisor review of plan ${P.thread_id} did not report: chief_consult (planThreadId: ${P.thread_id}) again, or escalate to the user.`;
@@ -244,10 +244,9 @@ export function createNextAction(ctx: Ctx) {
    * chief_roster's Pending block so the two surfaces never disagree. Purely a
    * function of already-persisted row state — no new columns, no new tracking. */
   function nextAction(row: ManagedRow, forAlert = false): string | null {
-    // An advisor's plan_thread_id may name an epic Architect: only a planner target is a plan chain.
-    const advised = row.role === "advisor" && row.plan_thread_id ? store.get(row.plan_thread_id) : undefined;
-    if (advised?.role === "architect") {
-      if (row.state === "ready" || row.state === "blocked") return `The advisor reviewed epic Architect ${advised.thread_id}'s epic.md. Relay its full report to the Architect: chief_continue (threadId: ${advised.thread_id}) with the advisor's findings${row.report_path ? ` (${row.report_path})` : ""}; the Architect corrects epic.md and asks the user to approve it.`;
+    if (planReview.reviewsEpic(row)) {
+      const A = row.plan_thread_id;
+      if (row.state === "ready" || row.state === "blocked") return `The advisor reviewed epic Architect ${A}'s epic.md. Relay its full report to the Architect: chief_continue (threadId: ${A}) with the advisor's findings${row.report_path ? ` (${row.report_path})` : ""}; the Architect corrects epic.md and asks the user to approve it.`;
       return null;
     }
     if (row.role === "planner" || (row.role === "advisor" && row.plan_thread_id)) return planChainAction(row, forAlert);

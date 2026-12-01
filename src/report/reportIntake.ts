@@ -1,4 +1,4 @@
-import { parseEpic } from "../architect/epic";
+import { isEpicArchitect, parseEpic } from "../architect/epic";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -109,7 +109,7 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & {
   if (params.waitingOnUser !== undefined && !(row.role === "architect" && (params.state === "active" || params.state === "blocked"))) {
     errors.push(`waitingOnUser is only for an Architect's active or blocked report (role ${row.role}, state "${params.state}"); remove it.`);
   }
-  if (params.epicReview !== undefined && !(row.role === "architect" && row.architect_mode === "epic" && params.state === "active")) {
+  if (params.epicReview !== undefined && !(isEpicArchitect(row) && params.state === "active")) {
     errors.push(`epicReview is only for an epic Architect's active report (role ${row.role}, state "${params.state}"); remove it.`);
   }
   // Emptiness, length and role are independent of each other and of state: each failing one gets its own line.
@@ -472,7 +472,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     // The launch row may have landed while the lookup awaited; keep it, as a recovery candidate has no PR or branch.
     if (found.pending && !store.get(threadId)) store.insert(found.pending);
     const row = store.get(threadId)!;
-    if (row.role === "architect" && row.architect_mode === "epic" && params.state === "ready") {
+    if (isEpicArchitect(row) && params.state === "ready") {
       // The epic's one advisor round must have reported, and the epic.md chief_epic will snapshot must parse.
       if (row.plan_review !== "approved" && row.plan_review !== "changes") {
         throw new Error(`chief_report was not saved: epic.md has not had its advisor review (review ${row.plan_review ?? "not requested"}). Report active with epicReview: true when epic.md is complete, wait for Chief to relay the advisor's report, correct epic.md, get the user's approval, then report ready.`);

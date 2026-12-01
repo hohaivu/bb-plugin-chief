@@ -32,19 +32,18 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     return { attempt, decider };
   }
 
-  /** A planner has a reviewable result: its plan's waves, whatever its last report says. */
-  const hasResult = (planner: Row) => !!planner.plan_waves;
-  const hasPlan = hasResult;
+  /** An advisor of an epic Architect's epic.md (its plan_thread_id names the Architect): no plan chain. */
+  const reviewsEpic = (row: Row) => row.role === "advisor" && !!row.plan_thread_id && get(row.plan_thread_id)?.role === "architect";
 
-  /** A revision delivers with its stored plan. Live state never enters this rule: a thread that goes busy again keeps its report. */
-  const delivers = hasResult;
+  /** A planner has a reviewable result, and a revision has delivered: its stored plan's waves. Live state never enters this rule. */
+  const hasResult = (planner: Row) => !!planner.plan_waves;
 
   /** The planners revising planner P, newest first: the delivered one, and the attempt (usable, busy, idle or blocked, not delivered; a superseded complete or a failed one is not). */
   function revisions(plannerId: string) {
     const rows = all().filter((r) => r.role === "planner" && r.replaces_thread_id === plannerId).reverse();
     const live = rows.filter(usable);
-    const attempt = live.find((r) => !delivers(r) && (busy(r.state) || r.state === "idle" || r.state === "blocked"));
-    return { all: rows, delivered: live.find(delivers), attempt, busy: attempt && busy(attempt.state) ? attempt : undefined };
+    const attempt = live.find((r) => !hasResult(r) && (busy(r.state) || r.state === "idle" || r.state === "blocked"));
+    return { all: rows, delivered: live.find(hasResult), attempt, busy: attempt && busy(attempt.state) ? attempt : undefined };
   }
 
   type Review =
@@ -120,8 +119,7 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
    * a delivered revision is checked before an attempt so it keeps the chain when it goes busy or idle again. */
   function owner(row: Row): Chain {
     const P = row.role === "advisor" ? (row.plan_thread_id ? get(row.plan_thread_id) : undefined) : row.replaces_thread_id ? get(row.replaces_thread_id) : row;
-    // An advisor may review an epic Architect's epic.md: that is no plan chain.
-    if (!P || !usable(P) || P.role !== "planner") return { kind: "closed", owner: null };
+    if (!P || !usable(P) || reviewsEpic(row)) return { kind: "closed", owner: null };
     const { delivered, attempt } = revisions(P.thread_id);
     if (P.state === "complete") return delivered ? { kind: "revised", owner: delivered.thread_id } : { kind: "closed", owner: null };
     if (!hasResult(P)) return { kind: "planning", owner: P.thread_id };
@@ -137,5 +135,5 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     }
   }
 
-  return { advisors, revisions, owner, hasResult, hasPlan, clearsReview, completesOriginal, status, consultRefusal, revisionRefusal, reportGuard, reportRefusal, advisorStale };
+  return { reviewsEpic, advisors, revisions, owner, hasResult, clearsReview, completesOriginal, status, consultRefusal, revisionRefusal, reportGuard, reportRefusal, advisorStale };
 }
