@@ -175,7 +175,7 @@ A `chief_report` writes a `report:<active_cycle>:` key for a row with a Chief. T
 
 A plan-chain row (a planner, a plan advisor or a revision) takes `planChainAction` first. It skips the steps below.
 
-1. Earlier role-specific lines: a gate line, a chat fix run, a `blocked` row, and a researcher line.
+1. Earlier role-specific lines: a gate line, a chat fix run, a `blocked` row, and an Architect line.
 2. The Missing-Report line, for a worker row when `turnMissingReport` is true.
 3. The ready-state routes of the row.
 
@@ -203,7 +203,7 @@ A plan chain has one original planner P. Its plan advisors are the rows whose `p
 | Usable row | A row whose state is not `archived` or `deleted`. |
 | Advisor attempt | The oldest usable busy advisor with no advice, else the newest usable `idle` advisor with no advice. |
 | Revision attempt | The newest usable revision that is `busy`, `idle` or `blocked` and does not deliver. |
-| Delivered revision | The newest usable revision that delivers. An epic revision delivers when its last report state is `ready`. A task revision delivers when it has stored plan waves. |
+| Delivered revision | The newest usable revision that delivers. A task revision delivers when it has stored plan waves. |
 
 - Live state never changes delivery. Reason: `last_report_state` does not change when a thread goes busy again.
 - A failed advisor, or one that `chief_stop` blocked with no advice, is not an attempt. Reason: it cannot report again, so it would hold the chain.
@@ -222,7 +222,6 @@ The first row that matches wins.
 | Review `required`, advisor attempt | `advising` | the advisor attempt |
 | Review `required`, no advisor attempt | `consult` | P |
 | Review `approved` | `approved` | P |
-| Review `changes`, delivered epic revision already complete | `revised` | P |
 | Review `changes`, delivered revision | `revised` | the delivered revision |
 | Review `changes`, revision attempt | `revising` | the revision attempt |
 | Review `changes`, no usable revision | `revise` | P, with the decider |
@@ -238,7 +237,7 @@ Only the owner row renders a line in Pending. The lines are:
 - `approved`, `plan`: the planner route of P. This is the next call for P, as at a219693. A blocked P gets the generic blocked line instead.
 - `revise`: the `chief_plan revises` line for P. When the decider is blocked, the line starts with the blocked advisor text.
 - `revising`: a blocked revision gets the `chief_plan revises` line for P. An idle revision without a Report gets the Missing-Report line. Otherwise no line.
-- `revised`: the planner route of the owner, once the owner is not busy: the delivered revision, or P when an epic revision is complete. The route shows also when the owner failed or was stopped. An epic revision gets the "complete both" line, or the complete call for P once the revision is complete. A task revision gets the delegate-waves line.
+- `revised`: the planner route of the owner, once the owner is not busy: the delivered revision, or P when an epic revision is complete. The route shows also when the owner failed or was stopped. A task revision gets the delegate-waves line.
 - `closed`: no line.
 
 #### Rules
@@ -250,7 +249,7 @@ Only the owner row renders a line in Pending. The lines are:
 - In an alert, a chain row that is not the owner renders the owner's line. Reason: an advisor's ready alert still names the planner's next call.
 - A delivered revision keeps the chain when it goes busy or idle again. Reason: the delivered result stands until Chief completes it.
 - A failed owner shows no line, except a delivered revision, which keeps its held route. Reason: a delivered result still needs its completion call, and a failed row cannot act.
-- An archived or deleted row is excluded. The owner table applies to the rows that remain. An older usable advisor or revision can then own the chain. For an open epic with no remaining delivered revision or revision attempt, P owns the chain again. A completed task stays closed. Reason: Chief cannot act on a removed thread.
+- An archived or deleted row is excluded. The owner table applies to the rows that remain. An older usable advisor or revision can then own the chain. A completed task stays closed. Reason: Chief cannot act on a removed thread.
 - The planner row, not the advisor row, owns the approved or changes outcome. See [planner owns the plan outcome](../decisions/2026-11-25-planner-owns-plan-outcome.md).
 
 #### Consult and revision refusals
@@ -258,7 +257,7 @@ Only the owner row renders a line in Pending. The lines are:
 - `chief_consult` refuses while the advisor attempt is busy or idle. For an idle attempt, the refusal names `chief_continue` for that advisor, which asks for its `chief_report`. Reason: one usable advisor holds the review, so a second consult would duplicate it.
 - `chief_report` refuses a guarded planner report while the advisor attempt exists. A guarded report is any epic report, or a ready report that carries a plan. Reason: a replacement plan or epic report would drop the advisor's gate and overwrite the reviewed result.
 - `chief_plan revises` refuses while a usable delivered revision exists, in any live state. Reason: the delivered result stands until Chief completes it.
-- After the delivered revision is archived or deleted, the owner table applies to the remaining rows. For an open epic with no remaining delivered revision or revision attempt, P owns the chain again. If its review asked for changes, `chief_plan revises` admits a new revision. A completed task stays closed and refused. Reason: the removed revision no longer holds the result.
+- After the delivered revision is archived or deleted, the owner table applies to the remaining rows. A completed task stays closed and refused. Reason: the removed revision no longer holds the result.
 - `chief_plan revises` still admits a new revision over an idle or blocked undelivered attempt. The new revision supersedes it, as at a219693. Reason: an undelivered attempt holds no result, so superseding it loses none. A busy attempt still refuses.
 
 ### Alert

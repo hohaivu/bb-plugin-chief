@@ -2,12 +2,12 @@
 
 ## Purpose
 
-The checkout freshness domain keeps Chief's checkout current before a researcher or planner reads it. It also records in each researcher and planner report which commit that reader saw. A reader started on a branch gets its own worktree on that branch, and it does not read Chief's checkout. Before that worktree starts, the server runs the task branch sync. The sync fetches the task branch, which refreshes `refs/remotes/origin/<branch>` and writes `FETCH_HEAD`. It then moves the local branch ref to origin's tip when a guard allows it. The sync never changes HEAD, the index, or the working tree of the project checkout.
+The checkout freshness domain keeps Chief's checkout current before an Architect or planner reads it. It also records in each Architect and planner report which commit that reader saw. A reader started on a branch gets its own worktree on that branch, and it does not read Chief's checkout. Before that worktree starts, the server runs the task branch sync. The sync fetches the task branch, which refreshes `refs/remotes/origin/<branch>` and writes `FETCH_HEAD`. It then moves the local branch ref to origin's tip when a guard allows it. The sync never changes HEAD, the index, or the working tree of the project checkout.
 
 ## Domain Terms
 
 - **Checkout**: the working tree of a git repository. Chief runs in one checkout.
-- **Reader**: a researcher or a planner. Both read code and write no code.
+- **Reader**: an Architect or a planner. Both read code and write no code.
 - **Default branch**: the `defaultBranch` field of Chief's environment, for example `main`.
 - **Fast-forward**: moving HEAD forward to `origin/<default branch>` with `git merge --ff-only`. It never rewrites history.
 - **Skip**: a fast-forward that Chief does not do. A skip adds one warning line and never stops the spawn.
@@ -16,7 +16,7 @@ The checkout freshness domain keeps Chief's checkout current before a researcher
 - **Stamp**: the `Read at <sha>` text in a reader's report alert and report file.
 - **Shares**: a planner shares Chief's checkout when Chief's environment path equals the project source path.
 - **Recorded branch**: the `branch` value in a reader's thread row. It is null when the reader started without a branch.
-- **Branch reader**: a researcher or planner with a recorded branch. It runs in its own worktree on that branch.
+- **Branch reader**: an Architect or planner with a recorded branch. It runs in its own worktree on that branch.
 - **Task branch**: the Git branch of a plan chain. Origin holds its current state.
 - **Local ref**: the branch ref `refs/heads/<branch>` in the project repository. BB cuts a named-branch worktree from it.
 - **Task branch sync**: the step that points a local ref at origin's tip before a worktree starts. See Task branch base.
@@ -29,7 +29,7 @@ The checkout freshness domain keeps Chief's checkout current before a researcher
 | `fastForward`, `commitStamp`, `stampLine`, `pointBranchAtOrigin` | `src/forge/checkoutSync.ts` | Run git and build the stamp text. `pointBranchAtOrigin` runs the task branch sync's git steps. |
 | `freshenChiefCheckout`, `syncChiefCheckout`, `syncTaskBranch`, `reportStamp`, `serverCheckout`, `stageRead` | `src/runtime/checkout.ts` | Decide whether to fast-forward, run the task branch sync, and read the stamp. `reportStamp` is an adapter of the report intake. |
 | `createManagedSpawn` (`launch`) | `src/research/managedSpawn.ts` | Run the task branch sync before a managed launch on a named branch. |
-| `startResearcher` | `src/research/research.ts` | Start a researcher and build the tool reply. |
+| `startArchitect` | `src/architect/architect.ts` | Start an Architect and build the tool reply. |
 | `startPlan`, `startConsult`, `startPlanConsult` | `src/runtime/delegation.ts` | Start a planner or advisor, in the project default or on a branch. |
 | `chief_plan`, CLI `plan` | `src/tools/plan.ts`, `src/runtime/cli.ts` | Build the tool and CLI replies. |
 | `report` (`createReportIntake`) | `src/report/reportIntake.ts` | Save a report and deliver the alert. `report-intake.md` describes it. |
@@ -39,16 +39,16 @@ The checkout freshness domain keeps Chief's checkout current before a researcher
 
 This section describes the code before this change. The next sections describe the behaviour after it.
 
-### Researcher start
+### Architect start
 
-- `chief_research` from Chief calls `startResearcher` in `src/research/research.ts`.
-- `startResearcher` refuses on the researcher model's cooldown and quota. It has no call cap. It reads `environmentId`, which can be null.
-- `startResearcher` then refuses when `environmentId` is null, because the thread has no reusable environment.
+- `chief_architect` from Chief calls `startArchitect` in `src/architect/architect.ts`.
+- `startArchitect` refuses on the Architect model's cooldown and quota. It has no call cap. It reads `environmentId`, which can be null.
+- `startArchitect` then refuses when `environmentId` is null, because the thread has no reusable environment.
 - Every refusal happens before any thread exists.
-- The researcher reuses Chief's own environment (`{ type: "reuse" }`). The code has no fallback to a fresh worktree.
-  Reason: the researcher reads Chief's working tree.
+- The Architect reuses Chief's own environment (`{ type: "reuse" }`). The code has no fallback to a fresh worktree.
+  Reason: the Architect reads Chief's working tree.
 - The code runs no git command and no freshness step before the spawn.
-- `startResearcher` returns `Started researcher thread <id> (<title>). It answers in your checkout and reports through chief_report; the report arrives as a lifecycle alert. Do not poll: end your turn.`
+- `startArchitect` returns `Started Architect thread <id> (<title>). It answers in your checkout and reports through chief_report; the report arrives as a lifecycle alert. Do not poll: end your turn.`
 
 ### Planner start
 
@@ -76,23 +76,23 @@ The alert has no commit stamp. `reportAlert` puts the title line, then `State: <
 
 ### Start on a branch
 
-Chief names a branch with `branch` on `chief_research`, `chief_plan`, or `chief_consult`. The role then runs in a new BB managed worktree based on that branch.
+Chief names a branch with `branch` on `chief_architect`, `chief_plan`, or `chief_consult`. The role then runs in a new BB managed worktree based on that branch.
 
 | Call | Environment | Freshness call |
 | --- | --- | --- |
-| `chief_research` with `branch` (Chief only) | Managed worktree on `branch` | None (task branch sync only) |
+| `chief_architect` with `branch` (Chief only) | Managed worktree on `branch` | None (task branch sync only) |
 | `chief_plan` with `branch`, or a revision with no `branch` of a planner that has a recorded branch | Managed worktree on that branch | None (task branch sync only) |
 | `chief_consult` with `branch` and no `workerThreadId` | Managed worktree on `branch` | None (task branch sync only) |
 | Plan consult with no `branch`, of a planner that has a recorded branch | Managed worktree on the planner's branch | None (task branch sync only) |
 
 - The launch names a host, a managed worktree, and the base branch. It never reuses Chief's environment and never uses `project-default`.
 - The launch stores `branch` in the thread row. The busy check and the report stamp read it.
-- The `chief_research` reply says `in a fresh worktree on branch <branch>` in place of `in your checkout`.
+- The `chief_architect` reply says `in a fresh worktree on branch <branch>` in place of `in your checkout`.
 - Before the spawn, the server runs the task branch sync. The sync never blocks the spawn (see Task branch base).
 
 ### Fast-forward before a spawn
 
-`chief_research`, `chief_plan`, and CLI `plan` call `freshenChiefCheckout` after every refusal check, unless the call names a branch (see Start on a branch). The call returns `null` or one warning line.
+`chief_architect`, `chief_plan`, and CLI `plan` call `freshenChiefCheckout` after every refusal check, unless the call names a branch (see Start on a branch). The call returns `null` or one warning line.
 
 1. `serverCheckout` reads Chief's thread, its environment, and the primary host.
 2. The server decides whether the reader shares Chief's checkout (see Planner sharing).
@@ -119,7 +119,7 @@ Sharing has three values.
 | no | Both paths are known and differ. | Run no git. Add no warning. |
 | unknown | A lookup failed or a path is missing. | Run no git. Add the warning `could not tell whether the planner shares it`. |
 
-A researcher without a `branch` always reads Chief's checkout. The sharing value applies only to a planner call without a `branch`.
+An Architect without a `branch` always reads Chief's checkout. The sharing value applies only to a planner call without a `branch`.
 
 ### Busy check
 
@@ -127,11 +127,11 @@ A reader is running when it meets all of these conditions:
 
 - It belongs to this Chief.
 - Its stored state is not terminal.
-- It is a researcher, or it is a planner whose sharing is not `no`.
+- It is an Architect, or it is a planner whose sharing is not `no`.
 - Its recorded branch is null.
 - Its live status is `active`, `starting`, `stopping`, or `pending`, or the live read fails or times out.
 
-A researcher with live status `ready`, `blocked`, or `idle` does not block. A reader of another Chief never blocks. A reader with a recorded branch never blocks, because it runs in its own worktree.
+An Architect with live status `ready`, `blocked`, or `idle` does not block. A reader of another Chief never blocks. A reader with a recorded branch never blocks, because it runs in its own worktree.
 
 ### Skip causes
 
@@ -162,10 +162,10 @@ The warning has this form: `Did not fast-forward your checkout to origin/<branch
 
 ### Report stamp
 
-The report intake (`report`) calls `reportStamp` for a researcher or planner report. Worker, reviewer, and advisor alerts do not change.
+The report intake (`report`) calls `reportStamp` for an Architect or planner report. Worker, reviewer, and advisor alerts do not change.
 
 1. `store.batch` commits the report state, the sequence number, and the pending alert.
-2. `reportStamp` reads the reporter's own checkout. For a researcher without a branch, this is Chief's checkout.
+2. `reportStamp` reads the reporter's own checkout. For an Architect without a branch, this is Chief's checkout.
 3. `commitStamp` reads `git rev-parse HEAD`. A failure here omits the stamp.
 4. `commitStamp` then reads `git ls-remote origin refs/heads/<compared branch>`. The compared branch is the recorded branch, else the default branch. A failure here drops only the comparison.
 5. `reportAlert` puts the stamp line after `State:`, clipped to 160 characters. `reportFileBody` puts it after `State:`.
@@ -195,15 +195,15 @@ Each contract carries its reason.
 - A call with `branch` never calls `freshenChiefCheckout`. Reason: the reader does not read Chief's checkout.
 - Only readers that can be in Chief's checkout delay its fast-forward. A reader with a recorded branch never delays it. Reason: that reader runs in its own worktree.
 - `chief_consult` with both `workerThreadId` and `branch` is refused before any thread exists. Reason: a worker's worktree and branch belong to the worker.
-- `chief_research` with `branch` from a caller other than Chief is refused before any thread exists. Reason: a researcher thread already reads its own worktree.
-- The researcher's prompt never contains `branch`. Reason: the researcher's own `chief_research` call would refuse it.
+- `chief_architect` with `branch` from a caller other than Chief is refused before any thread exists. Reason: an Architect thread already reads its own worktree.
+- The Architect's prompt never contains `branch`. Reason: the Architect's own `chief_architect` call would refuse it.
 - A plan revision with no `branch` inherits the recorded branch of the plan it revises. Reason: the revision plans the same branch as the plan it revises.
 - A plan consult with no `branch` uses its planner's recorded branch when it has one. Reason: the advisor reviews the planner's branch.
 
 ### Task branch base
 
 - `createManagedSpawn` calls `syncTaskBranch` before it spawns a thread in a managed worktree on a named branch. Reason: BB cuts that worktree from the local ref.
-- The sync covers every such launch. That includes workers, Spec Writers, planners, advisors, researchers, and branch reviews.
+- The sync covers every such launch. That includes workers, Spec Writers, planners, advisors, Architects, and branch reviews.
 - A launch with a `reuse`, `project-default`, or default environment runs no sync and no git command. Reason: those launches do not cut a worktree from a named branch.
 - `syncTaskBranch` reads the project's default source, or its first source, through SDK lookups. Reason: the sync needs the host and path of the project checkout.
 - `syncTaskBranch` skips a project whose checkout is not on the primary host. Reason: the server runs git only on the primary host.
@@ -249,15 +249,15 @@ Each contract carries its reason.
 
 - The stamp is taken at report time, not at spawn time. It does not prove what the reader saw earlier in the run.
 - "Moved" means a different SHA. It does not mean ancestry or chronology.
-- Researchers share Chief's checkout by default. A researcher gets its own worktree only when Chief names a branch (user decision 2026-11-14, stacked-branch work).
-- Chief's cleanup does not remove a researcher's branch worktree, because researcher rows are never cleanup-eligible.
+- Architects share Chief's checkout by default. An Architect gets its own worktree only when Chief names a branch (user decision 2026-11-14, stacked-branch work).
+- Chief's cleanup does not remove an Architect's branch worktree, because Architect rows are never cleanup-eligible.
 - Origin is the source of truth for a task branch. The local ref is plumbing that the server moves before each new worktree.
 - A task branch sync may add up to 30 s to a spawn call on a slow network.
 - A local ref with file changes that origin lacks stays where it is. A new worktree on that branch then starts from that ref.
 - The worktree check and the ref write are two git calls. A worktree that checks out the branch between them is not refused.
 - Planner worktrees in projects whose default is a worktree are not fast-forwarded. Only the stamp covers them.
 - Path comparison is by string, with no realpath step. A symlinked path that differs as a string reads as a separate checkout. The planner call stays silent, as before this change.
-- A concurrent second `chief_research` or `chief_plan` call meets git's own lock. It becomes an ordinary skip warning.
+- A concurrent second `chief_architect` or `chief_plan` call meets git's own lock. It becomes an ordinary skip warning.
 - The fast-forward may add up to about 30 s to a spawn call on a slow network. A normal fetch takes 1 to 2 s.
 - The stamp may add up to about 12 s before the full alert. The reporter's `chief_report` call waits for it.
 - A checkout switch by Chief during a run makes the stamp show the switched HEAD.
@@ -265,7 +265,7 @@ Each contract carries its reason.
 
 ## Out of Scope
 
-- No worktree for each researcher unless Chief names a branch.
+- No worktree for each Architect unless Chief names a branch.
 - No fast-forward of worker, reviewer, or advisor environments.
 - No `origin/HEAD`, `main`, or `master` fallback when the environment has no `defaultBranch`.
 - No task branch sync for a `reuse` environment. Reason: the worker's `git merge --ff-only` step covers a reused worktree.

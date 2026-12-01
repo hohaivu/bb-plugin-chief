@@ -77,7 +77,7 @@ A non-Coordinator Chief gets this order: identity, tool-schema line, roster, wai
 - The Chief preload line has the same `select:` form. No Chief instruction line contains `+chief` or `max_results`. Reason: the full list is about 586 characters for a plain Chief and fits the 32,768-character cut.
 - The Chief tool list depends on the row. A plain, unlinked Chief gets the base list plus `chief_coordinate` and `chief_attach`. A child Chief gets the base list. A Coordinator gets `chief_roster`, `chief_spawn` and `chief_attach`. See `coordinator.md`. Reason: BB applies tools only when it builds a session, so a Chief that `chief_coordinate` upgrades could not attach until a restart. The handler of `chief_attach` refuses a caller that is not a Coordinator.
 - The Chief preload names follow the tool list of the row. A plain, unlinked Chief has two more than base: 19 with planning and research on. A child Chief has 17 with both on. A Coordinator has 3. Reason: the preload line must match the returned tools.
-- A planner and a researcher get no `chief_research` tool and no research instruction line. Reason: only Chief starts research (see `research.md`). The Chief counts above do not change.
+- A planner and an Architect get no `chief_architect` tool and no research instruction line. Reason: only Chief starts an Architect (see `architect.md`). The Chief counts above do not change.
 - For the Chief role, `bb.agents.configure` places the preload line immediately after the lead greeting line. Reason: Chief must load tool schemas before roster execution.
 - `bb.agents.configure` omits the preload line for non-Claude providers. Reason: other providers do not defer tool schemas.
 - `bb.agents.configure` omits the preload line for complete, archived, or deleted threads. Reason: finished threads receive no tools.
@@ -107,13 +107,12 @@ A non-Coordinator Chief gets this order: identity, tool-schema line, roster, wai
 - `delegateParams` refuses input that combines `unplannedReason` and `planThreadId`. Reason: planned tasks do not use unplanned justification reasons.
 - `chief_forge_init` retains a required `title` parameter without default logic. Reason: pull requests and tracking issues require explicit forge titles.
 - `planParams` and `consultParams` accept an optional `branch`, with no default. The schema trims it and allows 1 to 300 characters. Reason: the thread reads the project default unless the caller names a branch.
-- `planParams` accepts an optional `epic` boolean, with no default. The schema refuses any supplied `epic` with `revises`, including `false`. It refuses `epic: true` with `branch`. Reason: a revision inherits the mode of its original, and an epic creates no branch.
 
 ## Invariants
 
 - For non-Claude providers, `bb.agents.configure` returns byte-identical instructions and skills relative to the base implementation. Reason: stability changes target Claude Code deferral issues exclusively.
 - For non-Claude providers, tool selection, names, and ordering remain identical to base behavior. Reason: provider changes must not alter tool catalogs.
-- Parameter schemas alter input schemas only by removing `title` from required properties and updating its description. Reason: validation rules must stay strict for all other fields. The optional parameters `projectId`, `threadId`, and `branch` (on `planParams` and `consultParams`), and `epic` (on `planParams`), are the only other schema changes.
+- Parameter schemas alter input schemas only by removing `title` from required properties and updating its description. Reason: validation rules must stay strict for all other fields. The optional parameters `projectId`, `threadId`, and `branch` (on `planParams` and `consultParams`) are the only other schema changes.
 - Only threads with verified plugin origin metadata receive seeded roles during initial configuration. Reason: untrusted metadata must not grant elevated capabilities.
 - Chief instructions place the preload line and core rules before the 32,768-character truncation boundary. Reason: truncation must never discard critical operational rules.
 

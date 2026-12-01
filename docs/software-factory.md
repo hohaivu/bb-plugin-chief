@@ -15,7 +15,7 @@ sequenceDiagram
   autonumber
   actor Owner
   participant Chief
-  participant Researcher
+  participant Architect
   participant Planner
   participant Advisor
   participant Designer
@@ -25,16 +25,12 @@ sequenceDiagram
   participant Forge as Forge / GitHub
 
   Owner->>Chief: request (or tracker task)
-  opt scope unclear
-    Chief->>Researcher: chief_research with design false
-    Researcher-->>Chief: report (findings)
+  opt research needed
+    Chief->>Architect: chief_architect
+    Owner->>Architect: design discussion in the Architect thread, when it needs a Design
+    Architect-->>Chief: report (Answer, or Design with approved design.md)
   end
-  opt feature or multi-file work
-    Chief->>Researcher: chief_research with design true
-    Owner->>Researcher: design discussion in the researcher thread
-    Researcher-->>Chief: report (approved design and facts)
-  end
-  Chief->>Planner: chief_plan with researchThreadId or undesignedReason
+  Chief->>Planner: chief_plan with architectThreadId or undesignedReason
   Planner-->>Chief: report with plan, alert lists waves and next call
 
   opt Chief chooses to consult (optional)
@@ -123,7 +119,7 @@ flowchart LR
 
 | Tool | Use |
 | --- | --- |
-| `chief_research` | Read-only research by a researcher thread: ticket-blind facts from helper threads. With `design: true`, it also runs a design discussion with the user in its own thread and reports an approved design.md. Chief uses `design: true` for features and multi-file work, and `design: false` to check doubtful evidence. |
+| `chief_architect` | Read-only research by an Architect thread: ticket-blind facts from helper threads. The Architect decides whether the question needs an approved Design or only an Answer. Chief passes no design flag. Epic mode (`mode: "epic"`) writes an epic.md, and `chief_epic` creates its GitHub issues. |
 | `chief_consult` | Optional read-only advisor: one review of a plan, when Chief asks. |
 | `chief_roster` | Starts every Chief turn. Its Pending block is the work list. |
 | `chief_escalate` | Posts a **Need you** request on the pull request or issue with an @mention of the owner. Chief also writes it in chat. |
@@ -148,7 +144,7 @@ flowchart LR
 
 ## Roles inside a plan chain
 
-A plan chain has one branch, one pull request and one implementation worktree. The plan's one Spec Writer has a side worktree. Worker kinds come from `workerKindSchema` in `src/core/roles.ts`. Planner, Advisor, Researcher and Reviewer are thread roles.
+A plan chain has one branch, one pull request and one implementation worktree. The plan's one Spec Writer has a side worktree. Worker kinds come from `workerKindSchema` in `src/core/roles.ts`. Planner, Advisor, Architect and Reviewer are thread roles.
 
 | Role | Kind or thread role | Job | Waived by |
 | --- | --- | --- | --- |
@@ -158,7 +154,7 @@ A plan chain has one branch, one pull request and one implementation worktree. T
 | Reviewer | thread role `reviewer` | Reports a `verdict` of `approve` or `request_changes`. It never edits. | `skipReview` |
 | Planner | thread role `planner` | Read-only. Splits the work into waves. | `unplannedReason` |
 | Advisor | thread role `advisor` | Read-only. Reviews a plan or helps a stuck review. | n/a |
-| Researcher | thread role `researcher` | Read-only research by a researcher thread: neutral questions, ticket-blind helpers and, with `design`, a design discussion with the user in its own thread. Reports through chief_report. | Optional |
+| Architect | thread role `architect` | Read-only research by an Architect thread: neutral questions, ticket-blind helpers, then an Answer or, when the question needs one, a Design discussion with the user in its own thread. Epic mode writes `epic.md`. Reports through chief_report. | Optional |
 
 A fresh worker takes every follow-up through `replaces:`. A worker that already reported is never reused.
 

@@ -163,7 +163,7 @@ A unit is one root. `trackerSync` resolves the root of a row. It walks every cha
 | Advisor with `plan_thread_id` | The root of that planner. |
 | Advisor with `worker_thread_id` | The root of that worker. |
 | Reviewer | The root of the worker of its first review target, else of its `worker_thread_id`. |
-| Branch-only reviewer, advisor-only consult, researcher, Chief | None (`null`). |
+| Branch-only reviewer, advisor-only consult, Architect, Chief | None (`null`). |
 
 A row with no root has no task. Escalation and verdicts on it post nothing.
 
@@ -394,7 +394,7 @@ The only change of a tool schema is the optional `merge` parameter of `chief_esc
 - A second adapter, an adapter registry, and a project fallback from `linkedBbProjectId`.
 - A new `chief_*` tool.
 - An inbound event subscription and `bb tasks dispatch`.
-- Tasks for researcher, consult, or advisor-only work.
+- Tasks for Architect, consult, or advisor-only work.
 - A change to forge comments, roster todos, or merge permission in chat.
 
 ## Related
