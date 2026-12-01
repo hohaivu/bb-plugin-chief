@@ -151,7 +151,8 @@ The epic rules set the content of the slices. They require vertical thin slices,
 ### Epic advisor review
 
 - `chief_consult` with `architectThreadId` starts the one advisor review of an epic. It needs `plan_review` `requested`. Reason: one review per epic.
-- The consult writes the write-once snapshot `epic-review-r<seq>.md` from the live epic.md. `<seq>` is the ready-report sequence of the Architect.
+- The consult writes the write-once snapshot `epic-review-r<seq>.md` from the live epic.md. `<seq>` is the sequence of the Architect's latest report at consult time, the `active` report with `epicReview`. Reason: the consult runs before the ready report, so no ready sequence exists yet.
+- `chief_epic` names its snapshot `epic-approved-r<seq>.md` with the ready-report sequence. The review snapshot and the approved snapshot are different files, and the review snapshot never feeds `chief_epic`.
 - The advisor reads that snapshot. Its brief holds the epic checklist and the snapshot path.
 - The advisor thread links to the Architect as `plan_thread_id`. The server sets `plan_review` to `required`.
 - The advisor's verdict sets `plan_review` to `approved` or `changes`. A second review is refused.
@@ -237,7 +238,7 @@ The epic rules set the content of the slices. They require vertical thin slices,
 
 - `chief_epic` is Chief-only and needs the ready report of an epic Architect. Reason: the approved epic.md is the only input.
 - `chief_epic` refuses a project whose origin is not GitHub. The approved epic.md stays the record in that case. Reason: the script uses `gh` only.
-- `chief_epic` writes the write-once snapshot `epic-approved-r<seq>.md` and parses only that snapshot. Reason: a later edit of the live epic.md does not change what the script creates.
+- `chief_epic` writes the write-once snapshot `epic-approved-r<seq>.md`, where `<seq>` is the ready-report sequence, and parses only that snapshot. Reason: a later edit of the live epic.md does not change what the script creates.
 - `epicScript` creates one epic issue and one sub-issue per slice. The titles are `Epic: <title>` and `<epic title> — S<n>: <slice title>`.
 - Each issue is reused by its exact title. A rerun creates no duplicate issue. Reason: a failed run can be run again.
 - Each sub-issue link and each `blocked_by` link tolerates an error for a link that exists. Reason: a rerun repeats links that exist already.

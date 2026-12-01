@@ -138,15 +138,14 @@ Two kinds of managed row can get the line:
 Base for worker rows is commit 37d959d. Base for plan-chain rows is commit a219693. The contracts above that compare the Pending block with base exclude these changes.
 
 - A worker row gets the line from `nextAction` when `turnMissingReport` is true. See Pending line below.
-- A plan-chain row changes relative to a219693 in these eight ways:
+- A plan-chain row changes relative to a219693 in these seven ways:
   1. An advisor row never repeats the planner line. Only the chain owner renders a line.
   2. A blocked advisor's text moves to the planner's `chief_plan revises` line.
   3. An idle planner, advisor or revision without a Report gets the Missing-Report line, when it is the owner.
-  4. A reactivated delivered epic revision shows its completion line when it is not busy: idle, failed or stopped.
-  5. A busy delivered revision shows no line.
-  6. A blocked revision with an idle original shows one line, on the revision row.
-  7. An archived or deleted row is excluded, and the owner table applies to the rows that remain. See Rules.
-  8. `chief_consult` refuses while an idle usable advisor has no advice. This is the same rule that Pending uses.
+  4. A busy delivered revision shows no line.
+  5. A blocked revision with an idle original shows one line, on the revision row.
+  6. An archived or deleted row is excluded, and the owner table applies to the rows that remain. See Rules.
+  7. `chief_consult` refuses while an idle usable advisor has no advice. This is the same rule that Pending uses.
 - The `noreport` alert and its retry check change. They are not Pending changes. See Alert below.
 - `bb chief status` prints the line in its text output, because the text output prints the same Pending block. Its JSON output does not print it.
 
@@ -190,7 +189,7 @@ The gate route takes precedence for every gated row. This holds even where the r
 
 ### Plan chains: one owner
 
-A plan chain has one original planner P. Its plan advisors are the rows whose `plan_thread_id` is P. Its revisions are the planners whose `replaces_thread_id` is P. A chain is one level deep. Chief cannot consult a revision, and cannot revise a revision.
+A plan chain has one original planner P. Its plan advisors are the rows whose `plan_thread_id` is P. Its revisions are the planners whose `replaces_thread_id` is P. A chain is one level deep. Chief cannot consult a revision, and cannot revise a revision. An epic advisor's `plan_thread_id` names an Architect, so an epic advisor is not a plan advisor. See [Epic Architect and its advisor](#epic-architect-and-its-advisor).
 
 `owner(row)` in `src/plan/planReview.ts` names one owner for each chain. Every row of a chain gets the same result. `planChainAction` in `src/runtime/nextAction.ts` renders the owner's line. Reason: four readers used different rules, and the advisor row repeated the planner line.
 
@@ -215,7 +214,6 @@ The first row that matches wins.
 | Condition | Kind | Owner |
 | --- | --- | --- |
 | P missing or not usable | `closed` | none |
-| P complete, epic | `closed` | none |
 | P complete, task, usable delivered revision | `revised` | the delivered revision |
 | P complete, task, otherwise | `closed` | none |
 | P has no stored result | `planning` | P |
@@ -237,7 +235,7 @@ Only the owner row renders a line in Pending. The lines are:
 - `approved`, `plan`: the planner route of P. This is the next call for P, as at a219693. A blocked P gets the generic blocked line instead.
 - `revise`: the `chief_plan revises` line for P. When the decider is blocked, the line starts with the blocked advisor text.
 - `revising`: a blocked revision gets the `chief_plan revises` line for P. An idle revision without a Report gets the Missing-Report line. Otherwise no line.
-- `revised`: the planner route of the owner, once the owner is not busy: the delivered revision, or P when an epic revision is complete. The route shows also when the owner failed or was stopped. A task revision gets the delegate-waves line.
+- `revised`: the planner route of the owner, once the owner is not busy: the delivered revision. The route shows also when the owner failed or was stopped. A task revision gets the delegate-waves line.
 - `closed`: no line.
 
 #### Rules
@@ -255,10 +253,29 @@ Only the owner row renders a line in Pending. The lines are:
 #### Consult and revision refusals
 
 - `chief_consult` refuses while the advisor attempt is busy or idle. For an idle attempt, the refusal names `chief_continue` for that advisor, which asks for its `chief_report`. Reason: one usable advisor holds the review, so a second consult would duplicate it.
-- `chief_report` refuses a guarded planner report while the advisor attempt exists. A guarded report is any epic report, or a ready report that carries a plan. Reason: a replacement plan or epic report would drop the advisor's gate and overwrite the reviewed result.
+- `chief_report` refuses a guarded planner report while the advisor attempt exists. A guarded report is a planner's ready report that carries a plan. Reason: a replacement plan or epic report would drop the advisor's gate and overwrite the reviewed result.
 - `chief_plan revises` refuses while a usable delivered revision exists, in any live state. Reason: the delivered result stands until Chief completes it.
 - After the delivered revision is archived or deleted, the owner table applies to the remaining rows. A completed task stays closed and refused. Reason: the removed revision no longer holds the result.
 - `chief_plan revises` still admits a new revision over an idle or blocked undelivered attempt. The new revision supersedes it, as at a219693. Reason: an undelivered attempt holds no result, so superseding it loses none. A busy attempt still refuses.
+
+### Epic Architect and its advisor
+
+An epic Architect has `architect_mode` `epic`. No plan chain owns it. Its line comes from `architectNextLine` in `src/architect/architect.ts`:
+
+| Architect state | Line |
+| --- | --- |
+| `active`, `plan_review` `requested` | Start the one advisor review: `chief_consult` with `architectThreadId`. |
+| `active`, `plan_review` `required` | Wait for the advisor's report, then relay it with `chief_continue`. |
+| `ready` | The user approved epic.md. Create the issues with `chief_epic`, then complete the Architect. |
+| `blocked`, `waitingOnUser` | Read the round in epic.md, escalate it with `chief_escalate`, and write it under Need you. |
+| Other states | The generic line of `nextAction`. |
+
+An epic advisor is the advisor row whose `plan_thread_id` names an Architect. Reason: the row reviews epic.md, not a plan.
+
+- `owner` in `src/plan/planReview.ts` gives an epic advisor no owner line. Reason: no plan chain holds it. `reviewsEpic` tells it apart.
+- When the advisor is `ready` or `blocked`, its line tells Chief to relay its report: `chief_continue` with the Architect id and the report path. Reason: the Architect corrects epic.md.
+- An epic advisor gets no Missing-Report line. Reason: its `nextAction` returns only the relay line. The `noreport` alert still applies to it.
+- The roster row reads `reviews epic: <Architect id>`. Its idle text tells Chief to relay the findings with `chief_continue`, or to escalate. Reason: an epic gets one advisor round, so no new consult starts.
 
 ### Alert
 
@@ -278,6 +295,7 @@ The alert is separate from Pending. It reaches Chief once per turn.
 | Roster Pending block | `src/runtime/roster.ts`: `pendingBlock`, `pendingLines`, `todoLines`, `clipPendingBlock` |
 | Missing-Report line | `src/runtime/lifecycle.ts`: `turnMissingReport`. `src/runtime/nextAction.ts`: `nextAction`, `missingReportLine`, `planChainAction`. `src/runtime/alerts.ts`: `stillDue` |
 | Plan chain owner | `src/plan/planReview.ts`: `owner`, `status`, `advisors`, `revisions`, `consultRefusal`, `revisionRefusal`, `reportRefusal`. `src/runtime/delegation.ts`: `startPlanConsult` |
+| Epic Architect and advisor | `src/architect/architect.ts`: `architectNextLine`. `src/plan/planReview.ts`: `reviewsEpic`. `src/runtime/nextAction.ts`: `nextAction` (the epic advisor relay line) |
 | Decisions after-section | `src/runtime/decisions.ts`: `writeDecisions`. `src/tools/roster.ts` calls it for a todo-only change. |
 | Todo storage | `src/runtime/core.ts`: `chief_todos`, `todosForProject`, `closedTodosForProject` |
 | Chief to another Chief | `src/runtime/chiefs.ts`: `handOver` |
