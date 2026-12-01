@@ -38,7 +38,7 @@ describe("role rpc", () => {
     expect(await roleOf(state, chief.threadId)).toBe("chief");
   });
 
-  test("planner, reviewer, advisor and researcher rows answer their own role", async () => {
+  test("planner, reviewer, advisor and architect rows answer their own role", async () => {
     const state = await setup();
     await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
@@ -52,10 +52,10 @@ describe("role rpc", () => {
     const planner = await plan(state, chief.threadId, [planWave(1), planWave(2)]);
     await state.harness.behavior.callAgentTool("chief_review", { branch: "feature/x" }, opts);
     await state.harness.behavior.callAgentTool("chief_consult", { planThreadId: planner.threadId, title: "Advice", mission: "Explore" }, opts);
-    await state.harness.behavior.callAgentTool("chief_research", { mode: "survey", question: "Who calls this?", design: false, items: ["a.ts"] }, opts);
+    await state.harness.behavior.callAgentTool("chief_architect", { mode: "survey", question: "Who calls this?", items: ["a.ts"] }, opts);
 
     const threads = (await status(state)).threads;
-    for (const role of ["planner", "reviewer", "advisor", "researcher"]) {
+    for (const role of ["planner", "reviewer", "advisor", "architect"]) {
       const row = threads.find((thread: { role: string }) => thread.role === role)!;
       expect(await roleOf(state, row.threadId), role).toBe(role);
     }

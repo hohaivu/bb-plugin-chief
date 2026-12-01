@@ -71,11 +71,11 @@ describe("Chief backend", () => {
     expect(() => insert.run("host_1", "junior", "codex", "gpt-6-mini", "low", 101)).toThrow();
   });
 
-  // Contract (plan-1 migration): the Researcher pick is seeded ONCE from each host's investigate pick (survey and review picks are
-  // not imported), every other model row is untouched, a host with no investigate pick gets no row, and the role CHECK accepts "researcher".
-  // Regression: seeding from survey, dropping a row in the table rebuild, or a CHECK without "researcher".
-  test("chief_models_v9 migration seeds the researcher pick from investigate, keeps every row, and accepts a researcher pick", async () => {
-    const { bb, harness } = createFakePluginHost({ pluginId: "chief-upgrade-researcher" });
+  // Contract (plan-1 migration): the Architect pick is seeded ONCE from each host's investigate pick (survey and review picks are
+  // not imported), every other model row is untouched, a host with no investigate pick gets no row, and the role CHECK accepts "architect".
+  // Regression: seeding from survey, dropping a row in the table rebuild, or a CHECK without "architect".
+  test("chief_models_v9 migration seeds the architect pick from investigate, keeps every row, and accepts an architect pick", async () => {
+    const { bb, harness } = createFakePluginHost({ pluginId: "chief-upgrade-architect" });
     disposals.push(() => harness.lifecycle.dispose());
     const db = bb.storage.database();
     bb.storage.migrate(db, MIGRATIONS.slice(0, MIGRATIONS.findIndex((statement) => statement.includes("chief_models_v9"))));
@@ -92,10 +92,10 @@ describe("Chief backend", () => {
 
     bb.storage.migrate(db, MIGRATIONS);
 
-    expect(db.prepare(`SELECT * FROM chief_models WHERE role != 'researcher' ORDER BY host_id, role`).all()).toEqual(before);
-    expect(db.prepare(`SELECT host_id, provider_id, model, reasoning_level FROM chief_models WHERE role = 'researcher'`).all())
+    expect(db.prepare(`SELECT * FROM chief_models WHERE role != 'architect' ORDER BY host_id, role`).all()).toEqual(before);
+    expect(db.prepare(`SELECT host_id, provider_id, model, reasoning_level FROM chief_models WHERE role = 'architect'`).all())
       .toEqual([{ host_id: "host_1", provider_id: "claude-code", model: "claude-opus-5", reasoning_level: "high" }]);
-    expect(() => insert.run("host_2", "researcher", "codex", "gpt-6-mini", "low", 100)).not.toThrow();
+    expect(() => insert.run("host_2", "architect", "codex", "gpt-6-mini", "low", 100)).not.toThrow();
     expect(() => insert.run("host_2", "junior", "codex", "gpt-6-mini", "low", 101)).toThrow();
   });
 
@@ -108,10 +108,11 @@ describe("Chief backend", () => {
     const insert = db.prepare(`INSERT INTO chief_models (host_id, role, provider_id, model, reasoning_level, updated_at) VALUES (?, ?, ?, ?, ?, ?)`);
     expect(() => insert.run("host_1", "research-helper", "codex", "gpt-6-mini", "low", 0)).toThrow();
     insert.run("host_1", "researcher", "claude-code", "claude-opus-5", "high", 1);
-    const before = db.prepare(`SELECT * FROM chief_models ORDER BY host_id, role`).all();
+    const before = (db.prepare(`SELECT * FROM chief_models ORDER BY host_id, role`).all() as { role: string }[]).map((row) => ({ ...row, role: "architect" }));
 
     bb.storage.migrate(db, MIGRATIONS);
 
+    // chief_models_v11 later renames the researcher pick to architect.
     expect(db.prepare(`SELECT * FROM chief_models ORDER BY host_id, role`).all()).toEqual(before);
     expect(() => insert.run("host_1", "research-helper", "codex", "gpt-6-mini", "low", 2)).not.toThrow();
   });

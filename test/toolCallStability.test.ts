@@ -70,7 +70,7 @@ describe("tool-call stability", () => {
           // The research module's own line (its text is the module's, not pinned here) is part of the cue.
           expect(cue.map((index) => lines[index]), entry.key).toContain(architectLine("chief", { enabled: true } as ResearchSettings));
           for (const index of cue) {
-            expect(lines[index], entry.key).toContain("chief_research");
+            expect(lines[index], entry.key).toContain("chief_architect");
             expect(index, entry.key).toBeGreaterThan(at);
             expect(index, entry.key).toBeLessThan(after("# Chief core rules (always apply)"));
           }
@@ -80,8 +80,8 @@ describe("tool-call stability", () => {
       expect(at, entry.key).toBe(2);
       expect(after("# Project rules marker"), entry.key).toBeGreaterThan(at);
       expect(after("## Lessons from earlier review rounds"), entry.key).toBeGreaterThan(at);
-      // A planner and a researcher have no chief_research and no research line, whatever the switch says.
-      if (entry.key.includes("| planner |") || entry.key.includes("| researcher |")) expect(entry.instructions, entry.key).not.toContain("chief_research");
+      // A planner and a architect have no chief_architect and no research line, whatever the switch says.
+      if (entry.key.includes("| planner |") || entry.key.includes("| architect |")) expect(entry.instructions, entry.key).not.toContain("chief_architect");
     }
     // The lines under test exist: Chief with research on shows the cue check above for both planner settings, and a reviewer shows its review lessons.
     expect(entries.filter((entry) => entry.key.includes("| chief | claude-code |") && entry.key.endsWith("research true"))).toHaveLength(2);
@@ -129,7 +129,7 @@ describe("tool-call stability", () => {
     const chief = await start(state);
     const { instructions, tools } = await state.harness.behavior.resolveAgentConfiguration(claudeContext(chief.threadId, "N".repeat(nameLength)));
     expect(tools.map((tool) => tool.name)).toContain("chief_plan");
-    expect(tools.map((tool) => tool.name)).toContain("chief_research");
+    expect(tools.map((tool) => tool.name)).toContain("chief_architect");
     // Only the 32,000-char chief.md reaches the SDK cap, so it still exercises the cut; the 5,000-char cases fit uncut.
     if (size === 32_000) expect(instructions!.length).toBe(32768);
     else expect(instructions!.length).toBeLessThanOrEqual(32768);
@@ -159,14 +159,14 @@ describe("tool-call stability", () => {
     const { planner } = await planTwoWaves(state, chief.threadId);
     await approvePlan(state, chief.threadId, planner.threadId);
     await state.harness.behavior.callAgentTool("chief_review", { branch: "feature/x" }, opts);
-    // Chief's chief_research spawns a real researcher row pinned to Chief's own provider and model.
+    // Chief's chief_architect spawns a real architect row pinned to Chief's own provider and model.
     state.live.set(chief.threadId, { ...state.live.get(chief.threadId)!, providerId: "codex" });
     state.setThreadExecution({ model: "gpt-6-astra" });
-    await state.harness.behavior.callAgentTool("chief_research", { question: "Who calls this?", design: false }, opts);
+    await state.harness.behavior.callAgentTool("chief_architect", { question: "Who calls this?" }, opts);
     const spawned = await state.harness.behavior.callAgentTool("chief_spawn", { request: "Do the task", context: "Goal and evidence" }, opts);
     const child = /in thread (thr_\w+)/.exec(String(spawned))![1]!;
     const rows = (await status(state)).threads;
-    expect([...new Set(rows.map((row) => row.role))].sort()).toEqual(["advisor", "chief", "planner", "researcher", "reviewer", "worker"]);
+    expect([...new Set(rows.map((row) => row.role))].sort()).toEqual(["advisor", "architect", "chief", "planner", "reviewer", "worker"]);
     const env = (providerId: string, threadId: string) => state.harness.behavior.resolveProviderEnv(providerId, { threadId, projectId: "proj_1", hostId: "host_1" });
     const chiefIds = new Set([chief.threadId, child]);
     expect(rows.filter((row) => row.role === "chief").map((row) => row.threadId).sort()).toEqual([...chiefIds].sort());
