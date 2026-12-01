@@ -55,7 +55,6 @@ The Architect reports through `chief_report`.
 | `modelConfiguration`, `setRoleModel` | `src/runtime/host.ts` | Read and write the Architect pick. |
 | `researchChiefInstructions`, `bb.agents.configure` | `src/runtime/host.ts` | Give Chief the Architect tools and their instruction. |
 | `chief_models_v9`, `chief_models_v11` | `src/db/migrations.ts` | Store the role of the Architect pick. |
-| `judgeModel` | `src/observe/retro.ts` | Reads the research helper pick, then the Architect pick, for the retro judge. |
 
 ## Flows and States
 
@@ -293,7 +292,6 @@ Reason: each rule stops a broken epic from reaching GitHub.
 
 - `architect` is a role of `chief_models`. The helper role is `research-helper`. Reason: each role has one model control.
 - `setRoleModel({ role: "architect", selection })` stores a pick. `selection: null` clears it. Reason: the seed runs once, in the migration.
-- The retro judge (`judgeModel`) reads the `research-helper` pick first. When that pick is unset or unusable, it reads the Architect pick. When both are unusable, it uses the BB default. Reason: judging is log reading against a fixed rubric, so the cheaper helper pick runs it when set. See [Retro judge model](../decisions/2026-11-25-retro-judge-helper-pick.md).
 
 ### Roster
 
@@ -302,7 +300,7 @@ Reason: each rule stops a broken epic from reaching GitHub.
 
 ### Removed mechanisms
 
-- No BB workflow runs research. Only `src/observe/retro.ts` calls `runWorkflowCli`. Reason: the Architect decides its own work.
+- No BB workflow runs research. Reason: the Architect decides its own work.
 - No agent-call cap, per-mode timeout, server hard stop or unreported-run alert exists. Reason: the stall alert and `chief_stop` replace them.
 - The `design: boolean` param is removed. Reason: the Architect decides the outcome.
 - The `research_design` column is removed. Reason: the ready result's `Design:` line marks a Design, and `design.md` holds its text.
@@ -380,5 +378,4 @@ For an epic, the flow is in [Epic flow](#epic-flow). It ends with `chief_epic`, 
 - [The Architect owns epics](../decisions/2026-12-01-architect-owns-epics.md)
 - [Design discussion runs in the researcher thread](../decisions/2026-11-18-crispy-design-discussion.md)
 - [Researcher is a normal agent with a role model](../decisions/2026-11-17-researcher-normal-agent.md)
-- [Retro judge model](../decisions/2026-11-25-retro-judge-helper-pick.md)
 - Related specs: [checkout-freshness.md](checkout-freshness.md), [report-intake.md](report-intake.md), [observability.md](observability.md), [plan-chains.md](plan-chains.md), [work-list.md](work-list.md).
