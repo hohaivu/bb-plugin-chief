@@ -188,28 +188,36 @@ Each rules file `src/review/lenses/<id>.md` has three headings: Scope, Check and
 
 ### Flow
 
-1. The reviewer checks out the pinned head and reads the diff.
+1. The reviewer fetches every pinned commit and base ref that the review names. It checks out the pinned head and reads the diff. Reason: helpers skip the brief's fetch and checkout steps, so the reviewer makes every ref available first.
 2. The reviewer picks lenses by the rules above.
-3. The reviewer spawns one helper for each picked lens, titled `Review helper: <Lens>`. The spawn uses `--parent-notifications off`, the reviewer as lifecycle owner, and the reviewer's model pick (`modelFlags(prepared.execution)`).
-4. The reviewer does its own general review while the helpers run.
-5. The reviewer waits for each helper for 540 s, at most twice. A helper that is not idle or failed gets `bb thread stop`, and the reviewer confirms the stop with `bb thread show`.
-6. The reviewer reads the last fenced `json` block of each helper. A block that breaks the verdict or finding rules, or a `{"blocked": …}` block, fails that lens.
-7. The reviewer reviews each failed lens itself, after its stop is confirmed.
+3. The reviewer spawns one helper for each picked lens, titled `Review helper: <Lens>`. The spawn uses `--parent-notifications off`, the reviewer as lifecycle owner, and the reviewer's model pick (`modelFlags(prepared.execution)`). A spawn that fails or returns no id fails that lens.
+4. The reviewer does its own general review while the helpers run. After the first spawn, it runs no git command that changes the checkout (fetch, checkout or reset) until every helper is idle, in `error` or confirmed stopped. Reason: the helpers share the checkout.
+5. The reviewer waits for each helper with `bb thread wait <id> --status idle --timeout 540s`. It reads `.thread.status` from `bb thread show <id> --json`. A status of `error` fails that lens, and that helper needs no stop. Any other status that is not idle gets one more wait and one more check. A helper that is still neither idle nor `error` gets `bb thread stop <id>`, then a status check. The stop is confirmed when the status is idle or `error`. When the first check after the stop is not confirmed, the reviewer waits 10 s and checks once more.
+6. The reviewer reads the last fenced `json` block of each helper result with `bb thread output <id>`. The block is valid only when it meets the finding limits of [Finding limits](#finding-limits), measured after trimming, as report intake checks them:
+   - `verdict` is `approve` or `request_changes`, and `findings` has at most 40 entries.
+   - Each finding has a `file` of 1 to 300 characters, a `message` of 1 to 1000 characters and a `severity` of `blocking` or `nit`.
+   - Each finding has an optional `line` that is an integer of 1 or more, and an optional `fix` that is a string of at most 1000 characters.
+   - `verdict` is `request_changes` if and only if a finding is blocking. `result` is a string. `regression`, when present, is a boolean.
+   A `{"blocked": …}` block, no block, or any block that breaks these rules fails that lens.
+7. The reviewer reviews each failed lens itself, after every helper is idle, in `error` or confirmed stopped.
 8. The reviewer uses valid helper findings as given. It does not re-check them in the code.
-9. The reviewer merges its findings with the helper findings. Two findings merge only when target, file, line and problem match. It never merges across targets. A plan review prefixes each message with `[<branch>] `.
-10. When blocking findings alone exceed 40, the reviewer folds the blocking findings of one target and file into one finding that names the lines. It keeps every blocking finding and fills the rest with nits.
-11. The reviewer sends one `chief_report`. Its result starts with the `Lenses:` line.
+9. The reviewer merges its findings with the helper findings. Two findings merge only when target, file, line and problem all match. It never merges across targets. A merged finding keeps its target and stays blocking if either source finding is blocking. A plan review prefixes each message with `[<branch>] `.
+10. When blocking findings alone exceed 40, the reviewer folds the blocking findings of one target and file into one finding that names the lines. It keeps every blocking finding, fills the rest with nits and names the dropped nit count in its result.
+11. The reviewer sends one `chief_report`. When the prompt has a `## Review helpers` section, its result starts with the `Lenses:` line (see Result).
 12. After the report is accepted, the reviewer archives each helper with `bb thread archive <id>`. A failed archive appears in its final message.
 
 ### Result
 
-The first line of the result is `Lenses: <names or none>: <reason>`. Each picked lens then has one line: `<name>: helper` or `<name>: reviewer (<reason>)`.
+- With a `## Review helpers` section, the first line of the result is `Lenses: <names or none>: <reason>`. `Lenses: none: <reason>` means the reviewer offered lenses and picked none.
+- Each picked lens then has one line: `<name>: helper` or `<name>: reviewer (<reason>)`.
+- Without a `## Review helpers` section, the reviewer sends the plain result format with no `Lenses:` line. That happens when no lens file is readable or every helper write fails. The plain prompt never asks for the line.
 
 ### Helper files
 
 - The code writes one file `review-helper-<id>.md` for each lens that loads. It writes the files to the attempt folder before the launch.
 - A file holds a header, the reviewer prompt byte for byte, the lens rules under `## Lens: <name>`, and the context under `## review-context.md`. The context appears only when `review-context.md` was written.
 - The header tells the helper to review only its lens. It forbids `chief_*` calls, thread spawns, file edits, commits, pushes and git commands that change the shared checkout.
+- The header tells the helper to skip the brief's `git fetch` and `git checkout` steps. The helper reads each target through explicit refs: `git diff <base>...<sha>`, `git show <sha>:<path>` and `git log <sha>`. Reason: the shared checkout holds one pinned head, so other targets are not in its working tree.
 - The helper ends with a fenced `json` block with `verdict`, `findings`, `result` and optional `regression`. A blocked helper ends with a `{"blocked": …}` block instead.
 - Each write uses `writeStorage` with 3 attempts. After 3 failures one Chief alert with key `review-<n>/<attempt>/review-helper-<id>:<worker>` says that the reviewer reviews the lens itself.
 - A lens whose write fails is not offered. The launch still happens.
@@ -221,6 +229,8 @@ The first line of the result is `Lenses: <names or none>: <reason>`. Each picked
 - The cap is four helpers, one for each lens, by prompt text. Reason: the lens rules pick one helper per lens.
 - Helpers read the shared checkout and write nothing, by prompt text only. No code guard enforces this. Reason: a guard is outside this change.
 - The reviewer does not change the shared checkout while a helper can run. It stops each helper and confirms the stop first. Reason: one checkout serves two agents.
+- A helper in `error` status is terminal. The reviewer reviews its lens itself and sends no stop. Reason: the helper runs no more work.
+- Helpers never read a target's source from the working tree. Reason: the checkout holds one pinned head.
 - An unconfirmable stop is the only blocked path of the review helpers. The report names the helper id. Reason: the reviewer cannot use the checkout safely.
 - The reviewer archives a helper only after `chief_report` is accepted. A failed archive never undoes the report. Reason: the required result comes before optional cleanup.
 - `startBranchReview` and the advisory re-review write no helper file and get no `## Review helpers` section. Reason: a branch review has no pinned worker, and a re-review keeps its single advisory run.
@@ -370,6 +380,8 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 | The verdict is `request_changes` if and only if a retained finding is blocking. | `checkReport` refuses any other report. |
 | The reviewer never drops a blocking finding to fit the cap, and never merges findings across targets. | Each branch owns its findings. |
 | A failed write of `review-context.md` or a helper file never throws and never undoes the launch. | The reviewer gets the context inline, or reviews the lens itself. |
+| The result has a `Lenses:` line if and only if the prompt has a `## Review helpers` section. | The result format follows the prompt that the reviewer got. |
+| A helper in `error` status, or with a result that breaks the finding limits, fails its lens. | Report intake rejects an invalid finding, so the reviewer covers that lens itself. |
 | The code reads the forge head one time for each distinct pull request in a review start. | All targets of one pull request must share one pinned commit. |
 | `review-context.md` is written before the launch. | A launched reviewer never names a file that does not exist. |
 | `changed` equals the set of `git diff --name-only -z --no-renames <merge-base> <sha>`. A failed lookup gives `null`, never `[]`. | The conditional blocks need a complete path list, binary and mode-only paths included. |
