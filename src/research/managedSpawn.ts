@@ -86,7 +86,7 @@ export function createManagedSpawn<Input extends InsertBase>(deps: {
     const spawnThread = async () => host.threads.spawn({
       projectId,
       environment,
-      sectionId: prepared.sectionId,
+      ...(prepared.sectionId !== undefined ? { sectionId: prepared.sectionId } : {}),
       parentThreadId: chiefThreadId ?? undefined,
       visibility: "visible",
       title,

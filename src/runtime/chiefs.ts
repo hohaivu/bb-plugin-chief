@@ -45,7 +45,7 @@ export function createChiefs(ctx: Ctx) {
     const thread = await ctx.host.threads.spawn({
       projectId: target,
       environment: { type: "project-default" },
-      sectionId,
+      ...(sectionId !== undefined ? { sectionId } : {}),
       visibility: "visible",
       title,
       ...execution,

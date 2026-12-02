@@ -1,10 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { createManagedSpawn, worktreeEnvironment } from "../src/research/managedSpawn";
 
-function setup(syncBranch: (projectId: string, branch: string) => Promise<void>) {
+function setup(syncBranch: (projectId: string, branch: string) => Promise<void>, sectionId: string | null = "sec_1") {
   const order: string[] = [];
+  const inputs: object[] = [];
   const { launch } = createManagedSpawn({
-    host: { threads: { spawn: async () => { order.push("spawn"); return { id: "thr_new", status: "running" }; } } } as never,
+    host: { threads: { spawn: async (input: object) => { order.push("spawn"); inputs.push(input); return { id: "thr_new", status: "running" }; } } } as never,
     db: {} as never,
     spawnExecution: async () => ({}),
     ensureSection: async () => "sec_1",
@@ -15,11 +16,11 @@ function setup(syncBranch: (projectId: string, branch: string) => Promise<void>)
     syncBranch: async (...args) => { order.push(`sync:${args.join(":")}`); await syncBranch(...args); },
   });
   const run = (environment: unknown) => launch(
-    { execution: {}, sectionId: "sec_1" },
+    { execution: {}, sectionId: sectionId ?? undefined },
     { projectId: "proj", environment: environment as never, title: "t", prompt: "p" },
     { role: "worker", chiefThreadId: "thr_chief" },
   );
-  return { order, run };
+  return { order, inputs, run };
 }
 
 describe("managedSpawn launch branch sync", () => {
@@ -48,5 +49,15 @@ describe("managedSpawn launch branch sync", () => {
     const { order, run } = setup(async () => undefined);
     await run(environment);
     expect(order).toEqual(["spawn"]);
+  });
+});
+
+describe("managedSpawn launch section", () => {
+  // No host extras means no sections: the spawn input must not own a sectionId key at all.
+  test.each([["absent", null], ["present", "sec_1"]])("a %s section reaches the port input only when it has a value", async (_name, sectionId) => {
+    const { inputs, run } = setup(async () => undefined, sectionId);
+    await run({ type: "project-default" });
+    expect(Object.hasOwn(inputs[0]!, "sectionId")).toBe(sectionId !== null);
+    if (sectionId) expect(inputs[0]).toMatchObject({ sectionId });
   });
 });
