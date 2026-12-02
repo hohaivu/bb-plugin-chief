@@ -62,11 +62,12 @@ The managed and Chief headers come from these files:
 - The managed header is `roles/header.md`. `bb.agents.configure` fills it with the role and the Chief thread id on each call.
 - The Chief identity is `chief/identity-chief.md` or `chief/identity-coordinator.md`. `bb.agents.configure` fills it with the project name on each call.
 - Static Chief files, such as `chief/roster.md`, are read once at load with `prompt()`.
+- The built-in rules are `chief/built-in-rules.md`. `src/runtime/prompts.ts` reads the file once at load with `prompt()`, as `BUILT_IN_RULES`. The project rules fall back to `BUILT_IN_RULES` when the project has no `chief.md` or the file is empty (`src/runtime/settings.ts`). Managed threads and Coordinators omit `BUILT_IN_RULES`, and get only a project's `chief.md`. Reason: the built-in rules tell a non-Coordinator Chief to continue and complete managed work.
 
 Load and reload timing:
 
 - A required file change takes effect after the plugin loads again (`bb plugin reload chief`). Reason: the module reads the file once.
-- A bundle needs `npm run build` before the reload. Reason: the bundle reads its own `dist/prompts/` copy.
+- A bundle with a `dist/prompts/` copy needs `npm run build` before the reload. Reason: the copy is the first root, so a stale copy wins over the source.
 - An optional file change takes effect on the next call in a source run. Reason: the optional files are read per call.
 
 ### Spawn metadata
@@ -148,7 +149,8 @@ Load and reload timing:
 - `prompt()` throws for a static file that holds a placeholder with no value, and the message names the file. Reason: a stray `{{typo}}` must fail at load, not reach the agent.
 - A required file that neither root reads throws at load. The message names `dist/prompts/<name>` and `src/prompts/<name>`. Reason: the owner must find the missing file and rebuild or reinstall.
 - `npm run build` copies the whole `src/prompts/` folder to `dist/prompts/` with `cp -R`. Reason: a new prompt file needs no build edit, and a `dist/` folder works without `src/`.
-- `bb plugin build` alone copies no prompt files, so its bundle throws at load. Reason: the copy is a separate build step.
+- `bb plugin build` alone copies no prompt files. A bundle beside its source checkout still loads, because `readPrompt` falls back to `../src/prompts/`. A standalone dist artifact, with no `src/` beside it, needs `npm run build` to populate `dist/prompts/`. Reason: the copy is a separate build step.
+- Import fails only when neither root reads a required file. Reason: either the source folder or a full dist copy is enough to load.
 
 ## Invariants
 
