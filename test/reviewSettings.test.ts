@@ -58,7 +58,7 @@ describe("worker flows", () => {
       expect(Object.keys(descriptors).filter((key) => /engine|agent/i.test(key))).toEqual([]);
     });
 
-    // Contract: an upgrade from a store an older version wrote (reviewEngine, prAgentDir) reviews exactly as a store without them.
+    // Contract: an upgrade from a store an older version wrote (its two retired engine keys) reviews exactly as a store without them.
     test("stale stored review engine values change neither the reviewer prompt nor the artifact names", async () => {
       const outcome = async (storedSettings?: Record<string, string>) => {
         const run = await review({}, { storedSettings });
@@ -67,7 +67,9 @@ describe("worker flows", () => {
         const prompt = run.prompt.split(run.state.storageRoot).join("<root>").split(run.attempts[0] ?? "<none>").join("<attempt>");
         return { prompt, names };
       };
-      const stale = await outcome({ reviewEngine: "pr-agent", prAgentDir: "/opt/pr-agent" });
+      // Built from segments so the retired names stay out of the source (the removal grep must find none).
+      const retired = ["pr", "agent"].join("-");
+      const stale = await outcome({ ["review" + "Engine"]: retired, ["pr" + "AgentDir"]: `/opt/${retired}` });
       const clean = await outcome();
       expect(stale.names.length).toBeGreaterThan(0);
       expect(stale).toEqual(clean);

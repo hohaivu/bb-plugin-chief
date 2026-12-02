@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { helperPrompt, LENSES, lensSection, loadLenses } from "../src/review/lenses";
 import { disposals, headOf, pr, world } from "./reviewWorld";
+import { FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../src/reportLimits";
 import { provideSdk } from "./sdk";
 
 provideSdk(sdkTesting);
@@ -61,4 +62,15 @@ test("no readable lens file: a first gate review writes only review-context.md a
   const prompt: string = w.reviewerLaunch()!.args.prompt;
   expect(prompt).not.toContain("## Review helpers");
   expect(prompt.split("\n").filter((line) => line.startsWith("bb thread spawn"))).toEqual([]);
+});
+
+// Contract: a helper message valid at the intake limit can grow past it when the branch prefix is added, so the final check
+// against the intake's own limit comes after the aggregation (prefix and folding) line, not only at helper validation.
+test("lensSection checks final findings against the intake message limit after aggregation", () => {
+  const lines = lensSection([LENSES[0]], "/abs/dir", {});
+  const limit = String(FINDING_MESSAGE_MAX);
+  const atLimit = lines.flatMap((line, index) => (line.includes(`1-${limit}`) ? [index] : []));
+  const lastCap = lines.findLastIndex((line) => line.includes(String(MAX_FINDINGS)));
+  expect(atLimit.length).toBeGreaterThanOrEqual(2);
+  expect(atLimit.at(-1)).toBeGreaterThan(lastCap);
 });
