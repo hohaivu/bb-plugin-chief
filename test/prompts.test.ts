@@ -27,6 +27,7 @@ test("fill drops a whole-line empty placeholder and keeps an inline empty one", 
   expect(fill("a\n{{x}}", { x: "" }, "f.md")).toBe("a");
   expect(fill("{{x}}\nb", { x: "" }, "f.md")).toBe("b");
   expect(fill("a\n\n{{x}}\nb", { x: "" }, "f.md")).toBe("a\n\nb");
+  expect(fill("{{x}}\n{{x}}\nbody", { x: "" }, "f.md")).toBe("body");
 });
 
 test("fill inserts values literally", () => {
