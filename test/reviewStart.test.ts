@@ -3,14 +3,22 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { deferred, disposals, headOf, pr, SHA_A, SHA_B, world, type Options } from "./reviewWorld";
 import { nativeLines } from "./harness";
-import type { PinnedHead } from "../src/review/reviewStart";
+import { helperPrompt, loadLenses } from "../src/review/lenses";
+import { modelFlags } from "../src/research/managedSpawn";
+import type { PinnedHead } from "../src/review/reviewBrief";
 import type { PlanWave } from "../src/plan/waveSchedule";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
 
+// The context-write tests count every artifact write: they switch the lens helper files off.
+const lensHook = vi.hoisted(() => ({ off: false }));
+vi.mock("../src/review/lenses", async (importActual) => {
+  const actual = await importActual<typeof import("../src/review/lenses")>();
+  return { ...actual, loadLenses: () => (lensHook.off ? [] : actual.loadLenses()) };
+});
 vi.mock("node:child_process", async (importOriginal) => (await import("./execMock")).builderPassMock(await importOriginal()));
 
 provideSdk(sdkTesting);
@@ -35,6 +43,7 @@ const ATTEMPT_CONTEXT = /review-\d+\/[0-9a-f]{8}\/review-context\.md/;
 afterEach(async () => {
   vi.useRealTimers();
   fsHook.rm = null;
+  lensHook.off = false;
   while (disposals.length) await disposals.pop()!();
 });
 
@@ -105,6 +114,7 @@ describe("impact slice: optional enrichment never refuses the review", () => {
 });
 
 describe("review-context.md: written before the launch; a failed write inlines the context and never undoes the launch", () => {
+  beforeEach(() => { lensHook.off = true; });
   const withHead = () => {
     const w = world({ heads: { [pr(1)]: headOf("feature/one") } });
     w.worker("W1", { prUrl: pr(1), branch: "feature/one" });
@@ -366,344 +376,124 @@ describe("branch review: a branch or pull request no worker owns", () => {
   });
 });
 
-describe("engine modes: the section and the wrapper reach the reviewer", () => {
-  const DIR = "/opt/my pr-agent";
-  const engineOf = (mode: "pr-agent" | "both") => async () => ({ mode, prAgentDir: DIR });
-  const writesOf = (w: ReturnType<typeof world>) => w.host.writeFile.mock.calls.map(([, relPath]) => relPath);
-  /** Wave 1: review-context.md is an attempt-folder artifact on the reviewer's host, so the reviewer's own storage gets no write at all. */
-  const CONTEXT = "review-context.md";
-  /** A fresh attempt id per start: the same bytes of two starts differ only in it. */
-  const sameAttempt = (text: string) => text.replace(/review-(\d+)\/[0-9a-f]{8}\//g, "review-$1/<attempt>/");
-  /** Engine files go to Chief's data folder under `review-<report number>/<attempt id>/`; the names are given relative to that folder. */
+describe("lens helpers: a first gate review offers one helper per written lens file", () => {
+  const LENS_IDS = loadLenses().map((lens) => lens.id);
+  /** Helper files go to Chief's data folder under `review-<report number>/<attempt id>/`; the names are given relative to that folder. */
   const ATTEMPT = /^review-\d+\/[0-9a-f]{8}\//;
-  /** The engine files only: the context artifact every start writes is asserted on its own. */
-  const artifactsOf = (w: ReturnType<typeof world>) => w.host.writeArtifact.mock.calls.map(([, , name]) => name.replace(ATTEMPT, "")).filter((name) => name !== CONTEXT);
+  const helperNames = (w: ReturnType<typeof world>) => w.host.writeArtifact.mock.calls.map(([, , name]) => name.replace(ATTEMPT, "")).filter((name) => name.startsWith("review-helper-"));
   const artifactOf = (w: ReturnType<typeof world>, name: string) => w.host.writeArtifact.mock.calls.find(([, , written]) => written.endsWith(`/${name}`))?.[3] as string | undefined;
-  /** The attempt folder a start wrote its files to (`review-<n>/<id>`), taken from the writes; every write of one start must share it. */
-  const folderOfStart = (calls: Array<[string, string, string, string, string?]>) => {
-    const folders = new Set(calls.map(([, , name]) => name.slice(0, name.lastIndexOf("/"))));
-    expect([...folders]).toHaveLength(1);
-    const [folder] = [...folders];
-    expect(folder).toMatch(/^review-\d+\/[0-9a-f]{8}$/);
-    return folder!;
+  /** The absolute attempt folder the prompt must name for worker W1 on project `proj`, as the reviewer's host returned it. */
+  const folderOf = (w: ReturnType<typeof world>, host = "host_proj") => {
+    const folders = new Set(w.host.writeArtifact.mock.calls.map(([, , name]) => name.slice(0, name.lastIndexOf("/"))));
+    expect(folders.size).toBe(1);
+    return `/data/${host}/chief/proj/W1/${[...folders][0]}`;
   };
-  /** The absolute folder the prompt must name for worker W1 on project `proj`, as the reviewer's host `host` (default `host_proj`) returned it. */
-  const folderOf = (w: ReturnType<typeof world>, host = "host_proj") => `/data/${host}/chief/proj/W1/${folderOfStart(w.host.writeArtifact.mock.calls as any)}`;
-  /** The engine section's line for one target: its branch, pull request and pinned head are the values asserted. */
-  const workerLine = (prompt: string, id: string) => {
-    const section = prompt.slice(prompt.indexOf("## Review engine"));
-    const lines = section.split("\n").filter((line) => line.includes(`worker ${id}`));
-    expect(lines).toHaveLength(1);
-    return lines[0]!;
-  };
-  const executedLines = (prompt: string) => prompt.split("\n").filter((line) => line.startsWith("bash ") || line.startsWith("bb thread spawn"));
-
-  /** The same fixture in reviewer mode: the prompt every other mode must extend. */
-  async function plain(build: (w: ReturnType<typeof world>) => void, heads: Options["heads"]) {
-    const w = world({ heads });
-    build(w);
-    await w.review.startReview(w.chief, "W1");
-    return { prompt: sameAttempt(w.reviewerLaunch()!.args.prompt as string), context: w.contexts()[0] };
-  }
+  const spawnLines = (prompt: string) => prompt.split("\n").filter((line) => line.startsWith("bb thread spawn"));
   const pinnedOne = (w: ReturnType<typeof world>) => w.worker("W1", { prUrl: pr(1), branch: "feature/one" });
   const heads1 = { [pr(1)]: headOf("feature/one") };
 
-  test("pr-agent, one pinned target: the prompt is the reviewer prompt plus the section, the wrapper (with the configured directory) sits in Chief's folder at the literal path the prompt names", async () => {
-    const base = await plain(pinnedOne, heads1);
-    const w = world({ heads: heads1, engine: engineOf("pr-agent") });
+  test("every lens gets a helper file after review-context.md and before the launch, on the reviewer's host, and one spawn line with its literal path", async () => {
+    const w = world({ heads: heads1 });
+    w.host.projectHost.mockResolvedValue("host_reviewer");
     pinnedOne(w);
 
     await w.review.startReview(w.chief, "W1");
 
-    const prompt: string = w.reviewerLaunch()!.args.prompt;
-    expect(sameAttempt(prompt).startsWith(`${base.prompt}\n## Review engine: pr-agent\n`)).toBe(true);
-    containsAll(workerLine(prompt, "W1"), "feature/one", pr(1), SHA_B);
-    const FOLDER = folderOf(w);
-    expect(prompt).toContain(`bash "${FOLDER}/pr-agent-review.sh" ${pr(1)} ${SHA_B}`);
-    expect(executedLines(prompt)).toEqual([`bash "${FOLDER}/pr-agent-review.sh" ${pr(1)} ${SHA_B}`]);
-    expect(prompt).not.toContain("$BB_THREAD_STORAGE/pr-agent-review.sh");
-    expect(artifactsOf(w)).toEqual(["pr-agent-review.sh"]);
-    expect(w.host.writeArtifact.mock.calls[0]!.slice(0, 2)).toEqual(["W1", "proj"]);
-    expect(writesOf(w)).toEqual([]);
-    expect(w.contexts()).toEqual([base.context]);
-    const script = artifactOf(w, "pr-agent-review.sh")!;
-    expect(script.startsWith("#!")).toBe(true);
-    expect(script).toContain(DIR);
-    expect(w.host.alertChief).not.toHaveBeenCalled();
+    expect(LENS_IDS).toHaveLength(4);
+    const folder = folderOf(w, "host_reviewer");
+    const relFolder = folder.slice(folder.indexOf("review-"));
+    expect(w.events).toEqual([`artifact:${relFolder}/review-context.md`, ...LENS_IDS.map((id) => `artifact:${relFolder}/review-helper-${id}.md`), "launch:reviewer"]);
+    expect(w.host.writeArtifact.mock.calls.map(([, , , , hostId]) => hostId)).toEqual(Array(5).fill("host_reviewer"));
+    const lines = spawnLines(w.reviewerLaunch()!.args.prompt);
+    expect(lines).toHaveLength(4);
+    for (const id of LENS_IDS) expect(lines.filter((line) => line.includes(`--prompt-file "${folder}/review-helper-${id}.md"`))).toHaveLength(1);
+    for (const line of lines) containsAll(line, "--parent-notifications off", `--lifecycle-owner-thread "$BB_THREAD_ID"`);
   });
 
-  test("both: the helper prompt is the reviewer-mode prompt (never the engine prompt) plus the context", async () => {
-    const base = await plain(pinnedOne, heads1);
-    const w = world({ heads: heads1, engine: engineOf("both") });
+  test("each helper file is the helper prompt of the launched prompt before the section, the lens text and the context", async () => {
+    const w = world({ heads: heads1 });
     pinnedOne(w);
 
     await w.review.startReview(w.chief, "W1");
 
-    expect(artifactsOf(w)).toEqual(["pr-agent-review.sh", "review-helper.md"]);
-    expect(writesOf(w)).toEqual([]);
-    const helper = sameAttempt(artifactOf(w, "review-helper.md")!);
-    expect(helper).toContain(`\n\n${base.prompt}\n\n## review-context.md\n${base.context}\n`.trimEnd());
-    expect(helper).not.toContain("## Review engine");
-    expect(helper).not.toContain("pr-agent-review.sh\" ");
-    expect(w.reviewerLaunch()!.args.prompt).toContain("## Review engine: both");
-    expect(w.reviewerLaunch()!.args.prompt).toContain("bb thread spawn");
+    const launched: string = w.reviewerLaunch()!.args.prompt;
+    const plain = launched.slice(0, launched.indexOf("\n## Review helpers\n"));
+    const context = w.contexts()[0]!.replace(/\n$/, "");
+    for (const lens of loadLenses()) {
+      const file = artifactOf(w, `review-helper-${lens.id}.md`)!;
+      expect(file).toBe(`${helperPrompt(plain, context, lens)}\n`);
+      containsAll(file, plain, lens.text, `## review-context.md\n${context}`);
+    }
   });
 
-  test("both: the helper spawn and the wrapper run name the literal folder; no executed line uses $BB_THREAD_STORAGE", async () => {
-    const w = world({ heads: heads1, engine: engineOf("both") });
+  test("a helper file whose write fails 3 times: one alert, only that lens leaves the offer, and the reviewer still launches", async () => {
+    const w = world({ heads: heads1 });
     pinnedOne(w);
+    const failed = LENS_IDS[1]!;
+    w.host.writeArtifact.mockImplementation(async (threadId, projectId, name, _content, hostId) => {
+      if (name.endsWith(`review-helper-${failed}.md`)) throw new Error("disk full");
+      return `/data/${hostId}/chief/${projectId}/${threadId}/${name}`;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const run = w.review.startReview(w.chief, "W1");
+    await vi.advanceTimersByTimeAsync(12_000);
+    await run;
 
-    await w.review.startReview(w.chief, "W1");
-
-    const prompt: string = w.reviewerLaunch()!.args.prompt;
-    const FOLDER = folderOf(w);
-    const commands = executedLines(prompt);
-    expect(commands).toHaveLength(2);
-    expect(commands.find((line) => line.startsWith("bb thread spawn"))).toContain(`--prompt-file "${FOLDER}/review-helper.md"`);
-    expect(commands.find((line) => line.startsWith("bash "))).toBe(`bash "${FOLDER}/pr-agent-review.sh" ${pr(1)} ${SHA_B}`);
-    for (const command of commands) expect(command).not.toContain("$BB_THREAD_STORAGE");
+    expect(helperNames(w).filter((name) => name === `review-helper-${failed}.md`)).toHaveLength(3);
+    expect(w.host.alertChief).toHaveBeenCalledTimes(1);
+    expect(w.host.alertChief.mock.calls[0]![1]).toMatch(new RegExp(`/review-helper-${failed}:W1$`));
+    expect(w.managedSpawn.launch).toHaveBeenCalledTimes(1);
+    const lines = spawnLines(w.reviewerLaunch()!.args.prompt);
+    expect(lines).toHaveLength(3);
+    expect(lines.some((line) => line.includes(`review-helper-${failed}.md`))).toBe(false);
   });
 
-  test.each(["pr-agent", "both"] as const)("%s: the context and the engine files are written, in that order, before the reviewer is spawned", async (mode) => {
-    const w = world({ heads: heads1, engine: engineOf(mode) });
+  test("a failed context write with written helper files: each helper holds the launched plain prompt with its one inline context and no second context block", async () => {
+    const w = world({ heads: heads1 });
     pinnedOne(w);
+    w.host.writeArtifact.mockImplementation(async (threadId, projectId, name, _content, hostId) => {
+      if (name.endsWith("/review-context.md")) throw new Error("disk full");
+      return `/data/${hostId}/chief/${projectId}/${threadId}/${name}`;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const run = w.review.startReview(w.chief, "W1");
+    await vi.advanceTimersByTimeAsync(12_000);
+    await run;
 
-    await w.review.startReview(w.chief, "W1");
-
-    const folder = folderOfStart(w.host.writeArtifact.mock.calls as any);
-    expect(w.events).toEqual([
-      `artifact:${folder}/review-context.md`,
-      `artifact:${folder}/pr-agent-review.sh`,
-      ...(mode === "both" ? [`artifact:${folder}/review-helper.md`] : []),
-      "launch:reviewer",
-    ]);
+    const launched: string = w.reviewerLaunch()!.args.prompt;
+    const plain = launched.slice(0, launched.indexOf("\n## Review helpers\n"));
+    expect(plain.length).toBeGreaterThan(0);
+    expect(spawnLines(launched)).toHaveLength(4);
+    for (const lens of loadLenses()) {
+      const file = artifactOf(w, `review-helper-${lens.id}.md`)!;
+      expect(file).toContain(plain);
+      expect(file.slice(file.indexOf(plain) + plain.length)).not.toContain("## review-context.md");
+      expect(file.endsWith(`${lens.text}\n`)).toBe(true);
+    }
   });
 
-  test("the folder is keyed by the reviewed report number", async () => {
-    const w = world({ heads: heads1, engine: engineOf("pr-agent") });
-    w.worker("W1", { prUrl: pr(1), branch: "feature/one", reports: 3 });
-
-    await w.review.startReview(w.chief, "W1");
-
-    const folder = folderOfStart(w.host.writeArtifact.mock.calls as any);
-    expect(folder).toMatch(/^review-3\//);
-    expect(w.host.writeArtifact.mock.calls.map(([, , name]) => name)).toEqual([`${folder}/review-context.md`, `${folder}/pr-agent-review.sh`]);
-    expect(w.reviewerLaunch()!.args.prompt).toContain(`bash "/data/host_proj/chief/proj/W1/${folder}/pr-agent-review.sh" ${pr(1)} ${SHA_B}`);
-  });
-
-  test("a plan review with two pinned targets lists both and names both pairs for the wrapper", async () => {
-    const heads = { [pr(1)]: headOf("feature/one"), [pr(2)]: { branch: "feature/two", sha: SHA_A, base: "main" } };
-    const w = world({ heads, engine: engineOf("pr-agent") });
-    w.worker("W1", { prUrl: pr(1), branch: "feature/one" });
-    w.worker("W2", { prUrl: pr(2), branch: "feature/two" });
-    w.covering(["W1", "W2"]);
-
-    await w.review.startReview(w.chief, "W1");
-
-    const prompt: string = w.reviewerLaunch()!.args.prompt;
-    containsAll(workerLine(prompt, "W1"), "feature/one", pr(1), SHA_B);
-    containsAll(workerLine(prompt, "W2"), "feature/two", pr(2), SHA_A);
-    const FOLDER = folderOf(w);
-    expect(executedLines(prompt)).toEqual([`bash "${FOLDER}/pr-agent-review.sh" ${pr(1)} ${SHA_B}`, `bash "${FOLDER}/pr-agent-review.sh" ${pr(2)} ${SHA_A}`]);
-    expect(artifactsOf(w)).toEqual(["pr-agent-review.sh"]);
-  });
-
-  test("an engine read that rejects is the reviewer-mode prompt and files, and one log line", async () => {
-    const base = await plain(pinnedOne, heads1);
-    const w = world({ heads: heads1, engine: () => Promise.reject(new Error("store down")) });
-    pinnedOne(w);
-
-    await w.review.startReview(w.chief, "W1");
-
-    expect(sameAttempt(w.reviewerLaunch()!.args.prompt)).toBe(base.prompt);
-    expect(artifactsOf(w)).toEqual([]);
-    expect(w.contexts()).toHaveLength(1);
-    expect(w.host.logError).toHaveBeenCalledTimes(1);
-  });
-
-  test.each(["pr-agent", "both"] as const)("a branch review in %s mode has no engine section and writes no engine file", async (mode) => {
-    const w = world({ engine: engineOf(mode), heads: { [pr(9)]: headOf("feature/from-head") }, projectPath: "/checkout" });
-    const base = world({ heads: { [pr(9)]: headOf("feature/from-head") }, projectPath: "/checkout" });
+  test("a branch review writes no helper file and gets no helper section", async () => {
+    const w = world({ heads: { [pr(9)]: headOf("feature/from-head") }, projectPath: "/checkout" });
 
     await w.review.startBranchReview(w.chief, { pullRequest: pr(9) });
-    await base.review.startBranchReview(base.chief, { pullRequest: pr(9) });
 
-    expect(w.reviewerLaunch()!.args.prompt).toBe(base.reviewerLaunch()!.args.prompt);
-    expect(w.reviewerLaunch()!.args.prompt).not.toContain("## Review engine");
-    expect(writesOf(w)).toEqual(writesOf(base));
     expect(w.host.writeArtifact).not.toHaveBeenCalled();
+    expect(spawnLines(w.reviewerLaunch()!.args.prompt)).toEqual([]);
   });
 
-  describe("a failed engine file never undoes the launch", () => {
-    /** Fails every write of `names` (to Chief's folder or the reviewer's storage); the others succeed. */
-    async function failing(mode: "pr-agent" | "both", names: string[], mixed = false) {
-      const w = world({ heads: mixed ? { [pr(1)]: headOf("feature/one"), [pr(2)]: headOf("feature/two", SHA_A) } : heads1, engine: engineOf(mode) });
-      pinnedOne(w);
-      if (mixed) {
-        w.worker("W2", { prUrl: pr(2), branch: "feature/two" });
-        w.covering(["W1", "W2"]);
-      }
-      const fails = (name: string) => names.some((failed) => name.endsWith(failed));
-      w.host.writeFile.mockImplementation(async (_threadId, relPath) => { if (fails(relPath)) throw new Error("disk full"); });
-      w.host.writeArtifact.mockImplementation(async (threadId, projectId, name, _content, hostId) => {
-        if (fails(name)) throw new Error("disk full");
-        return `/data/${hostId}/chief/${projectId}/${threadId}/${name}`;
-      });
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      const run = w.review.startReview(w.chief, "W1");
-      await vi.advanceTimersByTimeAsync(12_000);
-      const out = await run;
-      return { w, out };
-    }
-    const attempts = (w: ReturnType<typeof world>, name: string) => w.host.writeArtifact.mock.calls.filter(([, , written]) => written.endsWith(name)).length;
+  test("a pinned reviewer model reaches every spawn line; an empty execution adds no model flag", async () => {
+    const pinned = world({ heads: heads1 });
+    pinned.managedSpawn.prepare.mockResolvedValue({ execution: { providerId: "prov", model: "mod", reasoningLevel: "high" }, sectionId: "section" });
+    pinnedOne(pinned);
+    const plain = world({ heads: heads1 });
+    pinnedOne(plain);
 
-    test("the wrapper write fails 3 times: the reviewer is still launched with the plain prompt, one alert names the file, the review-context.md write is untouched", async () => {
-      const base = await plain(pinnedOne, heads1);
-      const { w, out } = await failing("pr-agent", ["pr-agent-review.sh"]);
+    await pinned.review.startReview(pinned.chief, "W1");
+    await plain.review.startReview(plain.chief, "W1");
 
-      expect(out).toMatchObject({ threadId: w.reviewerLaunch()!.id, created: true });
-      expect(attempts(w, "pr-agent-review.sh")).toBe(3);
-      expect(attempts(w, "review-context.md")).toBe(1);
-      expect(sameAttempt(w.reviewerLaunch()!.args.prompt)).toBe(base.prompt);
-      expect(w.host.alertChief).toHaveBeenCalledTimes(1);
-      const [alertRow, key, message] = w.host.alertChief.mock.calls[0]!;
-      expect(alertRow.chief_thread_id).toBe("chief");
-      expect(key).toMatch(/pr-agent-review:W1$/);
-      expect(message).toContain("pr-agent-review.sh");
-      expect(message).toContain("disk full");
-      expect(w.targetRows(w.reviewerLaunch()!.id)).toHaveLength(1);
-    });
-
-    test("both: a helper-file failure alerts under its own key, the wrapper stays written and the launch stays", async () => {
-      const { w, out } = await failing("both", ["review-helper.md"]);
-
-      expect(out).toMatchObject({ threadId: w.reviewerLaunch()!.id });
-      expect(w.host.alertChief.mock.calls.map(([, key]) => key)).toEqual([expect.stringMatching(/review-helper:W1$/)]);
-      expect(w.host.alertChief.mock.calls[0]![2]).toContain("review-helper.md");
-      expect(attempts(w, "pr-agent-review.sh")).toBe(1);
-      expect(attempts(w, "review-helper.md")).toBe(3);
-    });
-
-    // Contract (docs/specs/review-engine.md, Flow 5): a helper prompt that cannot be written leaves no helper lines and no helper spawn command, and the
-    // wrapper run stays for every pinned target. The plan has two pinned targets so a run limited to one of them fails too.
-    test("both: a helper-file failure drops the helper lifecycle commands and keeps the wrapper run for every target", async () => {
-      const { w } = await failing("both", ["review-helper.md"], true);
-
-      const prompt: string = w.reviewerLaunch()!.args.prompt;
-      expect(prompt).toContain("## Review engine: both");
-      expect(executedLines(prompt)).toEqual([`bash "${folderOf(w)}/pr-agent-review.sh" ${pr(1)} ${SHA_B}`, `bash "${folderOf(w)}/pr-agent-review.sh" ${pr(2)} ${SHA_A}`]);
-      // No helper lifecycle: nothing to spawn, wait for, stop, read or archive.
-      for (const gone of ["bb thread spawn", "bb thread wait", "bb thread show", "bb thread stop", "bb thread output", "bb thread archive", "review-helper.md"]) {
-        expect(prompt).not.toContain(gone);
-      }
-    });
-
-    // Control: with the helper written, the same plan keeps the helper lifecycle and the helper-based direct half.
-    test("both: a written helper prompt keeps the helper spawn, wait and archive commands", async () => {
-      const { w } = await failing("both", [], true);
-
-      const prompt: string = w.reviewerLaunch()!.args.prompt;
-      expect(executedLines(prompt)).toEqual([
-        expect.stringContaining(`--prompt-file "${folderOf(w)}/review-helper.md"`),
-        `bash "${folderOf(w)}/pr-agent-review.sh" ${pr(1)} ${SHA_B}`,
-        `bash "${folderOf(w)}/pr-agent-review.sh" ${pr(2)} ${SHA_A}`,
-      ]);
-      expect(prompt).toContain("bb thread wait <helper id> --status idle --timeout 540s");
-      expect(prompt).toContain("bb thread archive <helper id>");
-    });
-
-    test("the context and the wrapper both fail: two alerts, each under its own key, the context's names its file and the error", async () => {
-      const { w, out } = await failing("pr-agent", ["review-context.md", "pr-agent-review.sh"]);
-
-      expect(out).toMatchObject({ threadId: w.reviewerLaunch()!.id });
-      const folder = folderOfStart(w.host.writeArtifact.mock.calls as any);
-      expect(w.host.alertChief.mock.calls.map(([, key]) => key)).toEqual([`${folder}/review-context:W1`, expect.stringMatching(/pr-agent-review:W1$/)]);
-      containsAll(w.host.alertChief.mock.calls[0]![2], `${folder}/review-context.md`, "Error: disk full");
-      expect(w.host.alertChief.mock.calls[0]![0].thread_id).toBe("W1");
-      expect(w.reviewerLaunch()!.args.prompt).toContain(`\n\n## review-context.md\n`);
-      expect(w.reviewerLaunch()!.args.prompt).not.toMatch(ATTEMPT_CONTEXT);
-    });
-  });
-
-  // Contract (docs/specs/review-engine.md, Engine folder): the folder holds a fresh attempt id for each review start, so a repeat review of the
-  // same worker and report never reads another attempt's files. Regression: one folder per worker and report lets attempt 2 run attempt 1's prompt.
-  describe("per-attempt engine folder", () => {
-    /** One pinned worker; attempt 1's reviewer fails, so a second chief_review starts a new reviewer for the same gate. */
-    async function twoAttempts(mode: "pr-agent" | "both", second?: (w: ReturnType<typeof world>) => void) {
-      const w = world({ heads: heads1, engine: engineOf(mode) });
-      pinnedOne(w);
-      const first = await w.review.startReview(w.chief, "W1");
-      const firstWrites = [...w.host.writeArtifact.mock.calls] as any[];
-      w.setState(first.threadId, "failed");
-      second?.(w);
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      const run = w.review.startReview(w.chief, "W1");
-      await vi.advanceTimersByTimeAsync(12_000);
-      const out = await run;
-      vi.useRealTimers();
-      const secondWrites = w.host.writeArtifact.mock.calls.slice(firstWrites.length) as any[];
-      return { w, out, firstWrites, secondWrites };
-    }
-
-    test.each(["pr-agent", "both"] as const)("%s: two reviews of the same worker and report write to different folders, and the second prompt names only its own files", async (mode) => {
-      const { w, out, firstWrites, secondWrites } = await twoAttempts(mode);
-
-      expect(out).toMatchObject({ threadId: w.reviewerLaunch(-1)!.id, created: true });
-      const [first, second] = [folderOfStart(firstWrites), folderOfStart(secondWrites)];
-      expect(first).toMatch(/^review-1\//);
-      expect(second).toMatch(/^review-1\//);
-      expect(second).not.toBe(first);
-      const prompt: string = w.reviewerLaunch(-1)!.args.prompt;
-      expect(prompt).not.toContain(first);
-      expect(prompt).toContain(`bash "/data/host_proj/chief/proj/W1/${second}/pr-agent-review.sh" ${pr(1)} ${SHA_B}`);
-      if (mode === "both") expect(prompt).toContain(`--prompt-file "/data/host_proj/chief/proj/W1/${second}/review-helper.md"`);
-      // Attempt 1's prompt still names attempt 1's folder: the later start did not rewrite it.
-      expect(w.reviewerLaunch()!.args.prompt).toContain(`/data/host_proj/chief/proj/W1/${first}/pr-agent-review.sh`);
-    });
-
-    test("both: attempt 1 wrote its helper prompt, attempt 2's helper writes all fail: attempt 2 never spawns attempt 1's helper prompt and falls back to the direct half", async () => {
-      const { w, firstWrites, secondWrites } = await twoAttempts("both", (world2) => {
-        const succeed = world2.host.writeArtifact.getMockImplementation()!;
-        world2.host.writeArtifact.mockImplementation(async (threadId, projectId, name, content, hostId) => {
-          if (name.endsWith("review-helper.md")) throw new Error("disk full");
-          return succeed(threadId, projectId, name, content, hostId);
-        });
-      });
-
-      const first = folderOfStart(firstWrites);
-      expect(firstWrites.map(([, , name]) => name.replace(ATTEMPT, ""))).toEqual(["review-context.md", "pr-agent-review.sh", "review-helper.md"]);
-      expect(secondWrites.filter(([, , name]) => name.endsWith("review-helper.md"))).toHaveLength(3);
-      const prompt: string = w.reviewerLaunch(-1)!.args.prompt;
-      expect(prompt).not.toContain("bb thread spawn");
-      expect(prompt).not.toContain("review-helper.md");
-      expect(prompt).not.toContain(first);
-      expect(w.host.alertChief.mock.calls.map(([, key]) => key)).toEqual([expect.stringMatching(/\/review-helper:W1$/)]);
-    });
-  });
-
-  // Contract (docs/specs/review-engine.md, Engine folder): the engine files are written on the host the reviewer runs on, and the section names the
-  // paths that host returned. Regression: writing on the worker's host renders paths the reviewer's host does not have.
-  describe("engine files on the reviewer's host", () => {
-    const hostsOf = (w: ReturnType<typeof world>) => w.host.writeArtifact.mock.calls.map(([, , , , hostId]) => hostId);
-
-    test("a pinned review writes every engine file on the project's reviewer host, not the worker's host, and the prompt names that host's paths", async () => {
-      const w = world({ heads: heads1, engine: engineOf("both") });
-      w.host.projectHost.mockResolvedValue("host_reviewer");
-      pinnedOne(w);
-
-      await w.review.startReview(w.chief, "W1");
-
-      expect(hostsOf(w)).toEqual(["host_reviewer", "host_reviewer", "host_reviewer"]);
-      const prompt: string = w.reviewerLaunch()!.args.prompt;
-      const folder = folderOf(w, "host_reviewer");
-      expect(executedLines(prompt)).toEqual([
-        expect.stringContaining(`--prompt-file "${folder}/review-helper.md"`),
-        `bash "${folder}/pr-agent-review.sh" ${pr(1)} ${SHA_B}`,
-      ]);
-      expect(prompt).not.toContain("/data/host_worker/");
-      expect(prompt).not.toContain("/data/host_proj/");
-      expect(w.managedSpawn.prepare).toHaveBeenCalledWith("proj", { role: "reviewer", hostId: "host_reviewer" });
-    });
+    const flags = modelFlags({ providerId: "prov", model: "mod", reasoningLevel: "high" })[0]!;
+    for (const line of spawnLines(pinned.reviewerLaunch()!.args.prompt)) expect(line).toContain(flags);
+    for (const line of spawnLines(plain.reviewerLaunch()!.args.prompt)) expect(line).not.toContain("--provider");
   });
 });
 

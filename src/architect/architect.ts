@@ -1,10 +1,10 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
+import { modelFlags, worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
-import { readFileSync } from "node:fs";
+import { readPluginFile } from "../core/text";
 
 export { modelSelectionSchema, type ModelSelection } from "../types";
 
@@ -24,10 +24,7 @@ type ArchitectParams = z.infer<typeof architectParams>;
 
 /** The epic rules (src/architect/epic-rules.md), read at call time: next to the bundle (dist/epic-rules.md, or src/architect/ in a source run), else the source file beside a dist bundle; undefined when neither exists. */
 export function loadEpicRules(): string | undefined {
-  for (const path of ["./epic-rules.md", "../src/architect/epic-rules.md"]) {
-    try { return readFileSync(new URL(path, import.meta.url), "utf8"); } catch { /* try the next path */ }
-  }
-  return undefined;
+  return readPluginFile(import.meta.url, "epic-rules.md", "architect");
 }
 
 /** The one chief_architect instruction line: Chief's, while the switch is on. */
@@ -46,7 +43,7 @@ export function architectBrief(input: {
   const pinned = execution.providerId && execution.model;
   const spawn = [
     `bb thread spawn --project "$BB_PROJECT_ID" --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" --environment "$BB_ENVIRONMENT_ID"`,
-    ...(pinned ? [`--provider ${execution.providerId} --model ${execution.model}${execution.reasoningLevel ? ` --reasoning-level ${execution.reasoningLevel}` : ""}`] : []),
+    ...modelFlags(execution),
     ...(permissionMode ? [`--permission-mode ${permissionMode}`] : []),
     `--title "Research helper: <part>" --prompt-file - --json <<'EOF' … EOF`,
   ].join(" ");

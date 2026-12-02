@@ -364,8 +364,8 @@ describe("Chief backend", () => {
         await state.harness.behavior.callAgentTool("chief_review", { workerThreadId: worker.threadId }, opts(chief.threadId));
         return spawnedAs(state, "reviewer")[0].prompt as string;
       };
-      // The two setups differ only in the volatile review-context path; it is normalized so the design check is the one difference.
-      const lines = (prompt: string) => prompt.split("\n").map((line) => line.replace(/[^\s`]*review-context\.md/g, "<context>"));
+      // The two setups differ only in the volatile attempt-folder paths; they are normalized so the design check is the one difference.
+      const lines = (prompt: string) => prompt.split("\n").map((line) => line.replace(/[^\s`"]*\/(review-context|review-helper-[a-z-]+)\.md/g, "<$1>"));
       const plain = lines(await promptFor());
       const designer = lines(await promptFor("designer"));
       // The design check is one inserted block (a blank line and its paragraph) inside the prompt: removing it gives the plain prompt.

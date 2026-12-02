@@ -1,6 +1,5 @@
 import { gateDecision, type GateDecision } from "../plan/planProgress";
 import { displayTarget, repairTarget, type ReviewGate } from "../db/threadStore";
-import { reviewEngine } from "../review/prAgent";
 import { createReviewStart } from "../review/reviewStart";
 import { terminal, type ManagedRow } from "../types";
 import { clip } from "../core/text";
@@ -346,7 +345,6 @@ export function createNextAction(ctx: Ctx) {
     },
     forge: { head: prHead },
     git: { env: forgeEnv },
-    engine: async () => reviewEngine(await settings.get()),
   });
   return { busyRejection, gateLine, gateOf, gateStartLine, nextAction, planReviewRefusal, startBranchReview, startReview, waitIdleAfterReport, waveWaitLine, workerReadyNextStep };
 }

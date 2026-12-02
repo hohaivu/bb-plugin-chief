@@ -19,6 +19,13 @@ interface InsertBase {
   status?: string | null;
 }
 
+/** The `bb thread spawn` model flags for a helper on `execution`: one segment when a provider and a model are pinned, else none. */
+export function modelFlags(execution: Execution): string[] {
+  return execution.providerId && execution.model
+    ? [`--provider ${execution.providerId} --model ${execution.model}${execution.reasoningLevel ? ` --reasoning-level ${execution.reasoningLevel}` : ""}`]
+    : [];
+}
+
 /** A fresh managed worktree on the named branch, else on the project default. */
 export function worktreeEnvironment(hostId: string, branch?: string | null): SpawnInput["environment"] {
   return { type: "host", hostId, workspace: { type: "managed-worktree", baseBranch: branch ? { kind: "named", name: branch } : { kind: "default" } } };

@@ -49,6 +49,7 @@ import type { FailEntry, ManagedRow, ManagedThread, ModelConfiguration, ModelSel
 export { MIGRATIONS } from "./src/db/migrations";
 export { rpcContract } from "./src/rpcContract";
 export { loadEpicRules } from "./src/architect/architect";
+export { loadLenses } from "./src/review/lenses";
 export type { ManagedRow, ManagedThread, FailEntry, ReportFinding, ReportParams, ModelConfiguration, ModelSelection };
 
 export default async function plugin(bb: BbPluginApi) {

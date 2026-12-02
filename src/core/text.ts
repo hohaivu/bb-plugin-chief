@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 export const MAX_ALERT_LENGTH = 3_000;
 /** Room for the last line `insertAlert` adds to every stored alert. */
 export const ALERT_MARKER_ROOM = "\n[alert 0123456789]".length;
@@ -55,4 +56,12 @@ export function clipMiddle(value: string, limit: number) {
 
 export function bullets(values?: string[]) {
   return values?.length ? values.map((value) => `- ${value}`).join("\n") : "- None stated.";
+}
+
+/** A plugin file read at call time, relative to the caller's `base` (its import.meta.url): `./<name>` (dist/, or the caller's own folder in a source run), else `../src/<sourceDir>/<name>` beside a dist bundle; undefined when neither reads. */
+export function readPluginFile(base: string, name: string, sourceDir: string): string | undefined {
+  for (const path of [`./${name}`, `../src/${sourceDir}/${name}`]) {
+    try { return readFileSync(new URL(path, base), "utf8"); } catch { /* try the next path */ }
+  }
+  return undefined;
 }

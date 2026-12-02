@@ -78,6 +78,16 @@ test("a ready fix permits one advisory re-review even if it also requests change
   expect(world.row(worker.threadId).state).toBe("complete");
 });
 
+// Contract: lens helpers serve the first review of a gate only; the advisory re-review gets the plain reviewer prompt.
+test("the first gate reviewer is offered lens helpers and the advisory re-reviewer is not", async () => {
+  const world = await gateWorld();
+  const { reviewer, second } = await advisoryRequestsChanges(world);
+  const promptOf = (id: string) => String(world.state.spawned[Number(id.slice("thr_".length)) - 1]!.prompt);
+  expect(promptOf(reviewer)).toContain("--prompt-file");
+  expect(promptOf(second)).not.toContain("review-helper-");
+  expect(promptOf(second)).not.toContain("bb thread spawn");
+});
+
 test("a branch-only gate's advisory alert keeps the completion call and offers no chat fix", async () => {
   const world = await gateWorld();
   const { worker, fix } = await advisoryRequestsChanges(world, 0, {});

@@ -3,7 +3,8 @@ import { sdk } from "./sdk";
 import { MIGRATIONS } from "../src/db/migrations";
 import type { ManagedRow } from "../src/types";
 import { createReviewLedger } from "../src/review/reviewLedger";
-import { createReviewStart, type PinnedHead } from "../src/review/reviewStart";
+import { createReviewStart } from "../src/review/reviewStart";
+import type { PinnedHead } from "../src/review/reviewBrief";
 import type { PlanWave } from "../src/plan/waveSchedule";
 import { createWaveSchedule } from "../src/plan/waveSchedule";
 import { createPlanProgress } from "../src/plan/planProgress";
@@ -26,10 +27,10 @@ export function deferred<T>() {
 
 let worlds = 0;
 /** realPlan: plan P is a real planner row holding `waves`, and the plan deps are the real wave schedule and plan progress (gate actors hidden as in production), not stubs. */
-export type Options = { realPlan?: boolean; projectPath?: string | null; heads?: Record<string, PinnedHead | null>; engine?: () => unknown; waves?: PlanWave[]; gitEnv?: NodeJS.ProcessEnv; planBaseOf?: (row: ManagedRow) => { base: string } | { skipped: string } | null };
+export type Options = { realPlan?: boolean; projectPath?: string | null; heads?: Record<string, PinnedHead | null>; waves?: PlanWave[]; gitEnv?: NodeJS.ProcessEnv; planBaseOf?: (row: ManagedRow) => { base: string } | { skipped: string } | null };
 
 /** A standalone review attempt over real SQLite and the real ThreadStore; only the host, the forge and spawn are doubles. */
-export function world({ realPlan = false, projectPath = null, heads = {}, engine, waves = [], gitEnv, planBaseOf }: Options = {}) {
+export function world({ realPlan = false, projectPath = null, heads = {}, waves = [], gitEnv, planBaseOf }: Options = {}) {
   const { bb, harness } = sdk.createFakePluginHost({ pluginId: `review-start-${++worlds}` });
   disposals.push(() => harness.lifecycle.dispose());
   const db = bb.storage.database();
@@ -102,8 +103,6 @@ export function world({ realPlan = false, projectPath = null, heads = {}, engine
     },
     controlsThread: (row, chiefId) => row.chief_thread_id === chiefId,
     host: host as any, forge, git: { env: () => gitEnv ?? process.env },
-    // Default: the shipped default setting. Written as a plain object so this file also runs unchanged against the base commit.
-    engine: (engine ?? (async () => ({ mode: "reviewer", prAgentDir: "/unused" }))) as any,
   });
 
   const chief = { thread_id: "chief", project_id: "proj" } as ManagedRow;
