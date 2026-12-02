@@ -86,7 +86,7 @@ export function architectNextLine(row: ManagedRow): string | null {
 /** The server's closure values the research machinery uses. A value that changes at runtime (the settings) is passed as a function, never copied. */
 export interface ResearchDeps {
   db: ReturnType<BbPluginApi["storage"]["database"]>;
-  bb: BbPluginApi;
+  log: Pick<BbPluginApi["log"], "warn">;
   host: ChiefHost;
   /** The caller's managed row, recovering a spawn-seeded one. */
   managedRow: (threadId: string, callerProjectId: string) => Promise<ManagedRow | undefined>;
@@ -110,7 +110,7 @@ export interface ResearchDeps {
 /** One module owns the chief_architect machinery: who may call it and the Architect thread it starts. */
 export function createArchitect(deps: ResearchDeps) {
   const {
-    db, bb, host, managedRow, terminal, isActiveChief, environmentHostId, discover, managedSpawn, helperExecution: pickHelperExecution,
+    db, log, host, managedRow, terminal, isActiveChief, environmentHostId, discover, managedSpawn, helperExecution: pickHelperExecution,
     freshenCheckout, projectHost, projectHostId, clip, maxResultLength,
   } = deps;
 
@@ -133,13 +133,13 @@ export function createArchitect(deps: ResearchDeps) {
   /** Why the run cannot start (the provider is not installed), or null. A signed-out status or a full usage window only warns: account-pool proxied hosts report it while pooled threads work. */
   async function researchPreflight(hostId: string, providerId: string) {
     // ponytail: fails open (missing key, error, throw, timeout) because not every provider reports usage.
-    const res = await discover(async (signal) => bb.sdk.system.usageLimits({ hostId, providerId, signal }), "Usage check").catch(() => null);
+    const res = await discover(async (signal) => host.catalog.usageLimits(hostId, providerId, signal), "Usage check").catch(() => null);
     const usage = (res as Record<string, any> | null)?.[providerId];
     if (usage?.status === "not_installed") return `${providerId} is ${usage.status}`;
-    if (usage?.status === "unauthenticated" || usage?.status === "expired") bb.log.warn(`Architect provider ${providerId} reports ${usage.status}; starting anyway (a pooled or proxied host can still serve it).`);
+    if (usage?.status === "unauthenticated" || usage?.status === "expired") log.warn(`Architect provider ${providerId} reports ${usage.status}; starting anyway (a pooled or proxied host can still serve it).`);
     // A full window describes one account: the owner may have switched the default account since, so it only warns.
     const full = usage?.status === "ok" ? usage.windows?.find((w: { usedPercent: number }) => w.usedPercent >= 100) : null;
-    if (full) bb.log.warn(`Architect provider ${providerId} reports its ${full.label} window at ${full.usedPercent}%${full.resetsAt ? `, resets ${full.resetsAt}` : ""}; starting anyway (the account may have changed).`);
+    if (full) log.warn(`Architect provider ${providerId} reports its ${full.label} window at ${full.usedPercent}%${full.resetsAt ? `, resets ${full.resetsAt}` : ""}; starting anyway (the account may have changed).`);
     return null;
   }
 
@@ -151,7 +151,7 @@ export function createArchitect(deps: ResearchDeps) {
   /** Whether the provider explicitly declares the permission mode. Fails closed: an unresolved host or provider, failed discovery or an undeclared capability omits the mode. */
   async function providerOffersMode(hostId: string | null, providerId: string | undefined, mode: string) {
     if (!hostId || !providerId) return false;
-    const providers = await discover(async (signal) => bb.sdk.providers.list({ hostId, signal }), "Provider discovery").catch(() => null);
+    const providers = await discover(async (signal) => host.catalog.providers(hostId, signal), "Provider discovery").catch(() => null);
     const modes = providers?.find((provider) => provider.id === providerId)?.capabilities?.permissionModes as string[] | undefined;
     return !!modes?.includes(mode);
   }
@@ -170,7 +170,7 @@ export function createArchitect(deps: ResearchDeps) {
         db.prepare(`INSERT INTO chief_research_calls (caller_thread_id, role, mode, run_id, outcome, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
           .run(context.threadId, call.role, params.mode ?? null, null, call.outcome, startedAt, Date.now());
       } catch (error) {
-        bb.log.warn(`Could not record chief_architect call: ${String(error)}`);
+        log.warn(`Could not record chief_architect call: ${String(error)}`);
       }
     }
   }

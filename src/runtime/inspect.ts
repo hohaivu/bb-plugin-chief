@@ -22,7 +22,7 @@ export function createInspect(ctx: Ctx) {
       // The server rejects a page over 100 events (HTTP 400), which used to read as "none recorded".
       // ponytail: newest first, 5 pages of 100 events; commands older than that budget are not shown.
       for (let page = 0; page < 5 && commands.length < 20; page++) {
-        const events = await bb.sdk.threads.events.list({ threadId, types: ["item/completed"], order: "desc", limit: "100", ...(beforeSeq ? { beforeSeq } : {}) });
+        const events = await ctx.host.threads.events(threadId, { types: ["item/completed"], order: "desc", limit: "100", ...(beforeSeq ? { beforeSeq } : {}) });
         for (const event of events) {
           if (event.type !== "item/completed" || event.data.item.type !== "commandExecution") continue;
           const item = event.data.item;
@@ -41,7 +41,7 @@ export function createInspect(ctx: Ctx) {
 
   async function lastProviderError(threadId: string) {
     try {
-      const [event] = await bb.sdk.threads.events.list({ threadId, types: ["provider/error", "system/error"], order: "desc", limit: "1" });
+      const [event] = await ctx.host.threads.events(threadId, { types: ["provider/error", "system/error"], order: "desc", limit: "1" });
       if (event?.type !== "provider/error" && event?.type !== "system/error") return null;
       const info = event.type === "provider/error" ? event.data.errorInfo : undefined;
       const text = [info?.category, info?.httpStatusCode, event.data.message, event.data.detail].filter(Boolean).join(" ");

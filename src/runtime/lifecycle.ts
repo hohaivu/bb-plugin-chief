@@ -69,7 +69,7 @@ export function createLifecycle(ctx: Ctx) {
     return "idle";
   }
 
-  async function reconcileThread(row: ManagedRow, sectionId: string, signal?: AbortSignal) {
+  async function reconcileThread(row: ManagedRow, sectionId: string | undefined, signal?: AbortSignal) {
     const stopped = () => !!signal?.aborted;
     let thread;
     try {
@@ -98,7 +98,7 @@ export function createLifecycle(ctx: Ctx) {
     }
     if (thread.sectionId !== sectionId || thread.visibility !== "visible") {
       try {
-        await bb.sdk.threads.update({ threadId: row.thread_id, sectionId, visibility: "visible" });
+        await ctx.host.extras?.file(row.thread_id, { sectionId, visibility: "visible" });
       } catch (error) {
         bb.log.warn(`Transient thread filing failure for ${row.thread_id}; will retry: ${String(error)}`);
       }

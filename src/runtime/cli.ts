@@ -141,7 +141,7 @@ export function registerCli(ctx: Ctx) {
           }
           const sectionId = await ctx.ensureSection();
           const title = `Chief · ${await ctx.projectName(thread.projectId)}`;
-          await bb.sdk.threads.update({ threadId, sectionId, visibility: "visible", title });
+          await ctx.host.extras?.file(threadId, { sectionId, visibility: "visible", title });
           if (previous && previous.thread_id !== threadId) ctx.handOver(previous.thread_id, threadId, thread.projectId);
           store.insert({ threadId, role: "chief", projectId: thread.projectId, title, state: thread.status === "active" ? "active" : "idle", status: thread.status,
             coordinatorThreadId: previous ? ctx.liveCoordinatorId(previous) : undefined });

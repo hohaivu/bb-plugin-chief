@@ -1,7 +1,7 @@
 import { type ManagedRow } from "../types";
 import { type ThreadInsert } from "../db/threadStore";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { guardScript, guardShim, installScript, piExtension } from "../research/commandGuard";
 import { heavyScript } from "../research/heavySlots";
 import type { Ctx } from "./context";
@@ -37,14 +37,14 @@ export function createArtifacts(ctx: Ctx) {
     let reason = "its thread storage root is unknown";
     const cached = ctx.state.dataDirs.get(hostId);
     if (cached) return { dir: cached, reason };
-    const dataDir = await bb.sdk.hosts.get({ hostId }).then((host) => host.threadStorageRootPath ? dirname(host.threadStorageRootPath) : null)
+    const dataDir = await ctx.host.machines.dataDir(hostId)
       .catch((error) => { reason = `reading it failed: ${String(error)}`; return null; });
     if (dataDir) ctx.state.dataDirs.set(hostId, dataDir);
     return { dir: dataDir, reason }; // this call's own lookup: another call's cache fill never turns its failure into success
   }
   async function artifactDir(threadId: string, projectId: string, onHost?: string) {
     // A named host skips storageLocation, which answers HTTP 409 while a new environment provisions.
-    const location = onHost ? null : await bb.sdk.threads.storageLocation({ threadId });
+    const location = onHost ? null : await ctx.host.threads.storageDir(threadId);
     const hostId = onHost ?? location!.hostId;
     const { dir: dataDir, reason } = await hostDataDir(hostId);
     if (!dataDir) {
@@ -52,13 +52,13 @@ export function createArtifacts(ctx: Ctx) {
       bb.log.warn(`Host ${hostId}'s BB data dir is unavailable (${reason}); writing Chief artifacts to thread storage instead.`);
       // Recorded before the path is used, so a thread's storage that holds evidence is never cleared; if this throws, so does the artifact write.
       db.prepare(`INSERT OR IGNORE INTO artifact_fallbacks (thread_id, at) VALUES (?, ?)`).run(threadId, Date.now());
-      return { hostId, dir: location!.storageRootPath };
+      return { hostId, dir: location!.path };
     }
     return { hostId, dir: join(dataDir, "chief", projectId, threadId) };
   }
 
   async function readFile(hostId: string, path: string) {
-    const file = await bb.sdk.files.read({ hostId, path });
+    const file = await ctx.host.files.read(hostId, path);
     return typeof file === "string" ? file : (file as { content?: string }).content ?? "";
   }
 
@@ -70,14 +70,14 @@ export function createArtifacts(ctx: Ctx) {
 
   /** Writes a file under a thread's own storage root and returns its absolute path. */
   async function writeStorageFile(threadId: string, relPath: string, content: string) {
-    const { hostId, storageRootPath } = await bb.sdk.threads.storageLocation({ threadId });
+    const { hostId, path: storageRootPath } = await ctx.host.threads.storageDir(threadId);
     // Thread storage lives on the thread's host, which need not be this plugin server's machine.
     return atomicWrite(hostId, join(storageRootPath, relPath), content);
   }
 
   /** A file under a thread's own storage root, or null only when it is missing; any other failure (also the storage lookup) throws. */
   async function readStorageFileIfPresent(threadId: string, relPath: string) {
-    const { hostId, storageRootPath } = await bb.sdk.threads.storageLocation({ threadId });
+    const { hostId, path: storageRootPath } = await ctx.host.threads.storageDir(threadId);
     try {
       return await readFile(hostId, join(storageRootPath, relPath));
     } catch (error) {
@@ -97,17 +97,17 @@ export function createArtifacts(ctx: Ctx) {
   async function atomicWrite(hostId: string, path: string, content: string) {
     const tmp = `${path}.tmp-${randomUUID()}`;
     try {
-      await bb.sdk.files.write({ hostId, path: tmp, content, createParents: true });
+      await ctx.host.files.write(hostId, tmp, content, { createParents: true });
       try {
-        await bb.sdk.files.move({ hostId, sourcePath: tmp, destinationPath: path });
+        await ctx.host.files.move(hostId, tmp, path);
       } catch (error) {
         // shortcut: the host's message text is how we detect an existing destination; upgrade when FileMoveArgs gets an overwrite flag.
         if (!/already exists/i.test(String((error as Error)?.message ?? error))) throw error;
-        await bb.sdk.files.remove({ hostId, path });
-        await bb.sdk.files.move({ hostId, sourcePath: tmp, destinationPath: path });
+        await ctx.host.files.remove(hostId, path);
+        await ctx.host.files.move(hostId, tmp, path);
       }
     } catch (error) {
-      await bb.sdk.files.remove({ hostId, path: tmp }).catch(() => undefined);
+      await ctx.host.files.remove(hostId, tmp).catch(() => undefined);
       throw error;
     }
     return path;
@@ -129,10 +129,10 @@ export function createArtifacts(ctx: Ctx) {
     if (existing !== null) throw new Error(`${path} exists with other content; not overwriting it`);
     const tmp = `${path}.tmp-${randomUUID()}`;
     try {
-      await bb.sdk.files.write({ hostId, path: tmp, content, createParents: true });
-      await bb.sdk.files.move({ hostId, sourcePath: tmp, destinationPath: path });
+      await ctx.host.files.write(hostId, tmp, content, { createParents: true });
+      await ctx.host.files.move(hostId, tmp, path);
     } catch (error) {
-      await bb.sdk.files.remove({ hostId, path: tmp }).catch(() => undefined);
+      await ctx.host.files.remove(hostId, tmp).catch(() => undefined);
       // shortcut: the host's message text is how we detect an existing destination (a concurrent publish of the same script); see atomicWrite.
       if (/already exists/i.test(String((error as Error)?.message ?? error)) && (await read(path)) === content) return path;
       throw error;

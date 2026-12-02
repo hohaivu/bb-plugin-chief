@@ -24,7 +24,7 @@ export function registerCoordinateTool(ctx: Ctx) {
           : "This Chief cannot become a Coordinator now; read chief_roster and try again.");
       }
       // The upgrade stands even if the rename fails: the row already holds the new title.
-      if (title !== caller.title) await bb.sdk.threads.update({ threadId: caller.thread_id, title }).catch((error) => bb.log.warn(`Coordinator title rename failed for ${caller.thread_id}: ${String(error)}`));
+      if (title !== caller.title && ctx.host.extras) await ctx.host.extras.file(caller.thread_id, { title }).catch((error) => bb.log.warn(`Coordinator title rename failed for ${caller.thread_id}: ${String(error)}`));
       let saved = "";
       if (goal) {
         try {

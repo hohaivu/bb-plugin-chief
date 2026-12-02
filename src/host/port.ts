@@ -105,6 +105,50 @@ export interface HostEnvironment {
   };
 }
 
+/** One thread event: the fields the alert, inspect and observe readers use. */
+export interface HostEvent {
+  type: string;
+  seq: number | string;
+  createdAt: number;
+  data: Record<string, any>;
+}
+
+export interface HostEventQuery {
+  types: string[];
+  order?: "asc" | "desc";
+  limit?: string;
+  beforeSeq?: string;
+}
+
+export interface HostProvider {
+  id: string;
+  available: boolean;
+  capabilities?: { permissionModes?: unknown };
+}
+
+export interface HostModelCatalog {
+  modelLoadError: { code: string } | null;
+  models: { model: string; isDefault: boolean; defaultReasoningEffort: string; supportedReasoningEfforts: { reasoningEffort: string }[] }[];
+}
+
+export interface HostTab { kind: string; pluginId?: string; actionId?: string }
+
+/** Optional bb-only features; each caller skips its own step when the host has none. */
+export interface HostExtras {
+  sections: {
+    list(): Promise<{ id: string; name: string }[]>;
+    create(name: string): Promise<{ id: string; name: string }>;
+  };
+  tabs: {
+    /** The tabs as the host gave them: `update` takes them back unchanged. */
+    get(id: string): Promise<{ revision: number; tabs: HostTab[] }>;
+    update(id: string, expectedRevision: number, tabs: HostTab[]): Promise<void>;
+  };
+  /** Files a thread: its section, visibility and title. */
+  file(id: string, update: { sectionId?: string; visibility?: "hidden" | "visible"; title?: string }): Promise<void>;
+  clearStorage(id: string): Promise<void>;
+}
+
 export interface HostMachine {
   id: string;
   name: string;
@@ -149,6 +193,8 @@ export interface ChiefHost {
     archive(id: string): Promise<{ archivedThreadIds: string[] }>;
     /** The spawn metadata, or null when this plugin did not create the thread. */
     metadata(thread: HostThread): Promise<unknown | null>;
+    events(id: string, query: HostEventQuery): Promise<HostEvent[]>;
+    storageDir(id: string): Promise<{ hostId: string; path: string }>;
   };
   projects: {
     get(id: string): Promise<HostProject>;
@@ -161,6 +207,20 @@ export interface ChiefHost {
   machines: {
     primaryId(): Promise<string | null>;
     list(): Promise<HostMachine[]>;
+    /** The parent of the host's thread-storage root, or null when it has none. */
+    dataDir(hostId: string): Promise<string | null>;
+  };
+  files: {
+    read(hostId: string, path: string): Promise<unknown>;
+    write(hostId: string, path: string, content: string, opts: { createParents: boolean }): Promise<void>;
+    move(hostId: string, from: string, to: string): Promise<void>;
+    remove(hostId: string, path: string): Promise<void>;
+  };
+  catalog: {
+    providers(hostId: string, signal: AbortSignal): Promise<HostProvider[]>;
+    models(hostId: string, providerId: string | undefined, signal: AbortSignal): Promise<HostModelCatalog>;
+    usageLimits(hostId: string, providerId: string, signal: AbortSignal): Promise<unknown>;
   };
   commands: HostCommands;
+  extras?: HostExtras;
 }

@@ -1,12 +1,13 @@
 import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { clip } from "../core/text";
 import { type ManagedRow } from "../types";
 import { bounded } from "../runtime/exec";
 import type { Ctx } from "../runtime/context";
+import type { HostEvent } from "../host/port";
 import { agyDbPath, failedStatus, readAgySteps, RECENT_STEPS } from "./agyHistory";
 import { normalize, scrub } from "./scrub";
 
@@ -90,20 +91,19 @@ const chiefEvents: Adapter = async (env) => {
 };
 
 const THREAD_EVENT_TYPES = ["provider/error", "system/error", "provider/warning", "system/provider-turn-watchdog", "thread/compacted"] as const;
-export type LooseEvent = { type: string; seq: number | string; createdAt: number; data: Record<string, any> };
 
 export const EVENT_PAGE = 100;
 /** The one way the report reads a thread's events: a single bounded events.list call. */
-export const listEvents = (bb: Ctx["bb"], threadId: string, types: readonly string[], query: Record<string, string> = {}) =>
-  bounded(() => bb.sdk.threads.events.list({ threadId, types: [...types], ...query } as never), 15_000) as unknown as Promise<LooseEvent[]>;
+export const listEvents = (host: Ctx["host"], threadId: string, types: readonly string[], query: Record<string, string> = {}) =>
+  bounded(() => host.threads.events(threadId, { types: [...types], ...query }), 15_000);
 
 /** Newest first: the events in [since, until), at most `max`, scanning at most `pages` pages and stopping at the first event before `since`. Throws when a call fails. */
-export async function recentEvents(bb: Ctx["bb"], threadId: string, types: readonly string[], window: { since: number; until?: number; max?: number; pages?: number }) {
+export async function recentEvents(host: Ctx["host"], threadId: string, types: readonly string[], window: { since: number; until?: number; max?: number; pages?: number }) {
   const { since, until = Infinity, max = Infinity, pages = Infinity } = window;
-  const found: LooseEvent[] = [];
+  const found: HostEvent[] = [];
   let beforeSeq: string | undefined;
   for (let page = 0; page < pages && found.length < max; page++) {
-    const batch = await listEvents(bb, threadId, types, { order: "desc", limit: String(EVENT_PAGE), ...(beforeSeq ? { beforeSeq } : {}) });
+    const batch = await listEvents(host, threadId, types, { order: "desc", limit: String(EVENT_PAGE), ...(beforeSeq ? { beforeSeq } : {}) });
     for (const event of batch) {
       if (event.createdAt < since) return found;
       if (event.createdAt < until && found.length < max) found.push(event);
@@ -115,13 +115,13 @@ export async function recentEvents(bb: Ctx["bb"], threadId: string, types: reado
 }
 
 /** The provider's own id for a thread (its newest thread/identity event), or null. Throws when the call fails. */
-export async function providerThreadId(bb: Ctx["bb"], threadId: string): Promise<string | null> {
-  const [identity] = await listEvents(bb, threadId, ["thread/identity"], { order: "desc", limit: "1" });
+export async function providerThreadId(host: Ctx["host"], threadId: string): Promise<string | null> {
+  const [identity] = await listEvents(host, threadId, ["thread/identity"], { order: "desc", limit: "1" });
   return identity?.data.providerThreadId ?? null;
 }
 
 const bbThreads: Adapter = async (env) => {
-  const { bb } = env.ctx;
+  const { host } = env.ctx;
   const raws: Raw[] = [];
   let failed = 0;
   for (let start = 0; start < env.threads.length; start += 5) {
@@ -129,7 +129,7 @@ const bbThreads: Adapter = async (env) => {
       try {
         // 300 events at most per thread: 100 of the failure types, 200 of the item events (most of them are not failures).
         const window = { since: env.since, until: env.until };
-        const [problems, items] = await Promise.all([recentEvents(bb, thread.thread_id, THREAD_EVENT_TYPES, { ...window, max: 100 }), recentEvents(bb, thread.thread_id, ["item/completed"], { ...window, max: 200 })]);
+        const [problems, items] = await Promise.all([recentEvents(host, thread.thread_id, THREAD_EVENT_TYPES, { ...window, max: 100 }), recentEvents(host, thread.thread_id, ["item/completed"], { ...window, max: 200 })]);
         const byKind = new Map<string, { at: number; text: string }[]>();
         const add = (kind: string, at: number, text: string) => byKind.set(kind, [...(byKind.get(kind) ?? []), { at, text }]);
         for (const event of problems) {
@@ -313,16 +313,15 @@ export async function collectSources(ctx: Ctx, since: number, until: number, ada
     threads: ctx.store.all().filter((row) => row.updated_at >= since),
     providerId: (threadId) => {
       if (!identities.has(threadId)) {
-        identities.set(threadId, providerThreadId(ctx.bb, threadId).catch(() => null));
+        identities.set(threadId, providerThreadId(ctx.host, threadId).catch(() => null));
       }
       return identities.get(threadId)!;
     },
     dataDir: async () => {
-      const hostId = (await ctx.bb.sdk.system.config()).primaryHostId;
+      const hostId = await ctx.host.machines.primaryId();
       if (!hostId) return null;
       if (ctx.state.dataDirs.get(hostId)) return ctx.state.dataDirs.get(hostId)!;
-      const root = (await ctx.bb.sdk.hosts.get({ hostId })).threadStorageRootPath;
-      return root ? dirname(root) : null;
+      return ctx.host.machines.dataDir(hostId);
     },
   };
   return Promise.all(Object.entries(adapters).map(async ([name, adapter]): Promise<Section> => {

@@ -14,7 +14,9 @@ const MODEL_DISCOVERY_TIMEOUT_MS = 5_000;
 export function createSettingsRuntime(ctx: Ctx) {
   const { activeChiefForProject, anyCooldown, bb, cooldownFor, db, roleModelRow, settings, store } = ctx;
   /** `stopped` is the abandoned supervisor tick's check: the flight it starts creates and records nothing once it reads true (a caller that joins that flight then gets the rejection). */
-  async function ensureSection(stopped?: () => boolean): Promise<string> {
+  async function ensureSection(stopped?: () => boolean): Promise<string | undefined> {
+    const extras = ctx.host.extras;
+    if (!extras) return undefined; // a host without sections files nothing
     const joined = ctx.state.sectionEnsuring;
     if (joined) {
       try { return await joined; }
@@ -27,10 +29,10 @@ export function createSettingsRuntime(ctx: Ctx) {
     }
     const abandoned = () => { if (stopped?.()) throw new Error("abandoned"); };
     ctx.state.sectionEnsuring = (async () => {
-      const sections = await bb.sdk.threadSections.list();
+      const sections = await extras.sections.list();
       abandoned();
       let section = sections.find((candidate) => candidate.name === SECTION_NAME);
-      if (!section) { section = await bb.sdk.threadSections.create({ name: SECTION_NAME }); abandoned(); }
+      if (!section) { section = await extras.sections.create(SECTION_NAME); abandoned(); }
       db.prepare(`INSERT INTO plugin_meta (key, value) VALUES ('section_id', ?)
         ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(section.id);
       return section.id;
@@ -122,7 +124,7 @@ export function createSettingsRuntime(ctx: Ctx) {
 
   function modelCatalog(hostId: string, providerId?: string) {
     return discover(
-      (signal) => bb.sdk.providers.models({ hostId, ...(providerId ? { providerId } : {}), signal }),
+      (signal) => ctx.host.catalog.models(hostId, providerId, signal),
       "Model discovery",
     );
   }
@@ -146,7 +148,7 @@ export function createSettingsRuntime(ctx: Ctx) {
   ): Promise<{ fallback: ModelSelection | null; error: string | null }> {
     try {
       const providers = await discover(
-        (signal) => bb.sdk.providers.list({ hostId, signal }),
+        (signal) => ctx.host.catalog.providers(hostId, signal),
         "Provider discovery",
       );
       const provider = providers.find((candidate) => candidate.available);

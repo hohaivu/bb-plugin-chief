@@ -45,7 +45,7 @@ export function createChiefs(ctx: Ctx) {
     const thread = await ctx.host.threads.spawn({
       projectId: target,
       environment: { type: "project-default" },
-      sectionId,
+      ...(sectionId !== undefined ? { sectionId } : {}),
       visibility: "visible",
       title,
       ...execution,
@@ -137,12 +137,14 @@ export function createChiefs(ctx: Ctx) {
 
   /** Best-effort: drops the pending panel tab an earlier version pinned on a Chief thread. Never throws. */
   async function unpinPendingTab(threadId: string) {
+    const tabsApi = ctx.host.extras?.tabs;
+    if (!tabsApi) return; // a host without tabs pinned none
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const { revision, tabs } = await bb.sdk.threads.tabs.get({ threadId });
+        const { revision, tabs } = await tabsApi.get(threadId);
         const kept = tabs.filter((tab) => !(tab.kind === "plugin-panel" && tab.pluginId === bb.pluginId && tab.actionId === "pending"));
         if (kept.length === tabs.length) return;
-        await bb.sdk.threads.tabs.update({ threadId, expectedRevision: revision, tabs: kept });
+        await tabsApi.update(threadId, revision, kept);
         return;
       } catch (error) {
         // ponytail: retries any error once, not only revision conflicts

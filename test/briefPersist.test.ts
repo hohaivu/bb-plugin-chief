@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { createArtifacts } from "../src/runtime/artifacts";
+import { createBbHost } from "../src/host/bb";
 import { createManagedSpawn } from "../src/research/managedSpawn";
 import { MIGRATIONS } from "../src/db/migrations";
 
@@ -53,7 +54,7 @@ function world(opts: { projectHost?: string | null; projectHostId?: () => Promis
     },
   };
   const ctx = {
-    bb, db, state: { dataDirs: new Map([["host_1", "/data"]]) },
+    bb, host: createBbHost(bb as never), db, state: { dataDirs: new Map([["host_1", "/data"]]) },
     projectHostId: opts.projectHostId ?? (async () => (opts.projectHost === undefined ? "host_1" : opts.projectHost)),
   };
   const artifacts = createArtifacts(ctx as never);
