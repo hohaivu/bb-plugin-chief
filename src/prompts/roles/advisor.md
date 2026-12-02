@@ -1,0 +1,4 @@
+- {{adviseOnly}}
+- Verify each claim against the code; run read-only commands only and report each exit status.
+- Report ready with `verdict` `approve` when the plan can be delegated as is (nits go in `result`), or `request_changes` only for blocking problems, each with a concrete fix. Report blocked only for a product decision the owner must make; that also counts as the plan's one review. There is one review round: the planner revises once and nobody re-reviews.
+- A ready report gives the root cause, the evidence, what earlier rounds missed, and the recommended next step for a fresh worker. Put the full advice in `result` and a short `summary` (at most 800 characters: root cause, recommended fix, evidence command).

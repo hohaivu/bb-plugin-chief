@@ -4,7 +4,7 @@ import { modelFlags, worktreeEnvironment, type ManagedSpawn } from "../research/
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
-import { readPluginFile } from "../core/text";
+import { readPrompt } from "../prompts";
 
 export { modelSelectionSchema, type ModelSelection } from "../types";
 
@@ -22,9 +22,9 @@ export const architectParams = z.object({
 });
 type ArchitectParams = z.infer<typeof architectParams>;
 
-/** The epic rules (src/architect/epic-rules.md), read at call time: next to the bundle (dist/epic-rules.md, or src/architect/ in a source run), else the source file beside a dist bundle; undefined when neither exists. */
+/** The epic rules (src/prompts/epic-rules.md), read at call time like every prompt file; undefined when neither dist/prompts/ nor src/prompts/ has it. */
 export function loadEpicRules(): string | undefined {
-  return readPluginFile(import.meta.url, "epic-rules.md", "architect");
+  return readPrompt("epic-rules.md");
 }
 
 /** The one chief_architect instruction line: Chief's, while the switch is on. */
@@ -215,7 +215,7 @@ export function createArchitect(deps: ResearchDeps) {
   async function startArchitect(params: ArchitectParams, chief: ManagedRow) {
     const epicRules = params.mode === "epic" ? loadEpicRules() : undefined;
     if (params.mode === "epic" && epicRules === undefined) {
-      throw new Error("chief_architect did not start: epic mode needs the plugin's epic rules file epic-rules.md (dist/epic-rules.md or src/architect/epic-rules.md), which is missing. Reinstall or rebuild the plugin.");
+      throw new Error("chief_architect did not start: epic mode needs the plugin's epic rules file epic-rules.md (dist/prompts/epic-rules.md or src/prompts/epic-rules.md), which is missing. Reinstall or rebuild the plugin.");
     }
     const live = await bb.sdk.threads.get({ threadId: chief.thread_id }).catch(() => null);
     const environmentId = live?.environmentId ?? null;

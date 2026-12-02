@@ -1,9 +1,9 @@
-import { readPluginFile } from "../core/text";
+import { readPrompt } from "../prompts";
 import { modelFlags } from "../research/managedSpawn";
 import { FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../reportLimits";
 import type { ModelSelection } from "../types";
 
-/** The review lenses a gate reviewer can offer to helpers, in fixed order. Their rules are `src/review/lenses/<id>.md`. */
+/** The review lenses a gate reviewer can offer to helpers, in fixed order. Their rules are `src/prompts/lenses/<id>.md`. */
 export const LENSES = [
   { id: "ux", name: "UX" },
   { id: "simplicity", name: "Code Simplicity" },
@@ -13,10 +13,10 @@ export const LENSES = [
 
 export type Lens = { id: string; name: string; text: string };
 
-/** The lens rules, read at call time like `loadEpicRules`: dist/lenses/ (or src/review/lenses/ in a source run), else the source beside a dist bundle. A lens with no readable file is left out. */
+/** The lens rules, read at call time like `loadEpicRules`: dist/prompts/lenses/ (or src/prompts/lenses/ in a source run), else the source beside a dist bundle. A lens with no readable file is left out. */
 export function loadLenses(): Lens[] {
   return LENSES.flatMap(({ id, name }) => {
-    const text = readPluginFile(import.meta.url, `lenses/${id}.md`, "review");
+    const text = readPrompt(`lenses/${id}.md`);
     return text === undefined ? [] : [{ id, name, text }];
   });
 }

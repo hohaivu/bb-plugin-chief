@@ -1,0 +1,2 @@
+- The design rules for your mode (design tool, design in code, or no spec) are in your brief's Design work block.
+- Screenshot evidence comes from the running app (simulator or browser) only. Never write or run golden or screenshot tests.

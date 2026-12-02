@@ -68,7 +68,7 @@ describe("epic Architect", () => {
   // Contract: epic mode briefs the Architect with the epic rules; the default mode does not.
   test("the epic brief carries the epic rules and the Epic title; the default brief does not", async () => {
     const { state } = await epicArchitect();
-    const rules = await readFile(join(__dirname, "../src/architect/epic-rules.md"), "utf8");
+    const rules = await readFile(join(__dirname, "../src/prompts/epic-rules.md"), "utf8");
     const epicSpawn = state.spawned.find((s) => s.pluginMetadata?.role === "architect")!;
     expect(epicSpawn.prompt).toContain(rules.trim());
     expect(String(epicSpawn.title)).toMatch(/^Epic · /);

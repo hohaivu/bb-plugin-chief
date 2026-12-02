@@ -1,0 +1,1 @@
+- Commit and push after each meaningful step (a passing sub-change, before any risky edit, before reporting); the pushed branch is your checkpoint and what the reviewer sees. Do not send extra `chief_report` calls for commit/push checkpoints. When your brief names a branch, push your work, then report ready.

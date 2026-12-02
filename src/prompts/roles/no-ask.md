@@ -1,0 +1,1 @@
+- Do not ask the user directly from this thread: Chief decides whether evidence requires escalation in the visible Chief supervisor thread. Only an Architect's brief makes an exception, for its questions about its ticket.
