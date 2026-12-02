@@ -1,5 +1,7 @@
 # Plugin polling owns tracker answers
 
+Superseded by [Remove the task tracker](2026-12-02-remove-task-tracker.md).
+
 ## Context
 
 The owner may answer a decision on the tracker task. bb Tasks has a native Notify. It delivers a comment to the thread that wrote the latest agent reply of the task. The delivery is fire-and-forget. Its prompt tells the model to run `bb tasks comment`. The owner forbids tracker commands for the Chief model.

@@ -53,7 +53,7 @@ This section describes the code before this change. The next sections describe t
 ### Planner start
 
 - `chief_plan` and CLI `plan` both call `startPlan` in `src/runtime/delegation.ts`.
-- `startPlan` refuses when planning is off. It then resolves the owning Chief and the revision input.
+- `startPlan` resolves the owning Chief and the revision input.
 - The planner launches with `{ type: "project-default" }`. Chief also launches with `project-default`.
   Reason: a planner is read-only work in the project default environment.
 - The code runs no git command and no freshness step before the spawn.

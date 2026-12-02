@@ -506,15 +506,13 @@ Decision on the provider hooks: [Command guard runs in provider hooks](../decisi
 - `bindDesign` uses `design-approved-r<seq>.md` and `facts-approved-r<seq>.md` in the Architect's artifact directory. `<seq>` is the ready report's sequence. When the design snapshot is absent, the helper reads `design.md` and refuses a missing, blank or over-40,000-character source before checkout freshen or planner spawn.
 - A later initial bind to the same Architect and ready-report sequence reuses the existing snapshots. The snapshots are write-once. An unreadable snapshot causes refusal, not replacement. Reason: a design edited after approval must not change a plan, and a plan must not start on an unreadable design.
 - The facts snapshot holds the full ready result of the Architect row. Reason: the planner must read the fact report in full.
-- With research on, `chief_plan` requires `undesignedReason` when neither `architectThreadId` nor `revises` is supplied. Reason: a new plan records its approved design or its reason for skipping the discussion.
-- With research off, `undesignedReason` is optional. When given, the server accepts it and the brief gets `Design discussion skipped: <reason>`. Reason: a skip stays on record even when the design flow is off.
+- `chief_plan` requires `undesignedReason` when neither `architectThreadId` nor `revises` is supplied. Reason: a new plan records its approved design or its reason for skipping the discussion.
 - The CLI takes the two inputs as `--architect-thread thr_id` (`architectThreadId`) and `--undesigned-reason "…"` (`undesignedReason`). `bb chief plan` calls the same `startPlan`, so the CLI accepts and refuses the same inputs as the tool. Reason: one validation path keeps both entry points in agreement.
 - `architectThreadId` and `undesignedReason` are refused together, and neither is accepted with `revises`. This applies to the CLI flags too. Reason: one plan has one design source.
 - A new design-bound planner stores the Architect ID in `research_thread_id` and the ready-report sequence in `research_report_seq`. The column names keep the old prefix. A `revises` planner inherits both values. Revision and `chief_forge_init` use `approvedDesign` to read that exact pair, even after a later ready report. If the sequence is missing or either snapshot is missing or unreadable, they refuse before planner freshen or spawn, or before the forge script runs, respectively. Neither recreates a snapshot or reads live `design.md`.
 - The planner brief holds `## Approved design` before `## Problem`, with both paths and no inline design text. Reason: the planner reads the design from its file.
 - `chief_forge_init` adds the bound design text and fact snapshot path after the plan block of the pull request body. The marker uses the stored Architect ID and ready-report sequence. Reason: reviewers read the design that the planner used.
 - A reused pull request without the marker gets its body rewritten. A body that still lacks the marker refuses the call. Reason: the design block must exist before review.
-- With research off, `chief_plan` accepts a plan with neither input, as before. Reason: the design flow is off.
 
 ## Invariants
 

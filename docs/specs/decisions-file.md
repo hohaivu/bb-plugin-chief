@@ -11,7 +11,6 @@ The decisions file is a Markdown file in the thread storage of each Chief and ea
 | Need you | An alert that asks the owner for an answer. |
 | Decision entry | One block of the file: a marker line, a text, and an optional `Why:` line. |
 | Kind | The field of a marker line that names the entry type: `decision` or `owner-answer`. |
-| Owner answer | An owner comment on a tracker task that answers an open decision. The plugin records it. |
 | Decision | Any owner answer given in chat or relayed, and any sequencing agreement. The agent passes it in the `decision` field of `chief_roster`. |
 | After-section | The generated section `## Todo after: reasons (generated)` at the end of the file. |
 | Linked thread | The thread named in an entry's `thread` field. |
@@ -27,7 +26,6 @@ The decisions file is a Markdown file in the thread storage of each Chief and ea
 | Agent input and path line | `src/tools/roster.ts` (`chief_roster`). A `decision` call runs `recordDecision`. A todo-only call runs `writeDecisions` with an unchanged list, which rebuilds the after-section. |
 | Hand-over copy | `src/runtime/chiefs.ts` (`handOver`) |
 | Spawn copy | `src/tools/spawn.ts` (`chief_spawn`) |
-| Tracker owner answer | `src/tracker/trackerSync.ts` (`pollAnswers`), `src/runtime/forgeWiring.ts` (`recordAnswer`) |
 
 ## Baseline (behaviour at base f006ff0)
 
@@ -82,7 +80,7 @@ The decisions file is a Markdown file in the thread storage of each Chief and ea
 - The file starts with the header `# Decisions`, then the high-water line `<!-- chief-last-id=N -->` (see DEC-5), then the entries, then the after-section.
 - Each entry starts with a marker line: `<!-- chief-decision id=N kind=K thread=T todo=D at=TIME -->`.
 - `thread` and `todo` hold `-` when the entry has no value.
-- `kind` is `decision` or `owner-answer`.
+- `kind` is `decision` or `owner-answer`. `src/runtime/decisions.ts` still parses `owner-answer` in files on disk. No writer creates it. Reason: existing files must stay readable.
 - The text lines follow the marker line. Each reason line follows the text, and starts with `Why: `. An entry without a reason has no `Why:` line. Reason: a reader sees the reason next to its text, and a multi-line reason keeps its line breaks.
 - A text line that starts with `\`, `<!-- chief-`, `## Todo after` or `Why: ` gets one leading backslash. The parser removes one leading backslash from each text line. Reason: the parser would read an unescaped line as structure, and the backslash also escapes a text line that already starts with a backslash.
 - The writer and the parser round-trip an entry exactly, including empty and whitespace-only lines at the end of its text or reason. Reason: the writer ends each entry with one separator line, so the parser removes only that line, and any other trailing blank line is text.
@@ -128,7 +126,6 @@ Only these calls write a decisions file:
 | --- | --- | --- |
 | `chief_roster` with a `decision` | One `decision` entry in the caller's file | The agent |
 | `chief_roster` with a `todo` change and no `decision` | Rebuilds the after-section of the caller's file | The server |
-| Tracker owner answer that matches an open decision | One `owner-answer` entry in the live Chief's file | The plugin poll |
 | `handOver` | Copies every surviving entry to the successor | The server |
 | `chief_spawn` with a moved todo | Copies the entries of that todo to the new Chief | The server |
 
@@ -157,16 +154,6 @@ Reason: each write needs one known trigger.
 - When no todo is given, or the todo does not move, the new Chief has no file. Reason: the design copies only the entries tied to the moved todo.
 - The spawn leaves the caller's file unchanged.
 
-### DEC-11 Tracker owner answer
-
-- After the answer transaction commits, a matched owner answer is recorded in the live Chief's file as an `owner-answer` entry. Reason: a file write cannot run inside a database transaction.
-- The entry's `thread` is the concerned thread of the decision.
-- The entry's reason names the decision number and the task title.
-- The matcher (`tracker.md`, Decisions and answers) picks the decision. A comment that starts with `#N` matches open decision N. A comment without a matching number matches the only open decision when exactly one is open. Reason: not stated in the code. The tracker spec gives the rule.
-- A comment that matches no decision records nothing. Reason: the entry would name a decision the owner did not answer.
-- A failed record logs a warning. It never rolls back the answer or the alert. Reason: the alert already delivers the answer.
-- With no live Chief, nothing is recorded.
-
 ## Known limits
 
 - The server cannot tell a chat answer, a Coordinator relay and a sequencing agreement apart. All three record as `decision`. Reason: the `decision` field has no kind.
@@ -177,5 +164,4 @@ Reason: each write needs one known trigger.
 ## Related decisions
 
 - [Decisions file is the only store](../decisions/2026-11-19-decisions-file-only-store.md)
-- [Plugin polling owns tracker answers](../decisions/2026-11-09-tracker-answers-plugin-poll.md)
 - [Owner answers reach a child through a marked relay](../decisions/2026-11-16-owner-answer-relay-marker.md)
