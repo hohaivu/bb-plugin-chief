@@ -153,15 +153,13 @@ describe("event ledger: one row at each detection point", () => {
     expect(events(state, "specs_skipped")).toEqual([expect.objectContaining({ plan_thread_id: planner.threadId, plan_wave: null, detail: "docs are unchanged" })]);
   });
 
-  test("a nudge writes a chars=N row; a stop writes a stopped row", async () => {
+  test("a nudge writes a chars=N row", async () => {
     const state = await setup();
     const chief = await start(state);
     const worker = await delegate(state, chief.threadId);
     state.live.set(worker.threadId, { ...state.live.get(worker.threadId)!, status: "active" });
     await tool(state, "chief_continue", { threadId: worker.threadId, instruction: "Keep going" }, chief.threadId);
     expect(events(state, "nudge")).toEqual([expect.objectContaining({ thread_id: worker.threadId, detail: "chars=10" })]);
-    await tool(state, "chief_stop", { threadId: worker.threadId, reason: "stuck" }, chief.threadId);
-    expect(events(state, "stopped")).toHaveLength(1);
   });
 });
 

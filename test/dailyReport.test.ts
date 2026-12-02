@@ -92,15 +92,19 @@ describe("daily report: size", () => {
     const world = await dailyWorld(state);
     // Letters, not digits, tell the lines apart: the adapter groups by normalized text.
     const word = (n: number) => String.fromCharCode(97 + Math.floor(n / 26), 97 + (n % 26));
-    await putFile(join(world.dataDir, "logs", "cli-errors.jsonl"), jsonl(...Array.from({ length: 200 }, (_, n) => ({ ts: new Date().toISOString(), message: `Failure${word(n)} ${"x".repeat(280)}` }))));
+    const ts = new Date(Date.now() - 3_600_000).toISOString(); // fixed, well inside the window
+    const lines = Array.from({ length: 200 }, (_, n) => `Failure${word(n)} ${"x".repeat(280)}`);
+    await putFile(join(world.dataDir, "logs", "cli-errors.jsonl"), jsonl(...lines.map((message) => ({ ts, message }))));
     const report = await readFile((await world.run()).path!, "utf8");
     expect(report.length).toBeLessThanOrEqual(60_000);
     expect(report).toMatch(/…\d+ more cut to fit 60000 characters/);
     const items = report.split("\n").filter((line) => /^- .*Failure[a-z]{2} /.test(line));
     const cut = Number(/…(\d+) more cut/.exec(report)![1]);
+    expect(items.length).toBeGreaterThan(0);
+    expect(cut).toBeGreaterThan(0);
     expect(items.length + cut).toBe(200);
-    // Every kept item is a whole line (each is clipped to an excerpt on its own, never cut by the size limit).
-    for (const item of items) expect(item).toMatch(/^- .*Failure[a-z]{2} x+…?( \(.*\))?$/);
+    // Each kept item carries its whole fixture line, never one cut by the size limit.
+    for (const item of items) expect(lines.some((line) => item.includes(line))).toBe(true);
   });
 });
 
