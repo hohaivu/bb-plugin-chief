@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { type WorkerBriefInput, workerBrief } from "../src/research/delegationBrief";
 import { NOT_DOING, SPEC_DELTA, fullChain } from "./specWriterHelpers";
@@ -13,7 +14,7 @@ afterEach(disposeAll);
 // Every test names the plausible wrong implementation it fails on. Skill and docs text is never read here.
 type Kind = WorkerBriefInput["kind"];
 const input = (kind: Kind, extra: Partial<WorkerBriefInput> = {}): WorkerBriefInput => ({
-  title: "Totals", chiefThreadId: "thr_chief", params: { mission: "Fix totals", successCriteria: [], constraints: [], context: undefined },
+  commands: bbCommands, title: "Totals", chiefThreadId: "thr_chief", params: { mission: "Fix totals", successCriteria: [], constraints: [], context: undefined },
   wave: undefined, waveTotal: undefined, waveNext: null, waveIndependent: false, designWave: false, implementsDesign: null, contracts: undefined, planContextLine: undefined,
   kind, verifyCommand: null, branch: undefined, issueUrl: undefined, prUrl: undefined, prior: undefined, findings: undefined, structured: undefined, ruledOut: [], specSources: [],
   ...extra,

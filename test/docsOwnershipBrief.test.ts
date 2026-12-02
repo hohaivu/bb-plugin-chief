@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import { type WorkerBriefInput, workerBrief } from "../src/research/delegationBrief";
 describe("docs ownership in the worker brief", () => {
   type Kind = WorkerBriefInput["kind"];
   const base = (kind: Kind, extra: Partial<WorkerBriefInput> = {}): WorkerBriefInput => ({
-    title: "Totals", chiefThreadId: "thr_chief", params: { mission: "Fix totals", successCriteria: ["Totals hold"], constraints: [], context: undefined },
+    commands: bbCommands, title: "Totals", chiefThreadId: "thr_chief", params: { mission: "Fix totals", successCriteria: ["Totals hold"], constraints: [], context: undefined },
     wave: undefined, waveTotal: undefined, waveNext: null, waveIndependent: false, designWave: false, implementsDesign: null, contracts: undefined, planContextLine: undefined,
     kind, verifyCommand: null, branch: "feature/x", issueUrl: undefined, prUrl: undefined, prior: undefined, findings: undefined, structured: undefined, ruledOut: [], specSources: [],
     ...extra,

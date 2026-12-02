@@ -241,7 +241,7 @@ export function createSettingsRuntime(ctx: Ctx) {
     const row = cooldownFor.get(providerId, model, Date.now()) as { until_at: number } | undefined;
     if (!row) return null;
     const minutes = Math.max(1, Math.ceil((row.until_at - Date.now()) / 60_000));
-    return new Error(`Provider ${providerId} model ${model} hit its usage limit and is cooling down until ${new Date(row.until_at).toISOString()} (about ${minutes} min). Starting new work on it now would fail the same way. Wait for the reset, retry the failed thread with bb thread retry <id> --send-at ${minutes + 1}m, or pick another model for this role in Chief settings.`);
+    return new Error(`Provider ${providerId} model ${model} hit its usage limit and is cooling down until ${new Date(row.until_at).toISOString()} (about ${minutes} min). Starting new work on it now would fail the same way. Wait for the reset, retry the failed thread with ${ctx.host.commands.retry("<id>", `${minutes + 1}m`)}, or pick another model for this role in Chief settings.`);
   }
 
   async function defaultHostId() {

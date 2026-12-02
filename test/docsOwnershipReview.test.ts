@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
 import { delegate, reviewContextOf, disposeAll, setup, start } from "./harness";
@@ -36,7 +37,7 @@ describe("review prompt: Docs ownership", () => {
     expect(hasItem4(prompt)).toBe(true);
     expect(prompt).not.toContain("## Context\n");
     expect(context).toContain(`## The report of worker ${writer}`);
-    expect(context).toContain(`- wave 1 Spec Writer ${writer}: bb chief inspect ${writer}`);
+    expect(context).toContain(`- wave 1 Spec Writer ${writer}: ${bbCommands.chief("inspect", writer)}`);
   });
 
   test("unplanned work with no Spec Writer says none, and has no spec gate item (4) and no writer index line", async () => {
@@ -90,7 +91,7 @@ describe("review prompt: Docs ownership", () => {
     expect(rows.filter((line) => !line.startsWith("- spec-writer "))).toHaveLength(4);
     expect(rows.some((line) => line.includes(first))).toBe(false);
     const reportLine = rows.find((line) => line.startsWith(`- spec-writer ${writer}:`))!;
-    expect(reportLine).toBe(`- spec-writer ${writer}: Full report: ${rowOf(state, writer).report_path}; bb chief inspect ${writer}`);
+    expect(reportLine).toBe(`- spec-writer ${writer}: Full report: ${rowOf(state, writer).report_path}; ${bbCommands.chief("inspect", writer)}`);
     expect(rowOf(state, writer).report_path).toBeTruthy();
   });
 });

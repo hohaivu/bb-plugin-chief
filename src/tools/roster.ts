@@ -52,7 +52,7 @@ export function registerRosterTool(ctx: Ctx) {
       const written = decision ? await ctx.recordDecision(caller.thread_id, { kind: "decision", ...decision }) : todo ? await ctx.writeDecisions(caller.thread_id, (entries) => entries) : true;
       if (!written) note += "Note: decisions.md was not updated (see the plugin log).\n";
       // The path line comes first and its room is taken before anything else is fitted.
-      const head = "Decisions: $BB_THREAD_STORAGE/decisions.md\n";
+      const head = `Decisions: ${ctx.host.commands.storageDir}/decisions.md\n`;
       if (ctx.isCoordinator(caller)) {
         const children = store.all().filter((row) => row.role === "chief" && row.coordinator_thread_id === caller.thread_id);
         const live = children.filter((row) => !ctx.INACTIVE_CHIEF_STATES.includes(row.state));

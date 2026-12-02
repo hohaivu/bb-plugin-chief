@@ -81,10 +81,10 @@ export function createCleanup(ctx: Ctx) {
       return;
     }
     const failure = CLEANUP_FAILURE[job.step];
-    const recover = job.step === "archive" ? `bb thread archive ${job.thread_id}`
-      : job.step === "teardown" ? `bb environment show ${job.environment_id ?? "<environment id>"}`
+    const recover = job.step === "archive" ? ctx.host.commands.archive(job.thread_id)
+      : job.step === "teardown" ? ctx.host.commands.envShow(job.environment_id ?? "<environment id>")
       : job.step === "branch" ? `git branch -D ${job.branch ?? "<branch>"} (only after confirming origin holds its commits)`
-      : `bb storage clear-thread --thread ${job.thread_id} --yes${/plugin|method/i.test(detail) && /not found|unknown|not installed|disabled/i.test(detail) ? " (enable the storage-retention plugin first)" : ""}`;
+      : `${ctx.host.commands.clearStorage(job.thread_id)}${/plugin|method/i.test(detail) && /not found|unknown|not installed|disabled/i.test(detail) ? " (enable the storage-retention plugin first)" : ""}`;
     cleanupMove(signal, job, failure.next, { outcome: failure.outcome }, {
       key: `cleanup-${job.step}-failed:alert`,
       message: `Cleanup of ${job.thread_id} failed at the ${job.step} step after ${CLEANUP_ATTEMPTS} attempts: ${clip(detail, 200)}. Left in place: ${failure.left}. Recover by hand: ${recover}.`,
@@ -180,13 +180,13 @@ export function createCleanup(ctx: Ctx) {
           if (waited <= CLEANUP_WAIT_MS) return;
           return finish("kept: live descendants", {
             key: "cleanup-scope-kept:alert",
-            message: `Cleanup of ${label} did not archive it: other live threads would be archived with it (children, forks or dependents) and they stayed live for 60 minutes. Left in place: the thread, its branch and its storage. Archive it yourself when they are done: bb thread archive ${id}.`,
+            message: `Cleanup of ${label} did not archive it: other live threads would be archived with it (children, forks or dependents) and they stayed live for 60 minutes. Left in place: the thread, its branch and its storage. Archive it yourself when they are done: ${ctx.host.commands.archive(id)}.`,
           });
         }
         const archived = await bounded(() => ctx.host.threads.archive(id), CLEANUP_CALL_MS, signal);
         const extra = archived.archivedThreadIds.filter((other) => other !== id);
         if (extra.length) {
-          const key = ctx.enqueueAlert(row, "cleanup-scope-extra:alert", `Cleaning up ${label} archived ${extra.length} other thread(s) with it: ${extra.join(", ")}. Restore each with: ${extra.map((other) => `bb thread unarchive ${other}`).join("; ")}.`);
+          const key = ctx.enqueueAlert(row, "cleanup-scope-extra:alert", `Cleaning up ${label} archived ${extra.length} other thread(s) with it: ${extra.join(", ")}. Restore each with: ${extra.map((other) => ctx.host.commands.unarchive(other)).join("; ")}.`);
           void ctx.deliverAlert(key, signal).catch((error) => bb.log.warn(`Cleanup alert ${key} will be retried: ${String(error)}`));
         }
         const after = await bounded(() => ctx.host.threads.get(id), CLEANUP_READ_MS, signal);
@@ -207,7 +207,7 @@ export function createCleanup(ctx: Ctx) {
       if (signal?.aborted) return; // an abandoned read is not "unreadable": record nothing
       return cleanupMove(signal, job, branch ? "teardown" : "storage", { archivedAt, environmentId, branch, outcome: unreadable ? "branch kept: environment unreadable" : undefined }, unreadable ? {
         key: "cleanup-branch-kept:alert",
-        message: `Cleanup of ${label} archived it but could not read its environment ${environmentId} (${unreadable}), so its bb/ branch was not touched. Left in place: the branch. Inspect: bb environment show ${environmentId}.`,
+        message: `Cleanup of ${label} archived it but could not read its environment ${environmentId} (${unreadable}), so its bb/ branch was not touched. Left in place: the branch. Inspect: ${ctx.host.commands.envShow(environmentId!)}.`,
       } : undefined);
     }
 
@@ -240,7 +240,7 @@ export function createCleanup(ctx: Ctx) {
       const teardown = environment.lifecycle.teardown;
       const trouble = teardown?.message?.startsWith("Needs recovery:") ? teardown.message
         : environment.hostLifecycle === "cleanup-failed" && teardown?.status !== "running" ? `bb reports cleanup-failed${teardown?.message ? `: ${teardown.message}` : ""}` : null;
-      const left = `Left in place: the bb/ branch ${job.branch} and the worktree. Inspect: bb environment show ${job.environment_id}.`;
+      const left = `Left in place: the bb/ branch ${job.branch} and the worktree. Inspect: ${ctx.host.commands.envShow(job.environment_id!)}.`;
       if (trouble) return shared("trouble") ? undefined : cleanupMove(signal, job, "storage", { outcome: "branch kept: teardown trouble" }, { key: "cleanup-teardown-trouble:alert", message: `Cleanup of ${label}: bb could not remove its worktree environment: ${clip(trouble, 300)}. ${left}` });
       if (Date.now() - generation <= TEARDOWN_LIMIT_MS) return;
       if (environment.lifecycle.phase === "active") return cleanupMove(signal, job, "storage", { outcome: "branch kept: environment in use" });
@@ -279,7 +279,7 @@ export function createCleanup(ctx: Ctx) {
     if (fallback || !(row.created_at >= since)) {
       return finish("storage kept: evidence", {
         key: "cleanup-evidence-kept:alert",
-        message: `Cleanup of ${label} kept its thread storage: ${fallback ? "Chief's artifacts for it were written there (the BB data dir was unknown)" : "it was created before Chief tracked that, so its artifacts may be there"}. Left in place: the storage. Clear it yourself once nothing there is needed: bb storage clear-thread --thread ${id} --yes.`,
+        message: `Cleanup of ${label} kept its thread storage: ${fallback ? `Chief's artifacts for it were written there (the ${ctx.host.commands.hostName} data dir was unknown)` : "it was created before Chief tracked that, so its artifacts may be there"}. Left in place: the storage. Clear it yourself once nothing there is needed: ${ctx.host.commands.clearStorage(id)}.`,
       });
     }
     const extras = ctx.host.extras;

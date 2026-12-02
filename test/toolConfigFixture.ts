@@ -1,3 +1,4 @@
+import { bbCommands } from "../src/host/bb";
 import { configurationContext, setup, start } from "./harness";
 
 // The tool configuration the host returns for every role and provider, captured as one JSON text (toolCallStability.test.ts, coordinator.test.ts).
@@ -58,5 +59,5 @@ export const CHIEF_HOST_ORDER = [
 export const chiefPreloadTail = (returned: string[]) => {
   const ordered = CHIEF_HOST_ORDER.filter((name) => returned.includes(name));
   if (ordered.length !== returned.length || new Set(returned).size !== returned.length) throw new Error(`Chief tools are not a unique subset of the host order: ${returned.join()}`);
-  return `select:${ordered.map((name) => `mcp__bb-bridge__${name}`).join(",")}`;
+  return `select:${ordered.map((name) => `${bbCommands.toolPrefix}${name}`).join(",")}`;
 };

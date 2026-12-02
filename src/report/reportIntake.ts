@@ -10,11 +10,13 @@ import type { ThreadInsert, ThreadStore } from "../db/threadStore";
 import { ALERT_MARKER_ROOM, COMMAND_EXCERPT, MAX_ALERT_LENGTH, clip, failedCommand, fitLines, recordedLines, type RecordedCommand } from "../core/text";
 import { waveTitle } from "../plan/waveSchedule";
 import type { createPlanReview } from "../plan/planReview";
+import type { HostCommands } from "../host/port";
 
 type Database = ReturnType<BbPluginApi["storage"]["database"]>;
 
 /** What the report intake needs from the server; the server owns each adapter's implementation. */
 export interface ReportIntakeAdapters {
+  commands: HostCommands;
   /** chief_lessons is written only by the intake; the thread store keeps only managed_threads (threadStore.ts:66-67). */
   db: Database;
   store: ThreadStore<ManagedRow>;
@@ -293,6 +295,7 @@ export type Pointer = { line: string; name: string | null };
 
 /** Everything the alert layout reads. All of it is decided before the first pass, so layout is pure. */
 export type ReportAlertInput = {
+  commands: HostCommands;
   role: Role;
   title: string;
   threadId: string;
@@ -319,7 +322,7 @@ export type ReportAlertInput = {
   // report-<seq>.md, or for a reviewer's verdict its verdict-<seq>.md. Both names carry the report number,
   // so no file an earlier alert pointed at is ever overwritten.
 export function reportAlert(input: ReportAlertInput) {
-  const { role, title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp, lessonId } = input;
+  const { commands: cmd, role, title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp, lessonId } = input;
   const FIELD_ROOM = 600;
   const MIN_RESULT_ROOM = 200;
   const alertRoom = MAX_ALERT_LENGTH - "[Chief lifecycle alert]\n".length - ALERT_MARKER_ROOM;
@@ -347,11 +350,11 @@ export function reportAlert(input: ReportAlertInput) {
     const planHead = waveLines.length ? [`Plan: ${waveLines.length} wave(s)`] : [];
     const verdictLines = [...(verdict ? [`Verdict: ${verdict}`] : []), ...(verdictPath ? [`Verdict file: ${verdictPath}`] : [])];
     const actionLine = clip(action, ACTION_ROOM);
-    const inspectLine = preview ? [`Full report and last output: bb chief inspect ${threadId}`] : [];
+    const inspectLine = preview ? [`Full report and last output: ${cmd.chief("inspect", threadId)}`] : [];
     const recordedHead = recorded === undefined ? [] : recordedLines(recorded, 0);
     const blocker = params.state === "blocked" ? params.blocker! : null;
     const fieldCount = (blocker === null ? 0 : 1) + (params.recommendation ? 1 : 0);
-    const lessonLines = params.state === "ready" && params.lesson ? [`Lesson proposed for future managed threads: ${clip(params.lesson, 300)}`, `Proposed lesson ${lessonId}: bb chief lesson accept ${lessonId} --reason "…" (or retire)`] : [];
+    const lessonLines = params.state === "ready" && params.lesson ? [`Lesson proposed for future managed threads: ${clip(params.lesson, 300)}`, `Proposed lesson ${lessonId}: ${cmd.chief("lesson", "accept", String(lessonId), '--reason "…"')} (or retire)`] : [];
     const fixedCost = cost([...top, ...planHead, ...verdictLines, actionLine, ...lessonLines, ...inspectLine, ...recordedHead]);
     const fieldRoom = Math.min(FIELD_ROOM, Math.max(100, Math.floor((alertRoom - fixedCost) / Math.max(fieldCount, 1)) - 20));
     const suffix = pointer?.name ? ` (clipped; full text in ${pointer.name})` : " (clipped)";
@@ -619,7 +622,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const waveLines = plannerReady && planWaves ? planWaves.map((wave, index) => `Wave ${index + 1} of ${planWaves.length}: ${wave.path}`) : [];
     // Optional enrichment: the state, seq and pending alert are already committed above.
     const stamp = row.role === "architect" || row.role === "planner" ? await reportStamp(threadId) : null;
-    const layout = reportAlert({ role: row.role, title: row.title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp, lessonId });
+    const layout = reportAlert({ commands: adapters.commands, role: row.role, title: row.title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp, lessonId });
     // Long-or-clipped is decided from this first pass; the pass that follows only adds the pointer.
     const first = layout(null);
     let alert = first.text;

@@ -255,7 +255,7 @@ describe("review-context.md: one read line or one inline copy", () => {
     expect(prompt.split("\n")).not.toContain("## review-context.md");
     expect(count(prompt, "Full report: /r/thr_a.md")).toBe(0);
     expect(context).toContain("Full report: /r/thr_a.md");
-    expect(prompt).not.toContain("$BB_THREAD_STORAGE/review-context.md");
+    expect(prompt).not.toContain(`${bbCommands.storageDir}/review-context.md`);
     expect(prompt.split("\n")).not.toContain("## Context");
   });
 

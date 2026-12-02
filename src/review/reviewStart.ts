@@ -272,7 +272,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         store.batch(() => store.repinGate(gateKey, repinned));
         gate = store.gate(gateKey)!;
       }
-      const previous = rereview && settled ? { threadId: settled.thread_id, preview: verdictPreview(settled), recommendation: settled.recommendation } : null;
+      const previous = rereview && settled ? { threadId: settled.thread_id, preview: verdictPreview(settled, host.commands), recommendation: settled.recommendation } : null;
       // The reviewer persists on success, so a retry after a failed launch starts it again.
       const reviewer = await launchReviewer(gate, worker, focus, acceptedGaps, projectDir, previous).catch((error: unknown) => {
         throw new Error(`Review gate ${gateKey} could not start its reviewer: ${String(error)}. Call chief_review again to retry.`);

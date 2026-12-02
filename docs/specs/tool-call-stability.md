@@ -72,7 +72,7 @@ Load and reload timing:
 
 ### Spawn metadata
 
-`spawnMetadataSchema` in `src/tools/shapes.ts` parses the seed that `src/research/managedSpawn.ts` writes as `pluginMetadata`. Its `kind` accepts any string. Reason: `bb.agents.configure` may run before the row insert, so it reads the seed, and a stored `kind: "tester"` must still parse. `configure` gives such a row the worker rules.
+`spawnMetadataSchema` in `src/tools/shapes.ts` parses the seed that `src/research/managedSpawn.ts` passes as `metadata`. `src/research/managedSpawn.ts:86` passes the seed to `ctx.host.threads.spawn`. The BB adapter writes the seed as `pluginMetadata`. Its `kind` accepts any string. Reason: `bb.agents.configure` may run before the row insert, so it reads the seed, and a stored `kind: "tester"` must still parse. `configure` gives such a row the worker rules.
 
 `managed_threads.evidence_only` (`src/db/migrations.ts`) is a legacy column. No code writes or reads it. No `evidenceOnly` input or `--evidence-only` flag exists.
 
@@ -141,7 +141,12 @@ Load and reload timing:
 - `fill` replaces each placeholder with its value, once. Reason: a value that contains `{{name}}` or `$&` reaches the agent as written.
 - `fill` throws when a placeholder has no value of its own. Reason: a missing value would reach the agent as literal braces.
 - An inherited name, such as `constructor`, counts as no value. Reason: an inherited function would insert its source text.
-- `fill` throws when a value has no placeholder in the file. Reason: an unused value means a renamed or removed placeholder.
+- `fill` throws when a given value has no placeholder in the file. Reason: an unused value means a renamed or removed placeholder.
+- Offered command values may stay unused. Reason: a file needs only the command lines it names.
+- A given value wins over an offered value of the same name. Reason: not stated in the code.
+- Host command placeholders, such as `{{tell}}`, take their text from `commandValues`. Reason: see [host-port.md](host-port.md#host-commands).
+- No file under `src/prompts/` holds host command text. Reason: a second host changes one adapter, not the prompts.
+- `createRoleRules(cmd)` and `chiefInstructions(cmd)` build the role text once at plugin load, from `ctx.host.commands`. Reason: not stated in the code.
 - An empty value on a line of its own removes that line and one newline beside it. The newline before the line goes. On the first line, the newline after it goes. Reason: an optional block leaves no blank line.
 - Other blank lines stay. Reason: the layout of each file survives the fill.
 - An empty value inside a line leaves the rest of the line. Example: `a {{x}} b` with an empty `x` gives `a  b`. Reason: only a whole-line placeholder is optional.

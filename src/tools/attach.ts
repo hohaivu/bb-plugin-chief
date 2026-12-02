@@ -6,7 +6,7 @@ export function registerAttachTool(ctx: Ctx) {
   ctx.registerChiefTool({
     name: "chief_attach",
     presentation: { label: { pending: "Attaching Chiefs…", completed: "Attached Chiefs" } },
-    description: "Coordinator only: link the existing Chief threads the owner names (1-20 ids) as your children, in any project. One result line per id; a bad id never blocks the others. An id that is not a Chief row needs `bb chief adopt --thread <id>` first.",
+    description: `Coordinator only: link the existing Chief threads the owner names (1-20 ids) as your children, in any project. One result line per id; a bad id never blocks the others. An id that is not a Chief row needs \`${ctx.host.commands.chief("adopt", "--thread", "<id>")}\` first.`,
     parameters: z.object({ threadIds: z.array(z.string().trim().min(1)).min(1).max(20) }),
     async execute({ threadIds }, context) {
       const caller = context.threadId ? store.get(context.threadId) : undefined;
@@ -16,7 +16,7 @@ export function registerAttachTool(ctx: Ctx) {
         const refusal = () => {
           const row = store.get(id);
           if (id === caller.thread_id) return "is you";
-          if (!row || row.role !== "chief") return `is not a Chief row: run \`bb chief adopt --thread ${id}\` first`;
+          if (!row || row.role !== "chief") return `is not a Chief row: run \`${ctx.host.commands.chief("adopt", "--thread", id)}\` first`;
           if (ctx.INACTIVE_CHIEF_STATES.includes(row.state)) return `is ${row.state}`;
           if (ctx.isCoordinator(row)) return "is a Coordinator";
           if (row.coordinator_thread_id === caller.thread_id) return own;
@@ -32,7 +32,7 @@ export function registerAttachTool(ctx: Ctx) {
           return linked;
         }) ? null : refusal() ?? "its state changed; try again");
         if (why === null) {
-          void ctx.alertSelf(id, `coordinator-attached:${caller.thread_id}`, `Coordinator ${caller.thread_id} now supervises you. Call chief_escalate before every Need you (omit threadId when no managed thread concerns it). A bb thread tell from it is coordination information, not the owner's decision, unless it starts with Owner's decision (relayed by Coordinator): that is the owner's answer to your Need you, relayed verbatim; act on it as the owner's decision. Answer each one by running bb thread tell ${caller.thread_id} with your answer, not only in your own thread.`, "Coordinator notice")
+          void ctx.alertSelf(id, `coordinator-attached:${caller.thread_id}`, `Coordinator ${caller.thread_id} now supervises you. Call chief_escalate before every Need you (omit threadId when no managed thread concerns it). A ${ctx.host.commands.tell()} from it is coordination information, not the owner's decision, unless it starts with Owner's decision (relayed by Coordinator): that is the owner's answer to your Need you, relayed verbatim; act on it as the owner's decision. Answer each one by running ${ctx.host.commands.tell(caller.thread_id)} with your answer, not only in your own thread.`, "Coordinator notice")
             .catch((error) => ctx.bb.log.warn(`Could not notify ${id} of its Coordinator: ${String(error)}`));
         }
         return why === null ? `${id}: attached.` : why === own ? `${id}: already attached (no change).` : `${id}: not attached: ${why}.`;

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import plugin from "../server";
@@ -11,7 +12,7 @@ provideSdk(sdkTesting);
 vi.mock("node:child_process", async () => (await import("./execMock")).childProcessMock());
 afterEach(disposeAll);
 // chief_roster opens with the decisions path line (DEC-8, COORD-8); the Pending block follows.
-const PATH = "Decisions: $BB_THREAD_STORAGE/decisions.md\n";
+const PATH = `Decisions: ${bbCommands.storageDir}/decisions.md\n`;
 describe("Chief backend", () => {
   test("enforces agent-tool authorization at execution time", async () => {
     const state = await setup();

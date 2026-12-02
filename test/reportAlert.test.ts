@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import { reportAlert, reportFileBody, type ReportAlertInput } from "../src/report/reportIntake";
 import { ALERT_MARKER_ROOM, MAX_ALERT_LENGTH, type RecordedCommand } from "../src/core/text";
 import type { ReportParams } from "../src/types";
@@ -13,7 +14,7 @@ const ROOM = MAX_ALERT_LENGTH - "[Chief lifecycle alert]\n".length - ALERT_MARKE
 const POINTER = { line: "Full report: /s/chief/proj_1/thr_9/report-1.md", name: "report-1.md" };
 const cmd = (command: string, exitCode: number | null): RecordedCommand => ({ command, exitCode, status: exitCode === null ? "running" : "done" });
 const input = (over: Partial<ReportAlertInput> = {}): ReportAlertInput => ({
-  role: "worker", title: "Wave 1", threadId: "thr_9", params: { state: "ready", result: "Done." } as ReportParams, action: "Next: review it.",
+  commands: bbCommands, role: "worker", title: "Wave 1", threadId: "thr_9", params: { state: "ready", result: "Done." } as ReportParams, action: "Next: review it.",
   recorded: undefined, failList: undefined, verdict: null, verdictPath: null, waveLines: [], inlinePlans: [], preview: false, lessonId: null, stamp: null, ...over,
 });
 const lines = (text: string) => text.split("\n");
