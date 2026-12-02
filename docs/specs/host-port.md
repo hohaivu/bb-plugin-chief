@@ -6,7 +6,7 @@ The host port lets Chief call the agent host through one interface. A second hos
 
 ## Dependency State
 
-This spec covers the port as it stands at the #324 head (d7cf6c8). The stack is #320, #322, #323, #321 and #324, in that order. At this head, `ChiefHost` holds every member listed below, and `src/host/bb.ts` is the only file that calls `bb.sdk`.
+This spec covers the port as it stands at the #324 head (e60b7e3). The stack is #320, #322, #323, #321 and #324, in that order. At this head, `ChiefHost` holds every member listed below, and `src/host/bb.ts` is the only file that calls `bb.sdk`.
 
 ## Domain Terms
 
@@ -42,18 +42,19 @@ This section describes the code at the base commit of this spec. It covers `serv
 
 1. It creates `ctx` with `bb` and the shared state.
 2. It runs `createCore(ctx)`.
-3. It runs `createObserve(ctx)`. The result replaces `ctx.bb` with the observed handle.
+3. It runs `createObserve(ctx)`. The result adds `observe` to `ctx`. `ctx.bb` stays the SDK object.
 4. It sets `ctx.host` to `createBbHost(ctx.bb)`.
-5. It runs the other factories, then the tool registrations, then `registerHost` and `registerCli`.
+5. It runs the other factories, then the event, tool and service registrations, then `registerHost` and `registerCli`.
 6. It sets `pendingReady`, unpins the pending tab of each active Chief, and reloads the store.
 
-Reason: the code comment says the observed handle feeds Sentry for every module built after `createObserve`. Step 4 keeps the same rule for the adapter.
+Reason: not stated in the code.
 
-### Observed handle
+### Event recorder
 
-- `createObserve` returns a Proxy over `bb`. The Proxy replaces `log` with the observed log. Every other property reads from the SDK object.
-- Functions read through the Proxy bind to the SDK object, except `sdk`. Reason: the code comment says `sdk` is a namespace, and binding it breaks it.
-- The Sentry mirror uses the original `bb.log.warn`. Reason: the code comment says the wrapped log would recurse.
+- `createObserve(ctx)` returns `observe.event`. `server.ts` merges it into `ctx`, so callers read `ctx.observe.event`. Reason: not stated in the code.
+- `event` writes one row to the `chief_events` table before it returns. Reason: the code comment says the insert is synchronous, so a caller's transaction rolls it back.
+- `event` cuts the scrubbed detail to 300 characters. Reason: not stated in the code.
+- A failed insert logs a warning with `bb.log.warn` and does not throw. Reason: not stated in the code.
 
 ### Shared context
 
@@ -87,7 +88,7 @@ Rules for the groups:
 
 - The port uses narrow types. Each type holds only the fields Chief reads. Reason: a new host or an SDK rename touches one adapter file.
 - `threads.get` returns `HostThread`. Its `status` keeps the BB value. Reason: callers compare it with busy statuses.
-- `machines.dataDir(hostId)` returns `null` when the host gives no thread-storage root. Observe then shows its existing not-available text. Reason: not stated in the code.
+- `machines.dataDir(hostId)` returns `null` when the host gives no thread-storage root. Observe then reports the source as unavailable. Reason: not stated in the code.
 
 ### Spawn metadata trust
 
@@ -110,7 +111,7 @@ Rules for the groups:
 
 ## Host Commands
 
-`HostCommands` in `src/host/port.ts` holds one member for each command line. Each member returns one line. A member called with no id returns the bare command, for use in prose.
+`HostCommands` in `src/host/port.ts` holds one member for each command line. Each member returns one line. The members `wait`, `show` and `tell` return the bare command when called with no id, for use in prose.
 
 `bbCommands` in `src/host/bb.ts` holds the BB values:
 
@@ -133,7 +134,7 @@ The values are `storageDir` (`$BB_THREAD_STORAGE`), `threadIdVar` (`$BB_THREAD_I
 Rules for host commands:
 
 - A prompt file names a command with a placeholder, such as `{{tell}}`. Reason: the file holds no host command text.
-- A line with an id or flags is a value. Its caller renders it from `ctx.host.commands`. Reason: the code comment in `src/prompts.ts` states this rule.
+- A line with an id or flags is a value. Its caller renders it from `ctx.host.commands`. Reason: not stated in the code.
 - A host without a CLI for a command is out of scope until a second host exists. Reason: only one host exists.
 
 ## Invariants
