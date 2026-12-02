@@ -60,8 +60,6 @@ describe("host commands", () => {
     for (const [name, input] of briefMatrix()) {
       const brief = { ...input, commands: x };
       clean(name, Object.values(workerBrief(brief)).join("\n"));
-      clean(name, workerBrief({ ...brief, docsWork: overflowFile }).prompt);
-      clean(name, workerBrief({ ...brief, docsWork: overflowInline }).prompt);
       // A branch-backed replacement whose prior report has no result renders the fallback inspect command.
       if (brief.prior && brief.branch) {
         priorWithoutResult += 1;
@@ -69,6 +67,11 @@ describe("host commands", () => {
       }
     }
     expect(priorWithoutResult).toBeGreaterThan(0);
+    // The docs work list renders only for a Spec Writer: each overflow branch (inline ids, then a file) once.
+    const [specName, specInput] = briefMatrix().find(([, input]) => input.kind === "spec-writer")!;
+    const [inline, file] = [overflowInline, overflowFile].map((docsWork) => workerBrief({ ...specInput, commands: x, docsWork }).prompt);
+    expect(inline).not.toBe(file);
+    for (const prompt of [inline!, file!]) clean(`${specName} overflow`, prompt);
     clean("advisor", advisorBrief({ commands: x, title: "t", chiefThreadId: "c", mission: "m", plan: { plannerThreadId: "p", paths: ["/a"], summary: null, reportPath: null } }));
     clean("verdict", verdictPreview({ thread_id: "r", verdict: "v", verdict_path: null, summary: null, result: "r" }, x).join("\n"));
 
