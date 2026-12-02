@@ -14,7 +14,7 @@ describe("scrub", () => {
     ["JWT", "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2ln-nature end", "eyJhbGciOiJIUzI1NiJ9"],
     ["password pair", "password=hunter2", "hunter2"],
     ["api key pair", "api_key: abc123def", "abc123def"],
-    ["dsn pair", "dsn=https://publickey@o1.ingest.sentry.io/42", "publickey"],
+    ["dsn pair", "dsn=https://publickey@o1.ingest.example.io/42", "publickey"],
   ];
 
   test.each(CASES)("removes a %s", (_name, input, secret) => {
@@ -27,16 +27,8 @@ describe("scrub", () => {
 
   test("is idempotent over every pattern at once", () => {
     const all = CASES.map(([, input]) => input).join("\n");
-    const once = scrub(all, ["configured-secret-value"]);
-    expect(scrub(once, ["configured-secret-value"])).toBe(once);
-  });
-
-  test("replaces a configured secret everywhere, longest first, and never rewrites a placeholder", () => {
-    const text = "dsn-long-secret-value and long-secret and [redacted]";
-    const out = scrub(text, ["long-secret", "dsn-long-secret-value", "redacted"]);
-    expect(out).not.toContain("long-secret");
-    expect(out).toBe("[secret] and [secret] and [redacted]");
-    expect(scrub(out, ["long-secret", "dsn-long-secret-value", "redacted"])).toBe(out);
+    const once = scrub(all);
+    expect(scrub(once)).toBe(once);
   });
 
   test("leaves a commit SHA and a thr_ id readable", () => {

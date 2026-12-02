@@ -1,4 +1,4 @@
-/** Replaces each configured secret with [secret], then every credential-shaped pattern with [redacted]. Idempotent. Commit SHAs and thr_ ids are left readable. */
+/** Replaces every credential-shaped pattern with [redacted]. Idempotent. Commit SHAs and thr_ ids are left readable. */
 const PATTERNS: [RegExp, string][] = [
   [/\/\/[^/\s:@]+:[^/\s@]+@/g, "//[redacted]@"],
   [/sk-[A-Za-z0-9_-]{16,}/g, "[redacted]"],
@@ -12,11 +12,8 @@ const PATTERNS: [RegExp, string][] = [
   [/\b((?:token|secret|password|passwd|api[_-]?key|authorization|dsn)\s*[:=]\s*)\S+/gi, "$1[redacted]"],
 ];
 
-export function scrub(text: string, secrets: readonly string[] = []): string {
-  // A secret inside a placeholder would rewrite it on a second pass, so it is skipped; longest first so a secret holding another is replaced whole.
-  const literals = secrets.filter((secret) => secret && !"[redacted][secret]".includes(secret)).sort((a, b) => b.length - a.length);
+export function scrub(text: string): string {
   let out = text;
-  for (const secret of literals) out = out.split(secret).join("[secret]");
   for (const [pattern, replacement] of PATTERNS) out = out.replace(pattern, replacement);
   return out;
 }
