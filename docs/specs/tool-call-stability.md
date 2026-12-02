@@ -72,7 +72,7 @@ Load and reload timing:
 
 ### Spawn metadata
 
-`spawnMetadataSchema` in `src/tools/shapes.ts` parses the seed that `src/research/managedSpawn.ts` passes as `metadata` to `ctx.host.threads.spawn`. Contingent on #322: at the #324 head, it calls `bb.sdk.threads.spawn` directly. The BB adapter writes it as `pluginMetadata`. Its `kind` accepts any string. Reason: `bb.agents.configure` may run before the row insert, so it reads the seed, and a stored `kind: "tester"` must still parse. `configure` gives such a row the worker rules.
+`spawnMetadataSchema` in `src/tools/shapes.ts` parses the seed that `src/research/managedSpawn.ts` passes as `metadata`. Contingent on #322: the port path passes the seed to `ctx.host.threads.spawn`. At the #324 head, `src/research/managedSpawn.ts:86` calls `bb.sdk.threads.spawn` directly. The BB adapter writes the seed as `pluginMetadata`. Its `kind` accepts any string. Reason: `bb.agents.configure` may run before the row insert, so it reads the seed, and a stored `kind: "tester"` must still parse. `configure` gives such a row the worker rules.
 
 `managed_threads.evidence_only` (`src/db/migrations.ts`) is a legacy column. No code writes or reads it. No `evidenceOnly` input or `--evidence-only` flag exists.
 

@@ -6,14 +6,14 @@ The host port lets Chief call the agent host through one interface. A second hos
 
 ## Dependency State
 
-This spec covers three stacked waves. At the #324 head (8760bf8), `ChiefHost` holds the read members and `commands`. The adapter calls `bb.sdk` only in those read members. Members and rules marked "Contingent on #322" land with PR #322. Members and rules marked "Contingent on #323" land with PR #323. Until they land, those parts describe the target, not the current code.
+This spec covers three stacked waves. At the #324 head (63f48a3), `ChiefHost` holds the read members and `commands`. The adapter calls `bb.sdk` only in those read members. Members and rules marked "Contingent on #322" land with PR #322. Members and rules marked "Contingent on #323" land with PR #323. Until they land, those parts describe the target, not the current code.
 
 ## Domain Terms
 
 - **Agent host**: the system that runs threads, stores their files and reports their state. In this plugin the agent host is BB.
 - **Port**: the interface that Chief calls, `ChiefHost` in `src/host/port.ts`. It holds types only.
 - **Adapter**: the code that implements the port for one host. `src/host/bb.ts` is the BB adapter.
-- **SDK**: the BB plugin SDK, read as `bb.sdk`. Only the adapter calls it.
+- **SDK**: the BB plugin SDK, read as `bb.sdk`. Contingent on #323, only the adapter calls it. Until then, other files call it too. See [Invariants](#invariants).
 - **Narrow type**: a type that holds only the fields Chief reads from a host result.
 - **Host command**: a shell command line that Chief writes into prompts, alerts or tool replies. Example: `bb thread tell <id>`.
 - **Inbound side**: the calls that the host makes into Chief. Examples: events, agent configuration, tool registration, RPC and CLI.
