@@ -101,7 +101,9 @@ export async function setup(options: { /** projects.get rejects these ids, as th
   /** Runs in every threads.storageLocation before it answers: a hook may throw `HTTP 409: ...` as bb does while a new environment provisions. */
   onStorageLocation?: (threadId: string) => Promise<void> | void,
   /** Spawned thread ids are `thr_` plus ten zero-padded digits (14 characters, as real ids), not `thr_<n>`: length-bounded outputs depend on it. */
-  realWidthIds?: boolean } = {}) {
+  realWidthIds?: boolean;
+  /** Values already in the plugin's settings store at start, written below the SDK's settings-update validator, as an older plugin version left them. */
+  storedSettings?: Record<string, string | number | boolean> } = {}) {
   const storageRoot = await mkdtemp(join(tmpdir(), "chief-plan-"));
   let section: { id: string; name: string; createdAt: number; updatedAt: number } | null = null;
   let spawnIndex = 0;
@@ -142,6 +144,7 @@ export async function setup(options: { /** projects.get rejects these ids, as th
   });
   const { bb, harness } = sdk.createFakePluginHost({
     pluginId: options.pluginId ?? "chief",
+    settings: options.storedSettings,
     agentSkillIds: AGENT_SKILL_IDS,
     sdk: {
       system: options.system ?? { usageLimits: async (args: any) => options.usageLimits?.(args) ?? {}, config: async () => ({ primaryHostId: "host_1" }) },

@@ -448,6 +448,30 @@ describe("lens helpers: a first gate review offers one helper per written lens f
     expect(lines.some((line) => line.includes(`review-helper-${failed}.md`))).toBe(false);
   });
 
+  test("a failed context write with written helper files: each helper holds the launched plain prompt with its one inline context and no second context block", async () => {
+    const w = world({ heads: heads1 });
+    pinnedOne(w);
+    w.host.writeArtifact.mockImplementation(async (threadId, projectId, name, _content, hostId) => {
+      if (name.endsWith("/review-context.md")) throw new Error("disk full");
+      return `/data/${hostId}/chief/${projectId}/${threadId}/${name}`;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const run = w.review.startReview(w.chief, "W1");
+    await vi.advanceTimersByTimeAsync(12_000);
+    await run;
+
+    const launched: string = w.reviewerLaunch()!.args.prompt;
+    const plain = launched.slice(0, launched.indexOf("\n## Review helpers\n"));
+    expect(plain.length).toBeGreaterThan(0);
+    expect(spawnLines(launched)).toHaveLength(4);
+    for (const lens of loadLenses()) {
+      const file = artifactOf(w, `review-helper-${lens.id}.md`)!;
+      expect(file).toContain(plain);
+      expect(file.slice(file.indexOf(plain) + plain.length)).not.toContain("## review-context.md");
+      expect(file.endsWith(`${lens.text}\n`)).toBe(true);
+    }
+  });
+
   test("a branch review writes no helper file and gets no helper section", async () => {
     const w = world({ heads: { [pr(9)]: headOf("feature/from-head") }, projectPath: "/checkout" });
 

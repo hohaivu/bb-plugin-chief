@@ -38,7 +38,10 @@ test("helperPrompt holds the reviewer prompt and the lens text verbatim, and the
   const lens = { name: "Edge Cases", text: "## Scope\n- lens body" };
   const withContext = helperPrompt("PROMPT\nline two", "CONTEXT body", lens);
   for (const part of ["PROMPT\nline two", lens.text, "CONTEXT body"]) expect(withContext).toContain(part);
-  expect(helperPrompt("PROMPT\nline two", null, lens)).not.toContain("CONTEXT body");
+  expect(withContext.endsWith(`${lens.text}\n\n## review-context.md\nCONTEXT body`)).toBe(true);
+  const without = helperPrompt("PROMPT\nline two", null, lens);
+  expect(without.endsWith(`## Lens: ${lens.name}\n${lens.text}`)).toBe(true);
+  expect(without).not.toContain("## review-context.md");
 });
 
 test("lensSection has one spawn line per offered lens and none for no lens", () => {

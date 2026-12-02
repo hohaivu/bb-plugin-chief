@@ -16,8 +16,8 @@ describe("worker flows", () => {
     const SHA = "1".repeat(40);
     /** The project's reviewer runs on host_1 and every thread's storage (the worker's, the reviewer's) is on host_storage, so the engine files must
      * land on host_1's data dir. `reviewerHost: "unknown"` makes host_1's data dir unreadable. */
-    async function review(settings: Record<string, unknown>, { reviewerHost = "known" }: { reviewerHost?: "known" | "unknown" } = {}) {
-      const state = await setup({ projectPath: "/oracle/checkout", system: { usageLimits: async () => ({}), config: async () => ({ primaryHostId: "host_1" }) } });
+    async function review(settings: Record<string, unknown>, { reviewerHost = "known", storedSettings }: { reviewerHost?: "known" | "unknown"; storedSettings?: Record<string, string> } = {}) {
+      const state = await setup({ projectPath: "/oracle/checkout", storedSettings, system: { usageLimits: async () => ({}), config: async () => ({ primaryHostId: "host_1" }) } });
       const reviewerData = join(state.storageRoot, "reviewer-host-data");
       const writes: { hostId?: string; path: string }[] = [];
       state.harness.sdk.stub("hosts.get", async ({ hostId }: { hostId: string }) => {
@@ -56,6 +56,21 @@ describe("worker flows", () => {
       const { state } = await review({});
       const descriptors = (state.harness.registrations.settingsDescriptors as any);
       expect(Object.keys(descriptors).filter((key) => /engine|agent/i.test(key))).toEqual([]);
+    });
+
+    // Contract: an upgrade from a store an older version wrote (reviewEngine, prAgentDir) reviews exactly as a store without them.
+    test("stale stored review engine values change neither the reviewer prompt nor the artifact names", async () => {
+      const outcome = async (storedSettings?: Record<string, string>) => {
+        const run = await review({}, { storedSettings });
+        const names = run.attemptDir ? (await readdir(run.attemptDir)).sort() : [];
+        // The temp storage root and the attempt id differ per run by design.
+        const prompt = run.prompt.split(run.state.storageRoot).join("<root>").split(run.attempts[0] ?? "<none>").join("<attempt>");
+        return { prompt, names };
+      };
+      const stale = await outcome({ reviewEngine: "pr-agent", prAgentDir: "/opt/pr-agent" });
+      const clean = await outcome();
+      expect(stale.names.length).toBeGreaterThan(0);
+      expect(stale).toEqual(clean);
     });
 
     // Contract: Tracker projects stays a string setting (same stored format) edited as a multiline field, one mapping per line.
