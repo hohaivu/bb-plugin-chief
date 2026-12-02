@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
+import { modelFlags, worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
@@ -46,7 +46,7 @@ export function architectBrief(input: {
   const pinned = execution.providerId && execution.model;
   const spawn = [
     `bb thread spawn --project "$BB_PROJECT_ID" --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" --environment "$BB_ENVIRONMENT_ID"`,
-    ...(pinned ? [`--provider ${execution.providerId} --model ${execution.model}${execution.reasoningLevel ? ` --reasoning-level ${execution.reasoningLevel}` : ""}`] : []),
+    ...modelFlags(execution),
     ...(permissionMode ? [`--permission-mode ${permissionMode}`] : []),
     `--title "Research helper: <part>" --prompt-file - --json <<'EOF' … EOF`,
   ].join(" ");

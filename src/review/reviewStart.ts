@@ -4,7 +4,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { verdictPreview } from "../research/delegationBrief";
 import { computeImpactSlice, gitWithin, reviewedAncestry, type ImpactSlice } from "./impactSlice";
 import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
-import { helperPrompt, isPinned, PR_AGENT_DIR, prAgentScript, prAgentSection, type EngineTarget, type ReviewEngine } from "./prAgent";
+import { helperPrompt, lensSection, loadLenses } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
 import { REVIEW_ONLY } from "../core/roles";
 import { clip, clipMiddle, recordedLines, type RecordedCommand } from "../core/text";
@@ -443,8 +443,6 @@ export interface ReviewStartDeps<Row extends ReviewRow> {
   forge: { head: (pullRequest: string, cwd: string | null) => Promise<PinnedHead | null> };
   /** The environment git and the forge CLIs run with; not a git transport. */
   git: { env: () => NodeJS.ProcessEnv };
-  /** The review engine setting, read once when a worker review starts. */
-  engine: () => Promise<ReviewEngine>;
 }
 
 /** One target a review covers, frozen for the attempt: its row as captured before any await and the forge head read for it. */
@@ -762,31 +760,16 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         if (wrote) contextPath = contextPaths[0]!;
       }
       const { prompt } = reviewBrief({ ...briefInput, contextPath });
-      // A settings read never fails a review: any failure means the default engine.
-      const engine = await Promise.resolve().then(() => deps.engine()).catch((error): ReviewEngine => {
-        host.logError(`Could not read the review engine setting, using reviewer: ${String(error)}`);
-        return { mode: "reviewer", prAgentDir: PR_AGENT_DIR };
-      });
-      const engineTargets: EngineTarget[] = covered.map((target) => ({
-        threadId: target.row.thread_id, branch: target.head?.branch ?? target.row.branch, prUrl: target.row.pr_url, sha: target.head?.sha ?? null,
-      }));
-      // The engine files share the attempt folder; their absolute path is rendered literally into the reviewer's commands.
-      let engineDir: string | null = null;
-      let helperWritten = true;
-      if (engine.mode !== "reviewer" && engineTargets.some(isPinned)) {
-        const fallback = "The reviewer falls back to a direct review.";
-        const scriptPaths: string[] = [];
-        const written = await writeStorage(workerThreadId, `${folder}/pr-agent-review.sh`, prAgentScript(engine.prAgentDir), workerThreadId, fallback,
-          async (relPath, body) => { scriptPaths.push(await toArtifact(relPath, body)); }, subject);
-        if (written) {
-          engineDir = dirname(scriptPaths[0]!);
-          if (engine.mode === "both") helperWritten = await writeStorage(workerThreadId, `${folder}/review-helper.md`, helperPrompt(prompt, contextPath ? context : null), workerThreadId, fallback, toArtifact, subject);
-        }
+      // First review only: one helper prompt file per loaded lens, before the launch; a lens whose write fails is not offered.
+      const written: { id: string; name: string; path: string }[] = [];
+      for (const lens of previous ? [] : loadLenses()) {
+        await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt(prompt, contextPath ? context : null, lens), workerThreadId, "The reviewer reviews this lens itself.",
+          async (relPath, body) => { written.push({ ...lens, path: await toArtifact(relPath, body) }); }, subject);
       }
       const thread = await managedSpawn.launch(prepared, {
         projectId: worker.project_id,
         environment: worktreeEnvironment(hostId, repairTarget(gate).branch),
-        title, prompt: engine.mode === "reviewer" || (!engineDir && engineTargets.some(isPinned)) ? prompt : [prompt, ...prAgentSection(engine.mode, engineTargets, engineDir ?? "", helperWritten)].join("\n"),
+        title, prompt: written.length ? [prompt, ...lensSection(written, dirname(written[0]!.path), prepared.execution)].join("\n") : prompt,
       }, { role: "reviewer", chiefThreadId: worker.chief_thread_id, workerThreadId, reviewedReportSeq: mine.row.report_seq, reviewedHeadSha: mine.head!.sha },
       (threadId) => {
         ledger.addTargets(threadId, gate.targets.map((target) => ({
