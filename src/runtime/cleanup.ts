@@ -184,7 +184,7 @@ export function createCleanup(ctx: Ctx) {
             message: `Cleanup of ${label} did not archive it: other live threads would be archived with it (children, forks or dependents) and they stayed live for 60 minutes. Left in place: the thread, its branch and its storage. Archive it yourself when they are done: bb thread archive ${id}.`,
           });
         }
-        const archived = await bounded(() => bb.sdk.threads.archive({ threadId: id }), CLEANUP_CALL_MS, signal);
+        const archived = await bounded(() => ctx.host.threads.archive(id), CLEANUP_CALL_MS, signal);
         const extra = archived.archivedThreadIds.filter((other) => other !== id);
         if (extra.length) {
           const key = ctx.enqueueAlert(row, "cleanup-scope-extra:alert", `Cleaning up ${label} archived ${extra.length} other thread(s) with it: ${extra.join(", ")}. Restore each with: ${extra.map((other) => `bb thread unarchive ${other}`).join("; ")}.`);

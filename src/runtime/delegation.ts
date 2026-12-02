@@ -453,7 +453,7 @@ export function createDelegation(ctx: Ctx) {
       try {
         await ctx.retryWhileProvisioning(() => ctx.writeStorageFile(thread.id, DOCS_WORK_FILE, docsWorkFile));
       } catch (error) {
-        const stopFailure = await bb.sdk.threads.stop({ threadId: thread.id }).then(() => undefined, (stopError: unknown) => String(stopError));
+        const stopFailure = await ctx.host.threads.stop(thread.id).then(() => undefined, (stopError: unknown) => String(stopError));
         store.rollBackLaunch(thread.id, Date.now(), stopFailure === undefined);
         if (stopFailure !== undefined) bb.log.warn(`Could not stop ${thread.id} after its docs work list failed: ${stopFailure}`);
         throw new Error(`Could not write the docs work list for the repair writer ${thread.id} (${clip(String(error), 300)}). ${stopFailure === undefined
@@ -496,12 +496,7 @@ export function createDelegation(ctx: Ctx) {
     // waiting in BB's queue, and starts a turn when the thread is idle.
     const reminder = row.role === "planner" ? planOnly() : CONTINUE_REMINDERS[row.role] ?? null;
     const text = reminder ? `${instruction}\n\n${reminder}` : instruction;
-    await bb.sdk.threads.send({
-      threadId,
-      mode: "steer-if-active",
-      input: [{ type: "text", text, mentions: [] }],
-      senderThreadId: effectiveChiefId,
-    });
+    await ctx.host.threads.send(threadId, text, { mode: "steer-if-active", senderThreadId: effectiveChiefId });
     ctx.observe.event("nudge", row, `chars=${instruction.length}`);
     const now = Date.now();
     // The store decides from the stored counter inside one synchronous transaction, not the pre-send snapshot:

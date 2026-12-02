@@ -189,7 +189,7 @@ export function createCompletion(ctx: Ctx) {
     if (!BUSY_STATUSES.has(live.status)) {
       throw new Error(`${threadId} is ${live.status}; nothing to stop.${row.role === "worker" ? ` Replace it with ${ctx.replacesCall(row)}.` : ""}`);
     }
-    await bb.sdk.threads.stop({ threadId });
+    await ctx.host.threads.stop(threadId);
     store.markStopped(threadId, clip(`Stopped by Chief${reason ? `: ${reason}` : "."}`, 4_000), ctx.rerouteSteps(row));
     ctx.observe.event("stopped", row, reason);
     return store.get(threadId)!;

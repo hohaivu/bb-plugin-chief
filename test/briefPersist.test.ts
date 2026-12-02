@@ -290,7 +290,7 @@ describe("managedSpawn launch", () => {
     const persistBrief = vi.fn(() => { order.push("persistBrief"); return new Promise<void>(() => undefined); });
     const spawn = { id: "thr_new", status: "running" };
     const { launch } = createManagedSpawn({
-      bb: { sdk: { threads: { spawn: async () => spawn } } } as never,
+      host: { threads: { spawn: async () => spawn } } as never,
       db: {} as never,
       spawnExecution: async () => ({}),
       ensureSection: async () => "sec_1",

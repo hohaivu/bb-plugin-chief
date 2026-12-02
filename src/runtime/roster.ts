@@ -117,19 +117,16 @@ export function createRoster(ctx: Ctx) {
     let target = store.get(threadId);
     if (!target) {
       try {
-        const live = await bb.sdk.threads.get({ threadId });
+        const live = await ctx.host.threads.get(threadId);
         const chief = store.get(chiefThreadId);
         if (
           live.deletedAt === null && live.archivedAt === null &&
           live.parentThreadId === chiefThreadId && chief && live.projectId === chief.project_id
         ) {
-          // Only adopt threads this plugin itself spawned (pluginMetadata seeded at
-          // spawn time, trusted only once originPluginId proves it — see the report intake's
-          // identical check) — otherwise a sub-thread the user created under Chief in
-          // the BB UI gets silently relocated into the Chief section as a "worker".
-          const seeded = live.originPluginId === bb.pluginId
-            ? spawnMetadataSchema.safeParse(await bb.sdk.threads.getPluginMetadata({ threadId }).catch(() => null))
-            : undefined;
+          // Only adopt threads this plugin itself spawned (host.threads.metadata in src/host/bb.ts returns null for any
+          // other thread) — otherwise a sub-thread the user created under Chief in the BB UI gets silently relocated
+          // into the Chief section as a "worker".
+          const seeded = spawnMetadataSchema.safeParse(await ctx.host.threads.metadata(live).catch(() => null));
           if (seeded?.success && seeded.data.role !== "chief" && seeded.data.chiefThreadId === chiefThreadId) {
             if (!store.get(threadId)) store.insert({
               threadId: live.id,

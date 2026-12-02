@@ -1,8 +1,8 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { ChiefHost, HostSpawnEnvironment, HostSpawnInput, HostThread } from "../host/port";
 import type { ModelSelection } from "../types";
 import type { ModelRole } from "../core/roles";
 
-type SpawnInput = Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0];
 type Execution = Partial<ModelSelection>;
 
 /** What launch itself reads of a row; the server's insertThread input satisfies it. */
@@ -20,7 +20,7 @@ interface InsertBase {
 }
 
 /** A fresh managed worktree on the named branch, else on the project default. */
-export function worktreeEnvironment(hostId: string, branch?: string | null): SpawnInput["environment"] {
+export function worktreeEnvironment(hostId: string, branch?: string | null): HostSpawnEnvironment {
   return { type: "host", hostId, workspace: { type: "managed-worktree", baseBranch: branch ? { kind: "named", name: branch } : { kind: "default" } } };
 }
 
@@ -39,19 +39,19 @@ export interface ManagedSpawn<Input extends InsertBase> {
   launch(
     prepared: Prepared,
     spawn: {
-      projectId: string; environment: SpawnInput["environment"]; title: string; prompt: string;
-      extra?: Pick<SpawnInput, "permissionMode">;
+      projectId: string; environment: HostSpawnEnvironment; title: string; prompt: string;
+      extra?: Pick<HostSpawnInput, "permissionMode">;
       onSpawnError?: (error: unknown) => Error;
     },
     row: Omit<Input, "threadId" | "projectId" | "parentThreadId" | "title" | "state" | "status">,
     inTransaction?: (threadId: string) => void,
-  ): Promise<Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["spawn"]>>>;
+  ): Promise<HostThread>;
 }
 
 /** One module owns starting a managed thread: model pick (cooldown-checked), Chief section, rules warm-up, spawn,
  * row insert, brief file — in that order. Callers pass only what differs and build their own prompt between prepare and launch. */
 export function createManagedSpawn<Input extends InsertBase>(deps: {
-  bb: BbPluginApi;
+  host: ChiefHost;
   db: ReturnType<BbPluginApi["storage"]["database"]>;
   spawnExecution: (role: ModelRole, hostId: string | null, projectId: string) => Promise<Execution>;
   ensureSection: () => Promise<string>;
@@ -61,7 +61,7 @@ export function createManagedSpawn<Input extends InsertBase>(deps: {
   persistBrief: (threadId: string, projectId: string, prompt: string) => Promise<void>;
   syncBranch: (projectId: string, branch: string) => Promise<void>;
 }): ManagedSpawn<Input> {
-  const { bb, db, spawnExecution, ensureSection, readRules, lifecycleOwner, insertThread, persistBrief, syncBranch } = deps;
+  const { host, db, spawnExecution, ensureSection, readRules, lifecycleOwner, insertThread, persistBrief, syncBranch } = deps;
 
   async function prepare(projectId: string, pick: { role: ModelRole; hostId: string | null }) {
     const execution = await spawnExecution(pick.role, pick.hostId, projectId);
@@ -83,7 +83,7 @@ export function createManagedSpawn<Input extends InsertBase>(deps: {
     if (environment?.type === "host" && environment.workspace?.type === "managed-worktree" && environment.workspace.baseBranch.kind === "named") {
       await syncBranch(projectId, environment.workspace.baseBranch.name);
     }
-    const spawnThread = async () => bb.sdk.threads.spawn({
+    const spawnThread = async () => host.threads.spawn({
       projectId,
       environment,
       sectionId: prepared.sectionId,
@@ -96,9 +96,9 @@ export function createManagedSpawn<Input extends InsertBase>(deps: {
       // Chief's own report alert replaces BB's completed notice; failures and needs-attention still come from BB. Set after the spreads so no caller can override it.
       parentNotifications: "stuck",
       prompt,
-      pluginMetadata: { role: row.role, chiefThreadId, ...(row.kind ? { kind: row.kind } : {}), ...(row.planThreadId ? { planThreadId: row.planThreadId } : {}) },
+      metadata: { role: row.role, chiefThreadId, ...(row.kind ? { kind: row.kind } : {}), ...(row.planThreadId ? { planThreadId: row.planThreadId } : {}) },
     });
-    let thread: Awaited<ReturnType<typeof spawnThread>>;
+    let thread: HostThread;
     try {
       thread = await spawnThread();
     } catch (error) {

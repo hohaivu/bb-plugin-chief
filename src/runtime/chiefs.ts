@@ -42,7 +42,7 @@ export function createChiefs(ctx: Ctx) {
     abandoned();
     const execution = await ctx.execution("chief", hostId);
     abandoned();
-    const thread = await bb.sdk.threads.spawn({
+    const thread = await ctx.host.threads.spawn({
       projectId: target,
       environment: { type: "project-default" },
       sectionId,
@@ -51,7 +51,7 @@ export function createChiefs(ctx: Ctx) {
       ...execution,
       ...(permissionMode ? { permissionMode } : {}),
       prompt,
-      pluginMetadata: { role: "chief" },
+      metadata: { role: "chief" },
     });
     const replaced = previous && previous.thread_id !== thread.id ? previous : undefined;
     const row = {
@@ -196,7 +196,7 @@ export function createChiefs(ctx: Ctx) {
     }
   }
 
-  const managedSpawn = createManagedSpawn({ bb, db, spawnExecution: ctx.spawnExecution, ensureSection: ctx.ensureSection, readRules: ctx.readRules, lifecycleOwner: ctx.lifecycleOwner, insertThread: store.insert, persistBrief: (...a) => ctx.persistBrief(...a), syncBranch: (...a) => ctx.syncTaskBranch(...a) });
+  const managedSpawn = createManagedSpawn({ host: ctx.host, db, spawnExecution: ctx.spawnExecution, ensureSection: ctx.ensureSection, readRules: ctx.readRules, lifecycleOwner: ctx.lifecycleOwner, insertThread: store.insert, persistBrief: (...a) => ctx.persistBrief(...a), syncBranch: (...a) => ctx.syncTaskBranch(...a) });
   return { adoptPendingHandovers, createChief, ensureChief, replaceChief, handOver, handoffSection, managedSpawn, unpinPendingTab };
 }
 

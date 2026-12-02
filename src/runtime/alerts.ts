@@ -155,11 +155,9 @@ export function createAlerts(ctx: Ctx) {
       // Counted before the send: a crash after it leaves attempts > 0, so the retry checks for the marker.
       db.prepare(`UPDATE alert_outbox SET attempts=attempts+1, last_attempt_at=?, uncertain=0 WHERE dedupe_key=?`).run(Date.now(), key);
       try {
-        await bounded(() => bb.sdk.threads.send({
-          threadId: alert.target_thread_id,
-          ...(alert.source_thread_id !== alert.target_thread_id ? { senderThreadId: alert.source_thread_id } : {}),
+        await bounded(() => ctx.host.threads.send(alert.target_thread_id, clip(alert.message), {
           mode: "queue-if-active",
-          input: [{ type: "text", text: clip(alert.message), mentions: [] }],
+          ...(alert.source_thread_id !== alert.target_thread_id ? { senderThreadId: alert.source_thread_id } : {}),
         }), ALERT_CALL_MS, signal);
         db.prepare(`UPDATE alert_outbox SET delivered_at=?, last_error=NULL WHERE dedupe_key=?`).run(Date.now(), key);
         return true;

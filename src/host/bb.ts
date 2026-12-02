@@ -1,7 +1,7 @@
 // The bb adapter: each ChiefHost member is one bb.sdk call, its result copied field by field. Timeouts and catches stay at the call sites.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { ModelSelection } from "../types";
-import type { ChiefHost, HostCommands } from "./port";
+import type { ChiefHost, HostCommands, HostThread } from "./port";
 
 /** The `bb thread spawn` model flags for a helper on `execution`: one segment when a provider and a model are pinned, else none. */
 export function modelFlags(execution: Partial<ModelSelection>): string[] {
@@ -41,16 +41,23 @@ export const bbCommands: HostCommands = {
 
 export function createBbHost(bb: BbPluginApi): ChiefHost {
   // Read bb.sdk per call, never cached: a disposed plugin generation's handle must refuse its calls.
+  const toThread = (t: Awaited<ReturnType<typeof bb.sdk.threads.get>>): HostThread => ({
+    id: t.id, status: t.status, projectId: t.projectId, parentThreadId: t.parentThreadId, title: t.title, titleFallback: t.titleFallback,
+    environmentId: t.environmentId, deletedAt: t.deletedAt, archivedAt: t.archivedAt, pinnedAt: t.pinnedAt, sectionId: t.sectionId,
+    visibility: t.visibility, providerId: t.providerId,
+    // pluginMetadata is writable by any API client, another plugin or the thread's own agent: only our own spawn proves it.
+    createdByChief: t.originPluginId === bb.pluginId,
+  });
   return {
     threads: {
-      get: async (threadId) => {
-        const t = await bb.sdk.threads.get({ threadId });
-        return {
-          id: t.id, status: t.status, projectId: t.projectId, parentThreadId: t.parentThreadId, title: t.title, titleFallback: t.titleFallback,
-          environmentId: t.environmentId, deletedAt: t.deletedAt, archivedAt: t.archivedAt, pinnedAt: t.pinnedAt, sectionId: t.sectionId,
-          visibility: t.visibility, providerId: t.providerId,
-        };
+      get: async (threadId) => toThread(await bb.sdk.threads.get({ threadId })),
+      spawn: async ({ metadata, ...rest }) => toThread(await bb.sdk.threads.spawn({ ...rest, pluginMetadata: metadata })),
+      send: async (threadId, text, { mode, senderThreadId }) => {
+        await bb.sdk.threads.send({ threadId, ...(senderThreadId !== undefined ? { senderThreadId } : {}), mode, input: [{ type: "text", text, mentions: [] }] });
       },
+      stop: async (threadId) => { await bb.sdk.threads.stop({ threadId }); },
+      archive: async (threadId) => ({ archivedThreadIds: (await bb.sdk.threads.archive({ threadId })).archivedThreadIds }),
+      metadata: async (thread) => (thread.createdByChief ? bb.sdk.threads.getPluginMetadata({ threadId: thread.id }) : null),
       list: async (query) => (await bb.sdk.threads.list(query)).map((t) => ({ id: t.id, archivedAt: t.archivedAt, deletedAt: t.deletedAt })),
       childSummary: async (threadId) => ({ unarchivedDescendantCount: (await bb.sdk.threads.childSummary({ threadId })).unarchivedDescendantCount }),
       output: async (threadId) => (await bb.sdk.threads.output({ threadId })).output,
