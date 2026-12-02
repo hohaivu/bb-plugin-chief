@@ -44,7 +44,7 @@ The work list is the one place where a Chief reads what is pending: the Pending 
 ### Tab pin (`pinPendingTab`, `spawnChief`)
 
 - `spawnChief` calls `pinPendingTab(thread.id)` without awaiting it, after it inserts the Chief row.
-- `pinPendingTab` reads the tabs of the thread with `bb.sdk.threads.tabs.get`.
+- `pinPendingTab` reads the tabs of the thread with `ctx.host.extras.tabs.get`. The BB adapter calls `bb.sdk.threads.tabs.get`.
   If a `plugin-panel` tab of this plugin with `actionId` `pending` exists, it does nothing.
   Otherwise it appends that tab with `tabs.update` and `expectedRevision`.
 - The tab id must equal the id that the host builds, so that opening the action finds the tab.

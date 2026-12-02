@@ -258,6 +258,9 @@ The epic rules set the content of the slices. They require vertical thin slices,
 
 - `architect/contract.md`, `architect/default-model.md` and `architect/epic-mode.md` are required files. The plugin does not load when one is missing. Reason: an Architect without its working contract cannot start.
 - `architectBrief` fills `contract.md` on each call, and `epic-mode.md` only in epic mode. Reason: code picks the text by mode and pin.
+- `architectBrief` takes `commands` (`HostCommands`). It renders the helper spawn line from `commands.spawnHelper`. Reason: host command lines come from `ctx.host.commands`.
+- `architectBrief` fills the `{{storageDir}}` placeholder of the epic rules with the offered `storageDir` value. Reason: the rules file names the thread storage path, and the host supplies it.
+- `loadEpicRules` returns the raw file text. Reason: the fill belongs to `architectBrief`, which holds the commands.
 
 ### parseEpic
 

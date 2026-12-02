@@ -26,8 +26,8 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 | --- | --- | --- |
 | `loadLenses()` | `src/review/lenses.ts` | Returns the lenses whose rules file is readable, in fixed order. |
 | `helperPrompt(reviewerPrompt, context, lens)` | `src/review/lenses.ts` | Returns the content of one helper file. Its header comes from `src/prompts/review/helper-header.md`. |
-| `lensSection(lenses, dir, execution)` | `src/review/lenses.ts` | Returns the prompt lines under `## Review helpers`. Its text comes from `src/prompts/review/helper-rules.md`. Code fills the lens names and the spawn commands. |
-| `modelFlags(execution)` | `src/research/managedSpawn.ts` | Returns the `--provider` and `--model` flags of a model pick. |
+| `lensSection(lenses, dir, execution, cmd)` | `src/review/lenses.ts` | Returns the prompt lines under `## Review helpers`. Its text comes from `src/prompts/review/helper-rules.md`. Code fills the lens names and the spawn lines from `cmd.spawnHelper`. |
+| `modelFlags(execution)` | `src/host/bb.ts` | Returns the `--provider` and `--model` flags of a model pick. |
 | `reviewContext(input)` | `src/review/reviewStart.ts` | Returns the context text. It is a pure function. |
 | `computeImpactSlice` | `src/review/impactSlice.ts` | Returns the impact slice, the changed paths (`changed`) and the docs history (`docsHistory`). |
 | `reviewParams` | `src/tools/review.ts` | Defines the `chief_review` inputs, `focus` and `acceptedGaps` included. |
@@ -194,7 +194,7 @@ Each rules file `src/prompts/lenses/<id>.md` has three headings: Scope, Check an
 
 1. The reviewer fetches every pinned commit and base ref that the review names. It checks out the pinned head and reads the diff. Reason: helpers skip the brief's fetch and checkout steps, so the reviewer makes every ref available first.
 2. The reviewer picks lenses by the rules above.
-3. The reviewer spawns one helper for each picked lens, titled `Review helper: <Lens>`. The spawn uses `--parent-notifications off`, the reviewer as lifecycle owner, and the reviewer's model pick (`modelFlags(prepared.execution)`). A spawn that fails or returns no id fails that lens.
+3. The reviewer spawns one helper for each picked lens, titled `Review helper: <Lens>`. The spawn line comes from `ReviewHost.commands.spawnHelper`. It uses `--parent-notifications off`, the reviewer as lifecycle owner, and the reviewer's model pick (`modelFlags(prepared.execution)` from `src/host/bb.ts`). A spawn that fails or returns no id fails that lens.
 4. The reviewer does its own general review while the helpers run. After the first spawn, it runs no git command that changes the checkout (fetch, checkout or reset) until every helper is idle, in `error` or confirmed stopped. Reason: the helpers share the checkout.
 5. The reviewer waits for each helper with `bb thread wait <id> --status idle --timeout 540s`. It reads `.thread.status` from `bb thread show <id> --json`. A status of `error` fails that lens, and that helper needs no stop. Any other status that is not idle gets one more wait and one more check. A helper that is still neither idle nor `error` gets `bb thread stop <id>`, then a status check. The stop is confirmed when the status is idle or `error`. When the first check after the stop is not confirmed, the reviewer waits 10 s and checks once more.
 6. The reviewer reads the last fenced `json` block of each helper result with `bb thread output <id>`. The block is valid only when it meets the finding limits of [Finding limits](#finding-limits), measured after trimming, as report intake checks them:
