@@ -4,7 +4,7 @@ import { modelFlags, worktreeEnvironment, type ManagedSpawn } from "../research/
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
-import { prompt, readPrompt } from "../prompts";
+import { fill, prompt, readPrompt, template } from "../prompts";
 
 export { modelSelectionSchema, type ModelSelection } from "../types";
 
@@ -28,6 +28,10 @@ export function loadEpicRules(): string | undefined {
 }
 
 const ARCHITECT_LINE = prompt("chief/architect-line.md");
+/** Read at load so a missing file stops the plugin from loading; filled per Architect. */
+const CONTRACT = template("architect/contract.md");
+const DEFAULT_MODEL = prompt("architect/default-model.md");
+const EPIC_MODE = template("architect/epic-mode.md");
 
 /** The one chief_architect instruction line: Chief's, while the switch is on. */
 export function architectLine(role: string, settings: ResearchSettings | null) {
@@ -54,12 +58,12 @@ export function architectBrief(input: {
   return [
     `You are the managed Architect for Chief thread ${chiefThreadId}. Report to that Chief.`,
     "", "## Ticket", "With no separate ticket, this is the ticket.", question,
-    "", prompt("architect/contract.md", {
+    "", fill(CONTRACT, {
       maxHelpers: String(RESEARCH_MAX_HELPERS), spawn, readOnly: READ_ONLY,
-      defaultModel: pinned ? "" : prompt("architect/default-model.md"),
+      defaultModel: pinned ? "" : DEFAULT_MODEL,
       docTitle: doc === "epic.md" ? "Epic" : "Design", doc, maxResultLength: String(maxResultLength),
-    }),
-    ...(epicRules === undefined ? [] : ["", prompt("architect/epic-mode.md", { maxResultLength: String(maxResultLength) }), "", epicRules.trim()]),
+    }, "architect/contract.md"),
+    ...(epicRules === undefined ? [] : ["", fill(EPIC_MODE, { maxResultLength: String(maxResultLength) }, "architect/epic-mode.md"), "", epicRules.trim()]),
   ].join("\n");
 }
 

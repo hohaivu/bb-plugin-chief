@@ -2,27 +2,28 @@ import { architectLine } from "../architect/architect";
 import { type ModelRole, modelRoleSchema, workerKindSchema } from "../core/roles";
 import { rpcContract } from "../rpcContract";
 import { clip } from "../core/text";
-import { fill, template } from "../prompts";
+import { fill, prompt, template } from "../prompts";
 import { spawnMetadataSchema } from "../tools/shapes";
 import { BUILT_IN_RULES } from "./prompts";
 import { chiefProcedure, roleRules } from "../core/roleRules";
 import type { Ctx } from "./context";
 
 /** Sent to Chief on every turn, in the order identity, tool line, roster, wait, planner, research, core rules, Chief procedure, project rules (chief.md or BUILT_IN_RULES), lessons, so an override cannot push them past the SDK's 32768-char cut (PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS). The single statement of each rule; other prompts point here. */
-/** A Chief prompt file, read once at load; the ones with placeholders are filled at call time. */
-const chief = (name: string) => template(`chief/${name}.md`);
-const CORE_RULES = chief("core-rules");
+/** Chief prompt files, read once at load: a static block or fragment with prompt() so a stray placeholder fails, a template filled at call time with template(). */
+const chief = (name: string) => prompt(`chief/${name}.md`);
+const chiefTemplate = (name: string) => template(`chief/${name}.md`);
+const CORE_RULES = chiefTemplate("core-rules");
 const DESIGN_SKIP = chief("core-rules-design-skip");
 const chiefCoreRules = (child: string, research: boolean) => fill(CORE_RULES, { child, designSkip: research ? DESIGN_SKIP : "" }, "chief/core-rules.md");
 
 /** Planning is on by default: the plugin persists the planner's wave schedule and
  * names the exact next call, so Chief relays it without reading the plan itself. */
-const PLANNER = chief("planner");
+const PLANNER = chiefTemplate("planner");
 const ARCHITECT_ORDER = chief("planner-architect-order");
 const PLANNER_CHIEF_INSTRUCTIONS = (research: boolean) => fill(PLANNER, { order: research ? ARCHITECT_ORDER : "chief_plan" }, "chief/planner.md");
 
 /** Chief-only cue for when to reach for chief_architect; sent while research is on. */
-const RESEARCH = chief("research");
+const RESEARCH = chiefTemplate("research");
 const PARTIAL_PLANNING = chief("research-partial-planning");
 const PARTIAL_NO_PLANNING = chief("research-partial-no-planning");
 const researchChiefInstructions = (planning: boolean) =>
@@ -41,13 +42,13 @@ const COORDINATOR_TOOLS = ["chief_roster", "chief_spawn", "chief_attach"];
 /** A Coordinator's whole rule set, in place of the Chief rules: those tell a Chief to continue and complete managed work. */
 const COORDINATOR_INSTRUCTIONS = chief("coordinator");
 
-const IDENTITY_CHIEF = chief("identity-chief");
-const IDENTITY_COORDINATOR = chief("identity-coordinator");
-const COORDINATOR_SUPERVISES = chief("coordinator-supervises");
+const IDENTITY_CHIEF = chiefTemplate("identity-chief");
+const IDENTITY_COORDINATOR = chiefTemplate("identity-coordinator");
+const COORDINATOR_SUPERVISES = chiefTemplate("coordinator-supervises");
 const MANAGED_HEADER = template("roles/header.md");
 
 /** Claude Code defers MCP tools until ToolSearch loads them; an agent that calls one first guesses its arguments and is refused. Chief and managed threads share it. */
-const TOOL_SCHEMA = chief("tool-schema");
+const TOOL_SCHEMA = chiefTemplate("tool-schema");
 const toolSchemaLine = (tools: string[]) => fill(TOOL_SCHEMA, { tools: tools.map((name) => `mcp__bb-bridge__${name}`).join(",") }, "chief/tool-schema.md");
 
 export function registerHost(ctx: Ctx) {

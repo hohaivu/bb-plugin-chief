@@ -1,7 +1,14 @@
 import { REVIEW_ONLY } from "../core/roles";
 import { recordedLines } from "../core/text";
 import { isWriter } from "../plan/waveSchedule";
-import { prompt } from "../prompts";
+import { fill, prompt, template } from "../prompts";
+
+/** Read at load so a missing file stops the plugin from loading; the templates are filled per review. */
+const REVIEWER_RULES = template("review/reviewer-rules.md");
+const NATIVE_DESIGN = template("review/native-design.md");
+const RESHAPE_NIT = prompt("review/native-design-reshape-nit.md");
+const RESHAPE_JUDGE = prompt("review/native-design-reshape-judge.md");
+const CONTEXT_FILE = prompt("review/reviewer-context-file.md");
 
 
 /** Shared reviewer prompt: REVIEW_ONLY and the chief_report/verdict contract are
@@ -25,15 +32,11 @@ export function reviewerPrompt(opts: {
 }) {
   const { feature = true, reshape = false } = opts;
   return [
-    // The file ends on the context-file line; with it dropped, drop the newline before it too.
-    prompt("review/reviewer-rules.md", {
+    fill(REVIEWER_RULES, {
       reviewOnly: REVIEW_ONLY,
-      nativeDesign: feature ? prompt("review/native-design.md", {
-        reshapeNit: reshape ? prompt("review/native-design-reshape-nit.md") : "",
-        reshapeJudge: reshape ? prompt("review/native-design-reshape-judge.md") : "",
-      }) : "",
-      contextFile: opts.contextFile ? prompt("review/reviewer-context-file.md") : "",
-    }).replace(/\n$/, ""),
+      nativeDesign: feature ? fill(NATIVE_DESIGN, { reshapeNit: reshape ? RESHAPE_NIT : "", reshapeJudge: reshape ? RESHAPE_JUDGE : "" }, "review/native-design.md") : "",
+      contextFile: opts.contextFile ? CONTEXT_FILE : "",
+    }, "review/reviewer-rules.md"),
     "## This review",
     opts.subject,
     `Report your findings to ${opts.chiefThreadId ? `Chief thread ${opts.chiefThreadId}` : "Chief"} with chief_report, state ready, and a verdict.`,

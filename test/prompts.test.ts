@@ -18,11 +18,15 @@ test("every prompt file has text", () => {
 test("fill is strict in both directions and names the file", () => {
   expect(() => fill("a {{x}}", {}, "f.md")).toThrow(/f\.md.*x/);
   expect(() => fill("a", { x: "1" }, "f.md")).toThrow(/f\.md.*x/);
+  expect(() => fill("{{constructor}}", {}, "f.md")).toThrow(/f\.md.*constructor/);
 });
 
 test("fill drops a whole-line empty placeholder and keeps an inline empty one", () => {
   expect(fill("a\n{{x}}\nb", { x: "" }, "f.md")).toBe("a\nb");
   expect(fill("a {{x}} b", { x: "" }, "f.md")).toBe("a  b");
+  expect(fill("a\n{{x}}", { x: "" }, "f.md")).toBe("a");
+  expect(fill("{{x}}\nb", { x: "" }, "f.md")).toBe("b");
+  expect(fill("a\n\n{{x}}\nb", { x: "" }, "f.md")).toBe("a\n\nb");
 });
 
 test("fill inserts values literally", () => {

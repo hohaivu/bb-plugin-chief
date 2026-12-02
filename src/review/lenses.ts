@@ -1,8 +1,13 @@
-import { prompt, readPrompt } from "../prompts";
+import { fill, prompt, readPrompt, template } from "../prompts";
 import { modelFlags } from "../research/managedSpawn";
 import { FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../reportLimits";
 import type { ModelSelection } from "../types";
 
+
+/** Read at load so a missing file stops the plugin from loading; filled per review. */
+const HELPER_HEADER = template("review/helper-header.md");
+const HELPER_CONTEXT = prompt("review/helper-context.md");
+const HELPER_RULES = template("review/helper-rules.md");
 /** The review lenses a gate reviewer can offer to helpers, in fixed order. Their rules are `src/prompts/lenses/<id>.md`. */
 export const LENSES = [
   { id: "ux", name: "UX" },
@@ -23,7 +28,7 @@ export function loadLenses(): Lens[] {
 
 /** The content of `review-helper-<id>.md`: a header, the reviewer prompt byte for byte, the lens rules, and the context under `## review-context.md`. */
 export function helperPrompt(reviewerPrompt: string, context: string | null, lens: { name: string; text: string }): string {
-  const header = prompt("review/helper-header.md", { lens: lens.name, context: context !== null ? prompt("review/helper-context.md") : "" });
+  const header = fill(HELPER_HEADER, { lens: lens.name, context: context !== null ? HELPER_CONTEXT : "" }, "review/helper-header.md");
   return [header, "", reviewerPrompt, "", `## Lens: ${lens.name}`, lens.text, ...(context !== null ? ["", "## review-context.md", context] : [])].join("\n");
 }
 
@@ -34,9 +39,9 @@ export function lensSection(lenses: { id: string; name: string }[], dir: string,
     ...modelFlags(execution),
     `--parent-notifications off --title "Review helper: ${lens.name}" --prompt-file "${dir}/review-helper-${lens.id}.md" --json`,
   ].join(" ");
-  return prompt("review/helper-rules.md", {
+  return fill(HELPER_RULES, {
     lenses: lenses.map((lens) => lens.name).join(", "),
     spawnCommands: lenses.map(spawn).join("\n"),
     maxFindings: String(MAX_FINDINGS), fileMax: String(FINDING_FILE_MAX), messageMax: String(FINDING_MESSAGE_MAX), fixMax: String(FINDING_FIX_MAX),
-  }).split("\n");
+  }, "review/helper-rules.md").split("\n");
 }

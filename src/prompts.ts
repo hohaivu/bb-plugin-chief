@@ -22,10 +22,11 @@ export const prompt = (name: string, values: Record<string, string> = {}) => fil
 export function fill(text: string, values: Record<string, string>, name: string): string {
   const re = /\{\{([A-Za-z0-9_]+)\}\}/g;
   const used = new Set(Array.from(text.matchAll(re), (m) => m[1]));
-  for (const key of used) if (!(key in values)) throw new Error(`Chief prompt file ${name} uses {{${key}}} but no value was given.`);
+  for (const key of used) if (!Object.hasOwn(values, key)) throw new Error(`Chief prompt file ${name} uses {{${key}}} but no value was given.`);
   for (const key of Object.keys(values)) if (!used.has(key)) throw new Error(`Chief prompt file ${name} does not use the value ${key}.`);
   for (const [key, value] of Object.entries(values)) {
-    if (value === "") text = text.replace(new RegExp(`^\\{\\{${key}\\}\\}(\\n|$)`, "gm"), "");
+    // A dropped line takes one adjoining newline with it: the one before, or after when it is the first line.
+    if (value === "") text = text.replace(new RegExp(`\\n\\{\\{${key}\\}\\}(?=\\n|$)|^\\{\\{${key}\\}\\}(\\n|$)`, "g"), "");
   }
   return text.replace(re, (_, key: string) => values[key]);
 }
