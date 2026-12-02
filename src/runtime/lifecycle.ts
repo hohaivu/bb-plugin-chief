@@ -22,13 +22,9 @@ export function createLifecycle(ctx: Ctx) {
     // because insertThread only runs after threads.spawn resolves; a report can
     // land in that same gap for a brand-new thread. Recover the same seed here
     // instead of throwing, so exposing the tool and executing it close together.
-    // pluginMetadata is writable by any API client, another plugin, or the
-    // thread's own agent, so only trust it once originPluginId proves this
-    // thread was actually created by our own spawn call.
-    const live = await bb.sdk.threads.get({ threadId }).catch(() => null);
-    const seeded = live?.originPluginId === bb.pluginId
-      ? spawnMetadataSchema.safeParse(await bb.sdk.threads.getPluginMetadata({ threadId }).catch(() => null))
-      : undefined;
+    // Only this plugin's own spawns are trusted: host.threads.metadata (src/host/bb.ts) returns null for any other thread.
+    const live = await ctx.host.threads.get(threadId).catch(() => null);
+    const seeded = live ? spawnMetadataSchema.safeParse(await ctx.host.threads.metadata(live).catch(() => null)) : undefined;
     if (!seeded?.success) return {};
     return {
       pending: {

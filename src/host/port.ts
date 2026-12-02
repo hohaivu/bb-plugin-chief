@@ -17,6 +17,31 @@ export interface HostThread {
   sectionId: string | null;
   visibility: "hidden" | "visible";
   providerId: string;
+  /** True when this plugin spawned the thread: the adapter's trust check for `threads.metadata`. */
+  createdByChief: boolean;
+}
+
+/** The three environment shapes Chief spawns into. */
+export type HostSpawnEnvironment =
+  | { type: "project-default" }
+  | { type: "reuse"; environmentId: string }
+  | { type: "host"; hostId: string; workspace: { type: "managed-worktree"; baseBranch: { kind: "named"; name: string } | { kind: "default" } } };
+
+export interface HostSpawnInput {
+  projectId: string;
+  environment: HostSpawnEnvironment;
+  sectionId?: string;
+  parentThreadId?: string;
+  visibility?: "hidden" | "visible";
+  title: string;
+  providerId?: string;
+  model?: string;
+  reasoningLevel?: string;
+  permissionMode?: PermissionMode;
+  lifecycleOwnerThreadId?: string;
+  parentNotifications?: "stuck" | "off";
+  prompt: string;
+  metadata?: Record<string, string | null>;
 }
 
 /** One row of a thread list: what the cleanup closure check reads. */
@@ -117,6 +142,13 @@ export interface ChiefHost {
     output(id: string): Promise<string | null>;
     queued(id: string): Promise<HostQueuedMessage[]>;
     defaults(id: string): Promise<HostThreadDefaults | null>;
+    spawn(input: HostSpawnInput): Promise<HostThread>;
+    send(id: string, text: string, opts: { mode: "steer-if-active" | "queue-if-active"; senderThreadId?: string }): Promise<void>;
+    stop(id: string): Promise<void>;
+    /** Returns every thread the host archived with it. */
+    archive(id: string): Promise<{ archivedThreadIds: string[] }>;
+    /** The spawn metadata, or null when this plugin did not create the thread. */
+    metadata(thread: HostThread): Promise<unknown | null>;
   };
   projects: {
     get(id: string): Promise<HostProject>;

@@ -4,7 +4,7 @@ import { createManagedSpawn, worktreeEnvironment } from "../src/research/managed
 function setup(syncBranch: (projectId: string, branch: string) => Promise<void>) {
   const order: string[] = [];
   const { launch } = createManagedSpawn({
-    bb: { sdk: { threads: { spawn: async () => { order.push("spawn"); return { id: "thr_new", status: "running" }; } } } } as never,
+    host: { threads: { spawn: async () => { order.push("spawn"); return { id: "thr_new", status: "running" }; } } } as never,
     db: {} as never,
     spawnExecution: async () => ({}),
     ensureSection: async () => "sec_1",
