@@ -7,6 +7,7 @@ import { clip } from "../core/text";
 import { type ManagedRow } from "../types";
 import { bounded } from "../runtime/exec";
 import type { Ctx } from "../runtime/context";
+import type { HostEvent } from "../host/port";
 import { agyDbPath, failedStatus, readAgySteps, RECENT_STEPS } from "./agyHistory";
 import { normalize, scrub } from "./scrub";
 
@@ -90,17 +91,16 @@ const chiefEvents: Adapter = async (env) => {
 };
 
 const THREAD_EVENT_TYPES = ["provider/error", "system/error", "provider/warning", "system/provider-turn-watchdog", "thread/compacted"] as const;
-export type LooseEvent = { type: string; seq: number | string; createdAt: number; data: Record<string, any> };
 
 export const EVENT_PAGE = 100;
 /** The one way the report reads a thread's events: a single bounded events.list call. */
 export const listEvents = (host: Ctx["host"], threadId: string, types: readonly string[], query: Record<string, string> = {}) =>
-  bounded(() => host.threads.events(threadId, { types: [...types], ...query }), 15_000) as Promise<LooseEvent[]>;
+  bounded(() => host.threads.events(threadId, { types: [...types], ...query }), 15_000);
 
 /** Newest first: the events in [since, until), at most `max`, scanning at most `pages` pages and stopping at the first event before `since`. Throws when a call fails. */
 export async function recentEvents(host: Ctx["host"], threadId: string, types: readonly string[], window: { since: number; until?: number; max?: number; pages?: number }) {
   const { since, until = Infinity, max = Infinity, pages = Infinity } = window;
-  const found: LooseEvent[] = [];
+  const found: HostEvent[] = [];
   let beforeSeq: string | undefined;
   for (let page = 0; page < pages && found.length < max; page++) {
     const batch = await listEvents(host, threadId, types, { order: "desc", limit: String(EVENT_PAGE), ...(beforeSeq ? { beforeSeq } : {}) });
