@@ -26,7 +26,7 @@ export function worktreeEnvironment(hostId: string, branch?: string | null): Hos
 
 interface Prepared {
   execution: Execution;
-  sectionId: string;
+  sectionId: string | undefined;
 }
 
 export interface ManagedSpawn<Input extends InsertBase> {
@@ -54,7 +54,7 @@ export function createManagedSpawn<Input extends InsertBase>(deps: {
   host: ChiefHost;
   db: ReturnType<BbPluginApi["storage"]["database"]>;
   spawnExecution: (role: ModelRole, hostId: string | null, projectId: string) => Promise<Execution>;
-  ensureSection: () => Promise<string>;
+  ensureSection: () => Promise<string | undefined>;
   readRules: (projectId: string) => Promise<unknown>;
   lifecycleOwner: (chiefThreadId: string | null) => Promise<{ lifecycleOwnerThreadId?: string }>;
   insertThread: (input: Input) => void;

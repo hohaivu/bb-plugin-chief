@@ -138,8 +138,8 @@ export function createAlerts(ctx: Ctx) {
           const matches = (part: { type: string; text?: string }) => part.type === "text" && !!part.text && (part.text.includes(marker) || part.text === text);
           const queued = await bounded(() => ctx.host.threads.queued(alert.target_thread_id), ALERT_CALL_MS, signal);
           const alreadySent = queued.some((message) => message.content.some(matches))
-            || (await bounded(() => bb.sdk.threads.events.list({
-              threadId: alert.target_thread_id, types: ["item/completed"], order: "desc", limit: "50",
+            || (await bounded(() => ctx.host.threads.events(alert.target_thread_id, {
+              types: ["item/completed"], order: "desc", limit: "50",
             }), ALERT_CALL_MS, signal)).some((event) => event.type === "item/completed" && event.data.item.type === "userMessage"
               && event.data.item.content.some(matches));
           if (alreadySent) {

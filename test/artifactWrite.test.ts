@@ -21,8 +21,8 @@ async function world(moveFails: (call: number) => Error | undefined = () => unde
   const calls: string[] = [];
   let moves = 0;
   const files = {
-    write: async ({ path, content }: { path: string; content: string }) => { calls.push(`write ${path}`); await mkdir(dirname(path), { recursive: true }); await writeFile(path, content); return {}; },
-    move: async ({ sourcePath, destinationPath }: { sourcePath: string; destinationPath: string }) => {
+    write: async (_hostId: string, path: string, content: string) => { calls.push(`write ${path}`); await mkdir(dirname(path), { recursive: true }); await writeFile(path, content); return {}; },
+    move: async (_hostId: string, sourcePath: string, destinationPath: string) => {
       calls.push(`move ${destinationPath}`);
       const injected = moveFails(++moves);
       if (injected) throw injected;
@@ -30,18 +30,20 @@ async function world(moveFails: (call: number) => Error | undefined = () => unde
       await rename(sourcePath, destinationPath);
       return {};
     },
-    remove: async ({ path }: { path: string }) => { calls.push(`remove ${path}`); await unlink(path); return {}; },
-    read: async ({ path }: { path: string }) => ({ content: await readFile(path, "utf8") }), // a missing path rejects, as on the host
+    remove: async (_hostId: string, path: string) => { calls.push(`remove ${path}`); await unlink(path); return {}; },
+    read: async (_hostId: string, path: string) => ({ content: await readFile(path, "utf8") }), // a missing path rejects, as on the host
   };
   // The BB data dir is the parent of the host's thread storage root.
   const hosts = extra.hosts?.(root) ?? { get: async () => (dataDirKnown ? { threadStorageRootPath: join(root, "thread-storage") } : {}) };
   const warnings: string[] = [];
   const storageCalls: string[] = [];
-  const bb = {
-    onDispose: () => undefined, log: { warn: (message: string) => warnings.push(message) },
-    sdk: { files, hosts, threads: { storageLocation: async () => { storageCalls.push("storageLocation"); return { hostId: "host_1", storageRootPath: extra.storage ?? root }; } } },
+  const bb = { onDispose: () => undefined, log: { warn: (message: string) => warnings.push(message) } };
+  const host = {
+    files,
+    machines: { dataDir: async (hostId: string) => { const r = (await hosts.get({ hostId })).threadStorageRootPath; return r ? dirname(r) : null; } },
+    threads: { storageDir: async () => { storageCalls.push("storageLocation"); return { hostId: "host_1", path: extra.storage ?? root }; } },
   };
-  const { writeStorageFile, publishHeavy, publishGuard, markGuarded, writeArtifact } = createArtifacts({ bb, db: extra.db ?? {}, state: { dataDirs: new Map() } } as never);
+  const { writeStorageFile, publishHeavy, publishGuard, markGuarded, writeArtifact } = createArtifacts({ bb, host, db: extra.db ?? {}, state: { dataDirs: new Map() } } as never);
   return { root, calls, warnings, storageCalls, publishHeavy, publishGuard, markGuarded, writeArtifact, write: (content: string) => writeStorageFile("thr_1", "out/file.md", content), path: join(root, "out/file.md") };
 }
 

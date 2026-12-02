@@ -1,6 +1,5 @@
 import { cleanupEligible, deleteSafeBranch, ownedBranch, taskPullRequests } from "../forge/cleanup";
 import { clip } from "../core/text";
-import { z } from "zod";
 import { bounded } from "./exec";
 import { BUSY_STATUSES } from "./constants";
 import { forgeEnv, prMerged } from "../forge/forge";
@@ -283,7 +282,9 @@ export function createCleanup(ctx: Ctx) {
         message: `Cleanup of ${label} kept its thread storage: ${fallback ? "Chief's artifacts for it were written there (the BB data dir was unknown)" : "it was created before Chief tracked that, so its artifacts may be there"}. Left in place: the storage. Clear it yourself once nothing there is needed: bb storage clear-thread --thread ${id} --yes.`,
       });
     }
-    await bounded(() => bb.sdk.plugins.callRpc({ pluginId: "bb--storage-retention", method: "clearThread", input: { threadId: id }, outputSchema: z.object({ ok: z.literal(true) }) }), CLEANUP_CALL_MS, signal);
+    const extras = ctx.host.extras;
+    if (!extras) return finish("storage kept"); // a host that cannot clear storage leaves it
+    await bounded(() => extras.clearStorage(id), CLEANUP_CALL_MS, signal);
     return finish("cleaned");
   }
   return { CLEANUP_READ_MS, observeCleanup };
