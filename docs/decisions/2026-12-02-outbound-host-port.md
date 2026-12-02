@@ -6,7 +6,7 @@ Chief called the BB SDK from many modules. A host change or an SDK rename would 
 
 ## Decision
 
-- Chief makes its outbound host calls through `ChiefHost` in `src/host/port.ts`. Only `src/host/bb.ts` calls the SDK, once #323 lands.
+- Chief makes its outbound host calls through `ChiefHost` in `src/host/port.ts`. Only `src/host/bb.ts` calls the SDK.
 - The inbound side and the plugin container stay on `ctx.bb`. Tool gating stays inbound.
 - Tool gating and storage stay out of the port.
 

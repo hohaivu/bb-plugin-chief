@@ -45,7 +45,7 @@ The work list is the one place where a Chief reads what is pending: the Pending 
 
 - `spawnChief` neither reads nor writes thread tabs.
 - Right after the plugin sets `pendingReady`, it calls `unpinPendingTab(threadId)` for each active Chief, without awaiting it. Reason: a tab that an earlier version pinned points to an action that no longer exists.
-- `unpinPendingTab` reads the tabs and their revision with `ctx.host.extras.tabs.get`. It skips the step when the host has no `extras`. Contingent on #323: this is the port path. The current SDK path is `bb.sdk.threads.tabs.get` in `src/runtime/chiefs.ts:142`, at the #324 head.
+- `unpinPendingTab` reads the tabs and their revision with `ctx.host.extras.tabs.get`. It skips the step when the host has no `extras`. The BB adapter makes the SDK call in `src/host/bb.ts:132`.
 - It removes only a `plugin-panel` tab of this plugin with `actionId` `pending`. The other tabs keep their order and content.
 - If no such tab exists, it makes no `tabs.update` call.
 - It calls `tabs.update` with the revision it read, as `expectedRevision`. Reason: not stated in the code.

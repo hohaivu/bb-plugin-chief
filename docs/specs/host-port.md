@@ -6,14 +6,14 @@ The host port lets Chief call the agent host through one interface. A second hos
 
 ## Dependency State
 
-This spec covers three stacked waves. At the #324 head (63f48a3), `ChiefHost` holds the read members and `commands`. The adapter calls `bb.sdk` only in those read members. Members and rules marked "Contingent on #322" land with PR #322. Members and rules marked "Contingent on #323" land with PR #323. Until they land, those parts describe the target, not the current code.
+This spec covers the port as it stands at the #324 head (d7cf6c8). The stack is #320, #322, #323, #321 and #324, in that order. At this head, `ChiefHost` holds every member listed below, and `src/host/bb.ts` is the only file that calls `bb.sdk`.
 
 ## Domain Terms
 
 - **Agent host**: the system that runs threads, stores their files and reports their state. In this plugin the agent host is BB.
 - **Port**: the interface that Chief calls, `ChiefHost` in `src/host/port.ts`. It holds types only.
 - **Adapter**: the code that implements the port for one host. `src/host/bb.ts` is the BB adapter.
-- **SDK**: the BB plugin SDK, read as `bb.sdk`. Contingent on #323, only the adapter calls it. Until then, other files call it too. See [Invariants](#invariants).
+- **SDK**: the BB plugin SDK, read as `bb.sdk`. Only the adapter calls it. See [Invariants](#invariants).
 - **Narrow type**: a type that holds only the fields Chief reads from a host result.
 - **Host command**: a shell command line that Chief writes into prompts, alerts or tool replies. Example: `bb thread tell <id>`.
 - **Inbound side**: the calls that the host makes into Chief. Examples: events, agent configuration, tool registration, RPC and CLI.
@@ -74,14 +74,14 @@ Reason: the code comment says the observed handle feeds Sentry for every module 
 
 | Group | Members | Used for |
 | --- | --- | --- |
-| `threads` | `get`, `list`, `childSummary`, `output`, `queued`, `defaults`. Contingent on #322: `spawn`, `send`, `stop`, `archive`, `metadata`. Contingent on #323: `events`, `storageDir`. | Thread reads and writes, thread events, and the thread storage location. |
+| `threads` | `get`, `list`, `childSummary`, `output`, `queued`, `defaults`, `spawn`, `send`, `stop`, `archive`, `metadata`, `events`, `storageDir`. | Thread reads and writes, thread events, and the thread storage location. |
 | `projects` | `get`, `defaults`, `readFile` | The project name, its defaults and its `chief.md`. |
 | `environments` | `get` | The state of an environment and its checkout. |
-| `machines` | `primaryId`, `list`. Contingent on #323: `dataDir`. | The primary machine, the machine list and the BB data folder. |
-| `files` (contingent on #323) | `read`, `write`, `move`, `remove` | Files on a named machine. |
-| `catalog` (contingent on #323) | `providers`, `models`, `usageLimits` | Providers, models and usage limits. |
+| `machines` | `primaryId`, `list`, `dataDir`. | The primary machine, the machine list and the BB data folder. |
+| `files` | `read`, `write`, `move`, `remove` | Files on a named machine. |
+| `catalog` | `providers`, `models`, `usageLimits` | Providers, models and usage limits. |
 | `commands` | `HostCommands` | The command lines for prompts, alerts and tool replies. See [Host commands](#host-commands). |
-| `extras` (optional, contingent on #323) | `sections`, `tabs`, `file`, `clearStorage` | Sections, pending tabs, thread filing and storage clearing. |
+| `extras` (optional) | `sections`, `tabs`, `file`, `clearStorage` | Sections, pending tabs, thread filing and storage clearing. |
 
 Rules for the groups:
 
@@ -89,9 +89,7 @@ Rules for the groups:
 - `threads.get` returns `HostThread`. Its `status` keeps the BB value. Reason: callers compare it with busy statuses.
 - `machines.dataDir(hostId)` returns `null` when the host gives no thread-storage root. Observe then shows its existing not-available text. Reason: not stated in the code.
 
-### Spawn metadata trust (contingent on #322)
-
-At the #324 head, `src/runtime/lifecycle.ts` and `src/runtime/roster.ts` still call `bb.sdk.threads.getPluginMetadata` directly.
+### Spawn metadata trust
 
 - `threads.metadata(thread)` returns spawn metadata only for a thread that this plugin created. Reason: a thread from another source must not grant a managed role.
 - For any other thread, it returns `null` and makes no host read. Reason: the check needs no read for a foreign thread.
@@ -100,7 +98,7 @@ At the #324 head, `src/runtime/lifecycle.ts` and `src/runtime/roster.ts` still c
 - `spawn` takes `metadata`, and BB stores it as `pluginMetadata`. Reason: the field name belongs to the host.
 - Inbound `configure` still checks `context.origin.pluginId` itself. Reason: not stated in the code.
 
-### Extras (contingent on #323)
+### Extras
 
 - `extras` is optional. The BB adapter always provides it.
 - Each caller skips its own step when `extras` is absent. The steps are the section, the tab unpin, the rename or filing, and the storage clear on cleanup. Cleanup keeps the storage when the clear is skipped. Reason: not stated in the code.
@@ -140,11 +138,11 @@ Rules for host commands:
 
 ## Invariants
 
-- Contingent on #323: `src/host/bb.ts` is the only file that calls `bb.sdk`. At the #324 head, other files still call it, for example `src/research/managedSpawn.ts:86`, `src/runtime/chiefs.ts:45` and `src/observe/sources.ts:101`. Reason: a new host or an SDK rename touches one adapter file.
-- Contingent on #323: `test/hostBoundary.test.ts` fails when another file under `src/`, `server.ts` or `app.tsx` contains `.sdk.` or `["sdk"]`. Reason: the package has no lint script, and the test runs in `npm test`.
+- `src/host/bb.ts` is the only file that calls `bb.sdk`. Reason: a new host or an SDK rename touches one adapter file.
+- `test/hostBoundary.test.ts` fails when another file under `src/`, `server.ts` or `app.tsx` contains `.sdk.` or `["sdk"]`. Reason: the package has no lint script, and the test runs in `npm test`.
 - Each SDK-backed adapter member makes one SDK call with the caller's arguments. The adapter adds no timeout and no catch. Reason: callers own their `bounded` wrappers and their failure messages.
   - `commands` makes no SDK call. Reason: its members return strings.
-  - Contingent on #322: `threads.metadata` makes no SDK call for a thread that this plugin did not create. It returns `null`. Reason: a foreign thread grants no managed role, and the check needs no read.
+  - `threads.metadata` makes no SDK call for a thread that this plugin did not create. It returns `null`. Reason: a foreign thread grants no managed role, and the check needs no read.
 - The adapter copies result fields to the narrow type. It adds no default and renames no value. Reason: a default changes what the caller reads.
 - Every host command line that Chief renders comes from `ctx.host.commands`. Reason: a fix to a command line touches one place, and a second host supplies one vocabulary.
   - The brief and report builders receive `commands` through their input objects: `WorkerBriefInput` and `AdvisorBriefInput` in `src/research/delegationBrief.ts`, `ReviewBriefInput` in `src/review/reviewBrief.ts`, and `ReportAlertInput` and `ReportIntakeAdapters` in `src/report/reportIntake.ts`. Reason: the builders stay independent of the BB module.
