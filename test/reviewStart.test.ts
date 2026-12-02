@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { deferred, disposals, headOf, pr, SHA_A, SHA_B, world, type Options } from "./reviewWorld";
 import { nativeLines } from "./harness";
+import { isSpawnLine, NOTIFICATIONS_OFF, SPAWN_PREFIX } from "./spawnLine";
 import { helperPrompt, loadLenses } from "../src/review/lenses";
 import { modelFlags } from "../src/host/bb";
 import type { PinnedHead } from "../src/review/reviewBrief";
@@ -388,7 +389,7 @@ describe("lens helpers: a first gate review offers one helper per written lens f
     expect(folders.size).toBe(1);
     return `/data/${host}/chief/proj/W1/${[...folders][0]}`;
   };
-  const spawnLines = (prompt: string) => prompt.split("\n").filter((line) => line.startsWith("bb thread spawn"));
+  const spawnLines = (prompt: string) => prompt.split("\n").filter(isSpawnLine);
   const pinnedOne = (w: ReturnType<typeof world>) => w.worker("W1", { prUrl: pr(1), branch: "feature/one" });
   const heads1 = { [pr(1)]: headOf("feature/one") };
 
@@ -407,7 +408,7 @@ describe("lens helpers: a first gate review offers one helper per written lens f
     const lines = spawnLines(w.reviewerLaunch()!.args.prompt);
     expect(lines).toHaveLength(4);
     for (const id of LENS_IDS) expect(lines.filter((line) => line.includes(`--prompt-file "${folder}/review-helper-${id}.md"`))).toHaveLength(1);
-    for (const line of lines) containsAll(line, "--parent-notifications off", `--lifecycle-owner-thread "$BB_THREAD_ID"`);
+    for (const line of lines) containsAll(line, NOTIFICATIONS_OFF, SPAWN_PREFIX);
   });
 
   test("each helper file is the helper prompt of the launched prompt before the section, the lens text and the context", async () => {

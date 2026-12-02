@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { disposeAll, elapse, withoutAlertMarker } from "./harness";
+import { SPAWN_PREFIX } from "./spawnLine";
 import { type GateWorld, gateWorld } from "./gateWorld";
 import { provideSdk } from "./sdk";
 
@@ -85,7 +86,7 @@ test("the first gate reviewer is offered lens helpers and the advisory re-review
   const promptOf = (id: string) => String(world.state.spawned[Number(id.slice("thr_".length)) - 1]!.prompt);
   expect(promptOf(reviewer)).toContain("--prompt-file");
   expect(promptOf(second)).not.toContain("review-helper-");
-  expect(promptOf(second)).not.toContain("bb thread spawn");
+  expect(promptOf(second)).not.toContain(SPAWN_PREFIX);
 });
 
 test("a branch-only gate's advisory alert keeps the completion call and offers no chat fix", async () => {

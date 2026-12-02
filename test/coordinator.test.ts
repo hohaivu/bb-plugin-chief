@@ -985,7 +985,7 @@ describe("Coordinator", () => {
       const { tools, instructions } = await configure(state, await coordinator(state), "claude-code");
       const line = instructions.split("\n").find((text) => text.includes("ToolSearch"))!;
       expect(tools).toHaveLength(3);
-      expect(line).toMatch(/select:mcp__bb-bridge__chief_roster,mcp__bb-bridge__chief_spawn,mcp__bb-bridge__chief_attach$/);
+      expect(line.endsWith(`select:${["chief_roster", "chief_spawn", "chief_attach"].map((tool) => bbCommands.toolPrefix + tool).join(",")}`)).toBe(true);
       expect(instructions).not.toMatch(/\+chief|max_results/);
     });
 
@@ -998,10 +998,11 @@ describe("Coordinator", () => {
       expect(childConfig.skills).not.toContain("coordinator");
       expect(childConfig.tools.map((tool) => tool.name)).toEqual(plainConfig.tools.map((tool) => tool.name).filter((name) => name !== "chief_coordinate" && name !== "chief_attach"));
       expect(childConfig.instructions).toContain(coord);
-      const preloads = [...childConfig.instructions.matchAll(/\bselect:(mcp__bb-bridge__\w+(?:,mcp__bb-bridge__\w+)*)/g)];
+      const prefix = bbCommands.toolPrefix.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
+      const preloads = [...childConfig.instructions.matchAll(new RegExp(`\\bselect:(${prefix}\\w+(?:,${prefix}\\w+)*)`, "g"))];
       if (provider === "claude-code") {
         expect(preloads).toHaveLength(1);
-        expect(preloads[0]![1]!.split(",").map((id) => id.replace(/^mcp__bb-bridge__/, "")).sort()).toEqual(childConfig.tools.map((tool) => tool.name).sort());
+        expect(preloads[0]![1]!.split(",").map((id) => id.slice(bbCommands.toolPrefix.length)).sort()).toEqual(childConfig.tools.map((tool) => tool.name).sort());
       } else {
         expect(preloads).toHaveLength(0);
       }

@@ -4,6 +4,7 @@ import { helperPrompt, LENSES, lensSection, loadLenses } from "../src/review/len
 import { disposals, headOf, pr, world } from "./reviewWorld";
 import { FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../src/reportLimits";
 import { bbCommands } from "../src/host/bb";
+import { isSpawnLine } from "./spawnLine";
 import { provideSdk } from "./sdk";
 
 provideSdk(sdkTesting);
@@ -23,7 +24,7 @@ afterEach(async () => {
   while (disposals.length) await disposals.pop()!();
 });
 
-const spawnLines = (lines: string[]) => lines.filter((line) => line.startsWith("bb thread spawn"));
+const spawnLines = (lines: string[]) => lines.filter(isSpawnLine);
 
 test("loadLenses returns the four lenses with text, in LENSES order", () => {
   const lenses = loadLenses();
@@ -62,7 +63,7 @@ test("no readable lens file: a first gate review writes only review-context.md a
   expect(w.host.writeArtifact.mock.calls.map(([, , name]) => name.split("/").at(-1))).toEqual(["review-context.md"]);
   const prompt: string = w.reviewerLaunch()!.args.prompt;
   expect(prompt).not.toContain("## Review helpers");
-  expect(prompt.split("\n").filter((line) => line.startsWith("bb thread spawn"))).toEqual([]);
+  expect(prompt.split("\n").filter(isSpawnLine)).toEqual([]);
 });
 
 // Contract: a helper message valid at the intake limit can grow past it when the branch prefix is added, so the final check

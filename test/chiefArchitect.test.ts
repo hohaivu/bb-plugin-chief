@@ -3,6 +3,7 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { MIGRATIONS } from "../src/db/migrations";
 import { plan, planWave } from "./flowHelpers";
 import { configurationContext, delegate, disposals, elapse, disposeAll, execFileMock, setup, start, status } from "./harness";
+import { executionFlags, hasSpawn } from "./spawnLine";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
 
@@ -16,8 +17,8 @@ describe("chief_architect", () => {
   const architectSpawn = (state: State) => state.spawned.findLast((args) => args.pluginMetadata?.role === "architect");
   const architectRows = (state: State) => state.db.prepare("SELECT thread_id, chief_thread_id, role, brief, branch FROM managed_threads WHERE role='architect'").all() as { thread_id: string; chief_thread_id: string; role: string; brief: string; branch: string | null }[];
   const callRows = (state: State) => state.db.prepare("SELECT caller_thread_id, role, mode, run_id, outcome FROM chief_research_calls ORDER BY id").all() as { caller_thread_id: string; role: string | null; mode: string | null; run_id: string | null; outcome: string }[];
-  /** The helper spawn command, found by its executable and stable flags, never by the prose around it. */
-  const helperLine = (spawn: { prompt: unknown }) => (spawn.prompt as string).split("\n").find((line) => line.includes("bb thread spawn") && line.includes("--parent-self"))!;
+  /** The helper spawn command, found by the vocabulary's fixed spawn start, never by the prose around it. */
+  const helperLine = (spawn: { prompt: unknown }) => (spawn.prompt as string).split("\n").find(hasSpawn)!;
   const setArchitectPick = (state: State, selection: object | null = PICK) => state.harness.behavior.callRpc("setRoleModel", { hostId: "host_1", role: "architect", selection } as never);
 
   /** A Chief (or a thread of another role under it) in the first project. Chief's own model is codex/gpt-6-astra, to prove the architect never inherits it. */
@@ -108,7 +109,7 @@ describe("chief_architect", () => {
       await call(state, await roleThread(state, "chief"), ask());
       const spawn = architectSpawn(state);
       expect(spawn).toMatchObject(PICK);
-      expect(helperLine(spawn)).toContain("--provider codex --model gpt-6-astra --reasoning-level high");
+      expect(helperLine(spawn)).toContain(executionFlags({ providerId: "codex", model: "gpt-6-astra", reasoningLevel: "high" }));
       });
 
     // Contract: with no Research helper pick the helpers reuse the execution already resolved for the architect, with no second catalog lookup.
@@ -118,7 +119,7 @@ describe("chief_architect", () => {
       await setArchitectPick(state);
       await call(state, await roleThread(state, "chief"), ask());
       expect(state.catalogReads.filter((id) => id === "codex")).toHaveLength(1);
-      expect(helperLine(architectSpawn(state))).toContain("--provider codex --model gpt-6-astra --reasoning-level high");
+      expect(helperLine(architectSpawn(state))).toContain(executionFlags({ providerId: "codex", model: "gpt-6-astra", reasoningLevel: "high" }));
     });
 
     test.each([
@@ -136,9 +137,8 @@ describe("chief_architect", () => {
       expect(spawn).not.toHaveProperty("providerId");
       expect(spawn).not.toHaveProperty("model");
       const spawnLine = helperLine(spawn);
-      expect(spawnLine).toContain("--parent-self");
-      expect(spawnLine).not.toContain("--provider");
-      expect(spawnLine).not.toContain("--model");
+      // The first flag the vocabulary renders for any pinned model is absent.
+      expect(spawnLine).not.toContain(executionFlags({ providerId: "p", model: "m" }).split(" ")[0]);
       });
 
     // Contract: a Research helper pick moves only the helper spawn command; the architect keeps its own pick, and a cooling helper model refuses before any spawn.
@@ -152,7 +152,7 @@ describe("chief_architect", () => {
         if (architectPick) await setArchitectPick(state);
         await setHelperPick(state);
         await call(state, await roleThread(state, "chief"), ask());
-        expect(helperLine(architectSpawn(state))).toContain("--provider codex --model gpt-6-mini --reasoning-level medium");
+        expect(helperLine(architectSpawn(state))).toContain(executionFlags({ providerId: "codex", model: "gpt-6-mini", reasoningLevel: "medium" }));
         if (architectPick) expect(architectSpawn(state)).toMatchObject(PICK);
         else expect(architectSpawn(state)).not.toHaveProperty("providerId");
       });

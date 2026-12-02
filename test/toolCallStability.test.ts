@@ -1,3 +1,4 @@
+import { bbCommands } from "../src/host/bb";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { type PluginAgentConfigurationContext } from "@get-bb/plugin-sdk";
 import { approvePlan, completeWorker, configurationContext, delegate, disposeAll, planTwoWaves, setup, start, status } from "./harness";
@@ -18,7 +19,7 @@ describe("tool-call stability", () => {
   const head = () => headFixture ??= toolConfigFixture().then((text) => JSON.parse(text) as Fixture);
   const preloadLine = (entry: Entry) => (entry.instructions ?? "").split("\n").filter((line) => line.includes("ToolSearch"));
   const claudeEntries = (fixture: Fixture) => fixture.entries.filter((entry) => entry.key.endsWith("| claude-code"));
-  const prefix = (name: string) => `mcp__bb-bridge__${name}`;
+  const prefix = (name: string) => `${bbCommands.toolPrefix}${name}`;
   type State = Awaited<ReturnType<typeof setup>>;
   const ctxOf = (state: State, chiefThreadId: string) => ({ threadId: chiefThreadId, projectId: state.live.get(chiefThreadId)!.projectId });
   const claudeContext = (threadId: string, name?: string): PluginAgentConfigurationContext => {
