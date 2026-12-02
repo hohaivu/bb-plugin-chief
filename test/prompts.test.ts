@@ -2,7 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { fill, prompt } from "../src/prompts";
-import { roleRules } from "../src/core/roleRules";
+import { createRoleRules } from "../src/core/roleRules";
+import { bbCommands } from "../src/host/bb";
+
+const { roleRules } = createRoleRules(bbCommands);
 import { reviewerPrompt } from "../src/review/reviewBrief";
 import { helperPrompt, LENSES, lensSection } from "../src/review/lenses";
 import { architectBrief } from "../src/architect/architect";
@@ -30,9 +33,24 @@ test("fill drops a whole-line empty placeholder and keeps an inline empty one", 
   expect(fill("{{x}}\n{{x}}\nbody", { x: "" }, "f.md")).toBe("body");
 });
 
+test("fill takes offered values: an offered key may stay unused, given values stay strict and win on a shared key", () => {
+  expect(fill("a {{x}}", {}, "f.md", { x: "1", y: "2" })).toBe("a 1");
+  expect(fill("a {{x}}", { x: "given" }, "f.md", { x: "offered" })).toBe("a given");
+  expect(() => fill("a {{z}}", {}, "f.md", { x: "1" })).toThrow(/f\.md.*z/);
+  expect(() => fill("a {{x}}", { x: "1", w: "2" }, "f.md", { x: "3" })).toThrow(/f\.md.*w/);
+  expect(fill("a\n{{x}}\nb", {}, "f.md", { x: "" })).toBe("a\nb");
+});
+
+test("prompt without commands throws for a file that uses a command placeholder", () => {
+  expect(() => prompt("roles/header.md", { role: "worker", chief: "thr_c" })).toThrow(/roles\/header\.md.*\{\{/);
+  expect(prompt("roles/header.md", { role: "worker", chief: "thr_c" }, bbCommands)).not.toContain("{{");
+});
+
 test("fill inserts values literally", () => {
   const value = "$& $1 $BB_THREAD_ID `x`";
   expect(fill("<{{x}}>", { x: value }, "f.md")).toBe(`<${value}>`);
+  expect(fill("<{{x}}>", {}, "f.md", { x: value })).toBe(`<${value}>`);
+  expect(fill("{{x}}{{y}}", { x: "{{y}}" }, "f.md", { y: "$&" })).toBe("{{y}}$&");
 });
 
 test("a missing required prompt names its source path", () => {
@@ -52,11 +70,11 @@ test("reviewer, helper and Architect prompts are filled in every case", () => {
   const texts: string[] = [];
   const b = [true, false];
   for (const feature of b) for (const reshape of b) for (const contextFile of b) for (const pinned of b)
-    texts.push(reviewerPrompt({ subject: "s", chiefThreadId: null, provenance: [], feature, reshape, contextFile, pinned }));
+    texts.push(reviewerPrompt({ subject: "s", chiefThreadId: null, provenance: [], feature, reshape, contextFile, pinned, commands: bbCommands }));
   const lens = { name: "UX", text: "t" };
   texts.push(helperPrompt("r", "ctx", lens), helperPrompt("r", null, lens));
-  for (const n of [1, 4]) texts.push(lensSection(LENSES.slice(0, n), "/d", {}).join("\n"));
+  for (const n of [1, 4]) texts.push(lensSection(LENSES.slice(0, n), "/d", {}, bbCommands).join("\n"));
   for (const helperExecution of [{}, { providerId: "codex", model: "m" }]) for (const epicRules of [undefined, "rules"])
-    texts.push(architectBrief({ chiefThreadId: "thr_c", question: "q", helperExecution, maxResultLength: 1, epicRules }));
+    texts.push(architectBrief({ chiefThreadId: "thr_c", question: "q", helperExecution, maxResultLength: 1, epicRules, commands: bbCommands }));
   for (const text of texts) expect(text).not.toContain("{{");
 });

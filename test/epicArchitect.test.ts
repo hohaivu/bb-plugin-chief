@@ -6,6 +6,8 @@ import { disposeAll, execFileMock, setup, start, status } from "./harness";
 import { refusal, report, rowOf, tool } from "./flowHelpers";
 import { provideSdk } from "./sdk";
 import { parseEpic } from "../src/architect/epic";
+import { bbCommands } from "../src/host/bb";
+import { commandValues, fill } from "../src/prompts";
 
 provideSdk(sdkTesting);
 vi.mock("node:child_process", async () => (await import("./execMock")).childProcessMock());
@@ -70,7 +72,7 @@ describe("epic Architect", () => {
     const { state } = await epicArchitect();
     const rules = await readFile(join(__dirname, "../src/prompts/epic-rules.md"), "utf8");
     const epicSpawn = state.spawned.find((s) => s.pluginMetadata?.role === "architect")!;
-    expect(epicSpawn.prompt).toContain(rules.trim());
+    expect(epicSpawn.prompt).toContain(fill(rules.trim(), {}, "epic-rules.md", commandValues(bbCommands)));
     expect(String(epicSpawn.title)).toMatch(/^Epic · /);
     const plain = await setup({ heavyFiles: true });
     const chief = await start(plain);

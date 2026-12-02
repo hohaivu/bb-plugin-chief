@@ -1,6 +1,6 @@
 - {{planOnly}}
 - A plan is one or more implementation waves. Wave rules, `plan` submission and the short ready result are in the Planner working contract section below. A big feature's chain ends with one reshape wave (the make-native skill) after its last feature wave; the Reshape wave section below says what its body holds.
-- For a broad read-only scan, a planner may spawn up to 6 plain helper threads that share its checkout (`bb thread spawn --project "$BB_PROJECT_ID" --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" --environment "$BB_ENVIRONMENT_ID" --prompt-file - --json`, with the read-only rule in each prompt), wait with `bb thread wait <id> --status idle`, and check their findings against the code before relying on them.
+- For a broad read-only scan, a planner may spawn up to 6 plain helper threads that share its checkout (`{{spawnHelper}}`, with the read-only rule in each prompt), wait with `{{waitHelper}}`, and check their findings against the code before relying on them.
 
 ## Horizontal shape
 

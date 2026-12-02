@@ -1,5 +1,5 @@
-import { fill, prompt, readPrompt, template } from "../prompts";
-import { modelFlags } from "../host/bb";
+import { commandValues, fill, prompt, readPrompt, template } from "../prompts";
+import type { HostCommands } from "../host/port";
 import { FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../reportLimits";
 import type { ModelSelection } from "../types";
 
@@ -33,15 +33,14 @@ export function helperPrompt(reviewerPrompt: string, context: string | null, len
 }
 
 /** The `## Review helpers` lines appended to a first gate review's prompt. `dir` is the absolute folder holding each offered lens's `review-helper-<id>.md`, rendered literally. */
-export function lensSection(lenses: { id: string; name: string }[], dir: string, execution: Partial<ModelSelection>): string[] {
-  const spawn = (lens: { id: string; name: string }) => [
-    `bb thread spawn --project "$BB_PROJECT_ID" --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" --environment "$BB_ENVIRONMENT_ID"`,
-    ...modelFlags(execution),
-    `--parent-notifications off --title "Review helper: ${lens.name}" --prompt-file "${dir}/review-helper-${lens.id}.md" --json`,
-  ].join(" ");
+export function lensSection(lenses: { id: string; name: string }[], dir: string, execution: Partial<ModelSelection>, cmd: HostCommands): string[] {
+  const spawn = (lens: { id: string; name: string }) =>
+    cmd.spawnHelper({ execution, parentNotificationsOff: true, title: `Review helper: ${lens.name}`, promptFile: `${dir}/review-helper-${lens.id}.md` });
+  const id = "<helper id>";
   return fill(HELPER_RULES, {
+    waitHelper: cmd.wait(id, 540), showHelper: cmd.show(id, true), stopHelper: cmd.stop(id), outputHelper: cmd.output(id), archiveHelper: cmd.archive(id),
     lenses: lenses.map((lens) => lens.name).join(", "),
     spawnCommands: lenses.map(spawn).join("\n"),
     maxFindings: String(MAX_FINDINGS), fileMax: String(FINDING_FILE_MAX), messageMax: String(FINDING_MESSAGE_MAX), fixMax: String(FINDING_FIX_MAX),
-  }, "review/helper-rules.md").split("\n");
+  }, "review/helper-rules.md", commandValues(cmd)).split("\n");
 }
