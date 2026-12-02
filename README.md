@@ -29,7 +29,7 @@ The pipeline as a sequence chart, with its roles and support tools, is in [docs/
 
 Put `chief.md` at the project root. Chief reads it through BB's project file API and periodically refreshes its cache. Missing, empty, or unreadable files use conservative built-in rules. Chief's core rules (`CHIEF_CORE_RULES` in server.ts) are always appended to Chief's rules, so `chief.md` cannot drop them.
 
-No thread loads a skill. Every managed thread gets its role's rules in the instructions the plugin builds in code (`src/core/roleRules.ts`, by role, worker kind and evidence-only flag); the reviewer's review rules are in its prompt (`reviewerPrompt` in `src/review/reviewStart.ts`); Chief's procedure is in Chief's instructions.
+No thread loads a skill. Every managed thread gets its role's rules in the instructions the plugin builds from Markdown files under `src/prompts/` (`roles/`, by role, worker kind and evidence-only flag), which code loads and fills; the reviewer's review rules are in its prompt, from `src/prompts/review/`; Chief's procedure is in Chief's instructions, from `src/prompts/chief/`.
 
 On Claude Code, Chief and every managed thread keep Claude Code's tool search: deferred tools are listed by name and load on demand, which saves about 18k+ tokens per request. Each thread's instructions carry an exact `select:` preload line that loads its `chief_*` tools with one ToolSearch call. Chief contributes no provider env for any thread, so tool search stays on unless another plugin or the user's settings turn it off.
 

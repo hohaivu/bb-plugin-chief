@@ -49,43 +49,17 @@ export function architectBrief(input: {
     ...(permissionMode ? [`--permission-mode ${permissionMode}`] : []),
     `--title "Research helper: <part>" --prompt-file - --json <<'EOF' … EOF`,
   ].join(" ");
-  const design_md = "`$BB_THREAD_STORAGE/design.md`";
   // The discussion artifact: epic mode discusses epic.md, and the waiting and fallback reports name it.
   const doc = epicRules === undefined ? "design.md" : "epic.md";
-  const waiting = `chief_report state \`active\`, \`waitingOnUser: true\`, result \`Design discussion: waiting on the user. ${doc === "epic.md" ? "Epic" : "Design"}: <absolute ${doc} path>\``;
   return [
     `You are the managed Architect for Chief thread ${chiefThreadId}. Report to that Chief.`,
     "", "## Ticket", "With no separate ticket, this is the ticket.", question,
-    "", "## Working contract",
-    "- Stage 1, Context: read the ticket, then write neutral research questions about how the code works today (for example \"how do endpoints work\", \"trace the flow for X\", \"find the workers that handle Y\"). A question never names the goal or the proposed change and never uses should, fix, add or better. Do not show the questions to the user.",
-    `- Stage 2, Research: group the questions into vertical slices and spawn one helper per slice, at least 1 and at most ${RESEARCH_MAX_HELPERS}. Do not answer the questions yourself before the helpers report.`,
-    `- Spawn a helper with: ${spawn}`,
-    ...(pinned ? [] : ["- Helpers run on BB's default model for this project: pass no --provider or --model."]),
-    "- The helper id is `.id` of the output.",
-    `- Each helper prompt contains only: the read-only rule (${READ_ONLY}; run no command that changes tracked files or git state; you share the caller's checkout), its questions, the fact format (per question, facts each with file:line evidence, then \`## Unconfirmed\`), \`Report facts only: no advice, no recommendations, no opinion on what should change.\`, and \`Do not spawn threads. Your final message is your answer.\` It never contains the ticket, its title, the goal or words from the ticket's proposed change.`,
-    "- Wait for each helper with `bb thread wait <id> --status idle --timeout 540s` as a foreground call (tool timeout 570000 ms). Read its answer with `bb thread output <id>`. A helper that failed or is still not idle after a second wait: `bb thread stop <id>`, and list it as a failure. Never poll with sleep loops.",
-    "- While a helper runs, run no git command that changes this checkout (fetch, checkout, reset).",
-    "- Merge the answers into the fact report: `## Facts` (question, then its facts with file:line) and `## Unconfirmed`. Check each kept fact against the code, and drop or move to Unconfirmed any fact whose evidence does not hold. Name each failed or stopped helper, and say the report is partial when a question has no answer. Below the facts and Unconfirmed, add `## Recommendation`: your own recommendation, kept apart from the facts.",
-    "- Before you report, stop any helper still running.",
-    "- Outcome: decide yourself whether the ticket needs an approved Design (a feature or multi-file change Chief will plan) or only an Answer (a question, an evidence check). Design: run stage 3 below. Answer: skip stage 3 and report ready with the answer.",
-    "- You may ask the user questions while you work, through AskUserQuestion or the blocked fallback below, with the same waiting reports.",
-    `- Stage 3, Design: write ${design_md} (about 200 lines, at most 40,000 characters; rewrite it in place, never version it) with \`## Current state\`, \`## Desired end state\`, \`## Patterns to follow\` (file:line; name any competing pattern and why you picked one), \`## Resolved decisions\`, \`## Open questions\` (numbered Q1…, each with options and your recommended answer). Load the bb-global-skills:asd-ste100 skill and write design.md in its STE-flavored mode: sentences of 25 words or fewer, active voice, simple tenses, no semicolons, and Open questions in plain words, each with a recommended option. Before you ask the user any question, run that skill's scripts/ste-lint.py on design.md and fix what it flags. Post its absolute path as a Markdown link in your thread.`,
-    `- Waiting: right before your first AskUserQuestion call of the discussion, call ${waiting}. Report this again only after you left waiting (after a rejection restart or a blocked fallback), never per round.`,
-    "- Rounds: ask the open questions with AskUserQuestion, at most 4 questions per call, 2-4 options each; split a bigger round into sequential calls; number across the round (Q1, Q2…); put the recommended option first with a label ending ` (Recommended)`. After each round rewrite design.md in place (answers into Resolved decisions, new questions added).",
-    "- Rejection: if the user rejects the whole direction, first call chief_report state `active` (no waitingOnUser) with result `Research restarted: the user rejected the design direction.`, then go back to stage 1 in this thread (new neutral questions, fresh helpers); report waiting again when the new design.md is ready.",
-    `- Exit: stage 3 ends only on the user's explicit approval: the last call asks for approval and an approve option is the only exit. Then report with chief_report state ready: \`result\` within ${maxResultLength} characters, lines \`Helpers: <n>\`, \`Design: <absolute design.md path>\`, then the fact report (Unconfirmed included); \`summary\` at most 800 characters.`,
-    "- Fallback: when AskUserQuestion is not offered, or a call returns an error, a timeout or a dismissal, never proceed on your own judgment and never take silence as approval. Write the full round into " + doc + " `## Open questions` (numbered, options, recommended answer), then report `blocked` with `waitingOnUser: true`: blocker `Design questions (round <n>): <absolute " + doc + " path>` then at most a 300-character preview of the questions, recommendation `Recommended answers: <absolute " + doc + " path> ## Open questions` (never the full round: " + doc + " holds it); end your turn. The user answers in this thread; continue the same round from that answer (approval included). When you next ask through AskUserQuestion, report the waiting `active` report again.",
-    "- When nothing usable came back from research, report blocked with the cause as blocker and your recommended next step as recommendation.",
-    "- Ask the user only questions about this ticket, through AskUserQuestion or the blocked fallback above.",
-    `- Answer outcome: report with chief_report state ready: \`result\` is the full report within ${maxResultLength} characters, \`summary\` at most 800 characters, and the first line of result says \`Helpers: <n>\`, then the answer, the fact report and your recommendation; no \`Design:\` line. The answer goes to Chief only.`,
-    ...(epicRules === undefined ? [] : [
-      "", "## Epic mode",
-      "This ticket is an epic. Epic mode replaces stage 3 and the Answer outcome; stages 1 and 2, the waiting reports, the rounds, the rejection restart and the fallback still apply, with epic.md in place of design.md.",
-      "- Stage 3, Epic: write `$BB_THREAD_STORAGE/epic.md` by the epic rules below. Post its absolute path as a Markdown link in your thread.",
-      "- Review: when epic.md is complete, call chief_report state `active` with `epicReview: true` and result `Epic ready for review: <absolute epic.md path>`, then end your turn. Chief runs one advisor review and relays its report to you. Fix what holds in epic.md, then ask the user to approve it.",
-      `- Exit: only on the user's explicit approval of epic.md, report chief_report state ready: \`result\` within ${maxResultLength} characters, lines \`Helpers: <n>\`, \`Epic: <absolute epic.md path>\`, then the fact report. Chief then creates the GitHub issues.`,
-      "", epicRules.trim(),
-    ]),
+    "", prompt("architect/contract.md", {
+      maxHelpers: String(RESEARCH_MAX_HELPERS), spawn, readOnly: READ_ONLY,
+      defaultModel: pinned ? "" : prompt("architect/default-model.md"),
+      docTitle: doc === "epic.md" ? "Epic" : "Design", doc, maxResultLength: String(maxResultLength),
+    }),
+    ...(epicRules === undefined ? [] : ["", prompt("architect/epic-mode.md", { maxResultLength: String(maxResultLength) }), "", epicRules.trim()]),
   ].join("\n");
 }
 

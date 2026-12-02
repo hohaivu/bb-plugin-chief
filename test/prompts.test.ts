@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { fill, prompt } from "../src/prompts";
 import { chiefProcedure, roleRules } from "../src/core/roleRules";
+import { reviewerPrompt } from "../src/review/reviewBrief";
+import { helperPrompt, LENSES, lensSection } from "../src/review/lenses";
+import { architectBrief } from "../src/architect/architect";
 
 const dir = join(__dirname, "../src/prompts");
 
@@ -46,4 +49,17 @@ test("the Chief procedure is filled with and without planning, leaving no gap wh
     expect(text).not.toContain("{{");
     expect(text).not.toMatch(/^- .*\n\n- /m);
   }
+});
+
+test("reviewer, helper and Architect prompts are filled in every case", () => {
+  const texts: string[] = [];
+  const b = [true, false];
+  for (const feature of b) for (const reshape of b) for (const contextFile of b) for (const pinned of b)
+    texts.push(reviewerPrompt({ subject: "s", chiefThreadId: null, provenance: [], feature, reshape, contextFile, pinned }));
+  const lens = { name: "UX", text: "t" };
+  texts.push(helperPrompt("r", "ctx", lens), helperPrompt("r", null, lens));
+  for (const n of [1, 4]) texts.push(lensSection(LENSES.slice(0, n), "/d", {}).join("\n"));
+  for (const helperExecution of [{}, { providerId: "codex", model: "m" }]) for (const epicRules of [undefined, "rules"])
+    texts.push(architectBrief({ chiefThreadId: "thr_c", question: "q", helperExecution, maxResultLength: 1, epicRules }));
+  for (const text of texts) expect(text).not.toContain("{{");
 });
