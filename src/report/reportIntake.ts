@@ -601,11 +601,10 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const reviewerVerdict = row.role === "reviewer" && !!verdict;
     // Best-effort: the verdict is in the DB either way, so a failed write only loses the file.
     let verdictPath: string | null = null;
-    let verdictBody: string | null = null;
     const reviewedTargets = reviewerVerdict ? ledger.targets(threadId) : [];
     if (reviewerVerdict) {
       try {
-        verdictBody = verdictFileBody({
+        const verdictBody = verdictFileBody({
           threadId, verdict, regressionFlag, reviewedTargets, workerThreadId: row.worker_thread_id, reviewedHeadSha: row.reviewed_head_sha,
           findingList, result: params.result, recommendation: params.recommendation,
         });

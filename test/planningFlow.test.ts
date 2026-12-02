@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { PLAN_FIXTURE, chiefReview, nativeLines, configurationContext, delegate, disposeAll, execFileMock, ghHead, planFile, setup, start, status, wave } from "./harness";
+import { PLAN_FIXTURE, REQUEST_CHANGES, chiefReview, nativeLines, configurationContext, delegate, disposeAll, execFileMock, ghHead, planFile, setup, start, status, wave } from "./harness";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
+import { followRoute, report, tool } from "./flowHelpers";
 
 provideSdk(sdkTesting);
 vi.mock("node:child_process", async () => (await import("./execMock")).childProcessMock());
@@ -163,6 +164,23 @@ describe("Chief backend", () => {
 
     const roster = String(await state.harness.behavior.callAgentTool("chief_roster", {}, { threadId: chief.threadId, projectId: "proj_1" }));
     expect(roster).toContain("unplanned: Typo fix");
+  });
+
+  // Regression: the unmanaged branch review's recovery advertised a chief_plan call with no design input, which startPlan refuses.
+  test("an unmanaged branch review's request_changes advertises a chief_plan call and a chief_delegate call that both spawn", async () => {
+    const state = await setup();
+    const chief = await start(state);
+    await tool(state, "chief_review", { branch: "feature/x" }, chief.threadId);
+    const reviewer = (await status(state)).threads.find((row) => row.role === "reviewer")!.threadId;
+    await report(state, reviewer, { state: "ready", result: "Totals wrong.", ...REQUEST_CHANGES });
+    const alert = state.sent.at(-1).input[0].text as string;
+    const planArgs = /chief_plan \(([^)]*)\)/.exec(alert)![1]!;
+    const params = Object.fromEntries(planArgs.split(", ").map((pair) => pair.split(": ")));
+    expect(Object.keys(params).sort()).toEqual(["branch", "undesignedReason"]);
+    await tool(state, "chief_plan", { mission: "Fix the findings", ...params }, chief.threadId);
+    expect((await status(state)).threads.filter((row) => row.role === "planner")).toHaveLength(1);
+    const { params: delegated } = await followRoute(state, chief.threadId, alert);
+    expect(delegated).toMatchObject({ branch: "feature/x", unplannedReason: expect.any(String) });
   });
 
   test("unplannedReason combined with planThreadId is rejected", async () => {
