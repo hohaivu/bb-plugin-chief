@@ -3,7 +3,7 @@ This section adds to the review above: every rule above holds unless this sectio
 Order: before any spawn, fetch every pinned commit and base ref the review names, check out the pinned head and read the diff. Then pick lenses, then spawn their helpers. After a spawn, run no git command that changes this checkout (fetch, checkout, reset) until every helper is idle, error or confirmed stopped: the helpers share the checkout.
 Offered lenses: {{lenses}}. Pick at most one helper per offered lens, by these rules:
 - None: the diff is docs-only, test-only or config-only, or it has under about 50 changed lines.
-- UX: the diff changes UI files, user-facing text, CLI output or error messages.
+- UX: the diff changes what a human sees: UI, CLI output or error messages. A file that is only touched, an agent prompt, a brief, or a refactor meant to keep output identical does not count.
 - Code Simplicity: the diff adds new modules, abstractions or options, or more than about 200 lines.
 - Edge Cases: the diff changes parsing, state, concurrency, limits, time, money or data migration.
 - Security: the diff touches auth, secrets, outside input, shell commands, file paths, network or permissions.
