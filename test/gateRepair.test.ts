@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { disposeAll, elapse, withoutAlertMarker } from "./harness";
-import { SPAWN_PREFIX } from "./spawnLine";
+import { existsSync } from "node:fs";
+import { SPAWN_PREFIX, addedWords } from "./spawnLine";
 import { type GateWorld, gateWorld } from "./gateWorld";
 import { provideSdk } from "./sdk";
 
@@ -84,7 +85,10 @@ test("the first gate reviewer is offered lens helpers and the advisory re-review
   const world = await gateWorld();
   const { reviewer, second } = await advisoryRequestsChanges(world);
   const promptOf = (id: string) => String(world.state.spawned[Number(id.slice("thr_".length)) - 1]!.prompt);
-  expect(promptOf(reviewer)).toContain("--prompt-file");
+  const helperLine = promptOf(reviewer).split("\n").find((line) => line.includes(SPAWN_PREFIX))!;
+  const helperFile = /\/\S*review-helper-[\w-]+\.md/.exec(helperLine)![0];
+  expect(existsSync(helperFile)).toBe(true);
+  expect(helperLine).toContain(addedWords({ promptFile: helperFile }));
   expect(promptOf(second)).not.toContain("review-helper-");
   expect(promptOf(second)).not.toContain(SPAWN_PREFIX);
 });

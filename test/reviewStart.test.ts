@@ -494,7 +494,11 @@ describe("lens helpers: a first gate review offers one helper per written lens f
 
     const flags = modelFlags({ providerId: "prov", model: "mod", reasoningLevel: "high" })[0]!;
     for (const line of spawnLines(pinned.reviewerLaunch()!.args.prompt)) expect(line).toContain(flags);
-    for (const line of spawnLines(plain.reviewerLaunch()!.args.prompt)) expect(line).not.toContain("--provider");
+    const plainLines = spawnLines(plain.reviewerLaunch()!.args.prompt);
+    expect(plainLines).toHaveLength(spawnLines(pinned.reviewerLaunch()!.args.prompt).length);
+    // The plain line is the pinned line minus the vocabulary's model flags; only the per-review folder differs.
+    plainLines.forEach((line, i) => expect(spawnLines(pinned.reviewerLaunch()!.args.prompt)[i]!.replace(` ${flags}`, "").split(" ").length).toBe(line.split(" ").length));
+    for (const line of plainLines) for (const value of ["prov", "mod", "high"]) expect(line.split(" ")).not.toContain(value);
   });
 });
 
