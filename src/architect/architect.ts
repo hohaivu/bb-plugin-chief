@@ -4,7 +4,7 @@ import { modelFlags, worktreeEnvironment, type ManagedSpawn } from "../research/
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
-import { readFileSync } from "node:fs";
+import { readPluginFile } from "../core/text";
 
 export { modelSelectionSchema, type ModelSelection } from "../types";
 
@@ -24,10 +24,7 @@ type ArchitectParams = z.infer<typeof architectParams>;
 
 /** The epic rules (src/architect/epic-rules.md), read at call time: next to the bundle (dist/epic-rules.md, or src/architect/ in a source run), else the source file beside a dist bundle; undefined when neither exists. */
 export function loadEpicRules(): string | undefined {
-  for (const path of ["./epic-rules.md", "../src/architect/epic-rules.md"]) {
-    try { return readFileSync(new URL(path, import.meta.url), "utf8"); } catch { /* try the next path */ }
-  }
-  return undefined;
+  return readPluginFile(import.meta.url, "epic-rules.md", "architect");
 }
 
 /** The one chief_architect instruction line: Chief's, while the switch is on. */

@@ -516,19 +516,18 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
     }
   }
 
-  /** Writes a file for a reviewer: 3 attempts (1s, 2s backoff), then alerts Chief with the consequence. Never throws; true when it landed.
+  /** Writes a file for a reviewer: 3 attempts (1s, 2s backoff), then alerts Chief with the consequence. Never throws; the write's result when it landed, else null.
    * `write` defaults to the reviewer's own storage; `subject` names whom the file is for in the alert. */
-  async function writeStorage(
+  async function writeStorage<T = unknown>(
     threadId: string, relPath: string, content: string, workerThreadId: string, consequence: string,
-    write: (relPath: string, content: string) => Promise<unknown> = (path, body) => host.writeFile(threadId, path, body),
+    write: (relPath: string, content: string) => Promise<T> = (path, body) => host.writeFile(threadId, path, body) as Promise<T>,
     subject = `reviewer ${threadId}`,
-  ) {
+  ): Promise<T | null> {
     let error: unknown;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
       try {
-        await write(relPath, `${content}\n`);
-        return true;
+        return await write(relPath, `${content}\n`);
       } catch (caught) { error = caught; }
     }
     // The worker's row names the same Chief, for when the reviewer's own row cannot be read.
@@ -537,7 +536,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
     // The alert is the last resort; its own failure is logged rather than thrown after the reviewer has launched.
     if (row) await Promise.resolve().then(() => host.alertChief(row, `${relPath.replace(/\.[^.]+$/, "")}:${threadId}`, message)).catch((alertError) => host.logError(`${message} The Chief alert also failed: ${String(alertError)}`));
     else host.logError(message);
-    return false;
+    return null;
   }
 
   const startedReply = (created: boolean, title: string, threadId: string) => `${created ? "Started" : "Using existing"} “${title}” in thread ${threadId}.`;
@@ -752,19 +751,15 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const toArtifact = (relPath: string, body: string) => host.writeArtifact(workerThreadId, worker.project_id, relPath, body, hostId ?? undefined);
       // review-context.md lands before the launch, so a launched reviewer's prompt never names a file that was not written.
       const context = reviewContext(briefInput);
-      let contextPath: string | null = null;
-      if (context) {
-        const contextPaths: string[] = [];
-        const wrote = await writeStorage(workerThreadId, `${folder}/review-context.md`, context, workerThreadId, "The context is inlined into the reviewer prompt instead.",
-          async (relPath, body) => { contextPaths.push(await toArtifact(relPath, body)); }, subject);
-        if (wrote) contextPath = contextPaths[0]!;
-      }
+      const contextPath = context
+        ? await writeStorage(workerThreadId, `${folder}/review-context.md`, context, workerThreadId, "The context is inlined into the reviewer prompt instead.", toArtifact, subject)
+        : null;
       const { prompt } = reviewBrief({ ...briefInput, contextPath });
       // First review only: one helper prompt file per loaded lens, before the launch; a lens whose write fails is not offered.
       const written: { id: string; name: string; path: string }[] = [];
       for (const lens of previous ? [] : loadLenses()) {
-        await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt(prompt, contextPath ? context : null, lens), workerThreadId, "The reviewer reviews this lens itself.",
-          async (relPath, body) => { written.push({ ...lens, path: await toArtifact(relPath, body) }); }, subject);
+        const path = await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt(prompt, contextPath ? context : null, lens), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
+        if (path) written.push({ ...lens, path });
       }
       const thread = await managedSpawn.launch(prepared, {
         projectId: worker.project_id,

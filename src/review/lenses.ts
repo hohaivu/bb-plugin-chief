@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readPluginFile } from "../core/text";
 import { modelFlags } from "../research/managedSpawn";
 import type { ModelSelection } from "../types";
 
@@ -15,10 +15,8 @@ export type Lens = { id: string; name: string; text: string };
 /** The lens rules, read at call time like `loadEpicRules`: dist/lenses/ (or src/review/lenses/ in a source run), else the source beside a dist bundle. A lens with no readable file is left out. */
 export function loadLenses(): Lens[] {
   return LENSES.flatMap(({ id, name }) => {
-    for (const path of [`./lenses/${id}.md`, `../src/review/lenses/${id}.md`]) {
-      try { return [{ id, name, text: readFileSync(new URL(path, import.meta.url), "utf8") }]; } catch { /* try the next path */ }
-    }
-    return [];
+    const text = readPluginFile(import.meta.url, `lenses/${id}.md`, "review");
+    return text === undefined ? [] : [{ id, name, text }];
   });
 }
 

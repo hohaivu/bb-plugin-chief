@@ -45,9 +45,9 @@ describe("worker flows", () => {
       // review-context.md and the engine files share Chief's data folder for the worker on the reviewer's host, keyed by its report and a fresh attempt id.
       const reportFolder = join(reviewerData, "chief", "proj_1", worker, "review-1");
       const attempts = await readdir(reportFolder).catch(() => [] as string[]);
-      const engineDir = attempts.length === 1 ? join(reportFolder, attempts[0]!) : null;
-      const file = (name: string) => readFile(join(engineDir ?? join(reportFolder, "none"), name), "utf8").catch(() => null);
-      return { prompt: String(state.spawned[Number(reviewer.slice("thr_".length)) - 1].prompt), file, engineDir, attempts, writes, worker, state };
+      const attemptDir = attempts.length === 1 ? join(reportFolder, attempts[0]!) : null;
+      const file = (name: string) => readFile(join(attemptDir ?? join(reportFolder, "none"), name), "utf8").catch(() => null);
+      return { prompt: String(state.spawned[Number(reviewer.slice("thr_".length)) - 1].prompt), file, attemptDir, attempts, writes, worker, state };
     }
 
     // The review engine settings are removed. A stale stored value cannot reach the plugin: settings.get returns declared keys only
