@@ -4,6 +4,7 @@ import { z } from "zod";
 import { bounded } from "./exec";
 import { BUSY_STATUSES } from "./constants";
 import { forgeEnv, prMerged } from "../forge/forge";
+import type { HostEnvironment } from "../host/port";
 import type { Ctx } from "./context";
 
 export function createCleanup(ctx: Ctx) {
@@ -94,7 +95,7 @@ export function createCleanup(ctx: Ctx) {
   /** The thread as bb has it now, or null when it is gone or deleted. Any other read error throws. */
   async function cleanupRead(threadId: string, signal?: AbortSignal) {
     try {
-      const thread = await bounded(() => bb.sdk.threads.get({ threadId }), CLEANUP_READ_MS, signal);
+      const thread = await bounded(() => ctx.host.threads.get(threadId), CLEANUP_READ_MS, signal);
       return thread.deletedAt === null ? thread : null;
     } catch (error) {
       if (MISSING.test(String(error))) return null;
@@ -171,9 +172,9 @@ export function createCleanup(ctx: Ctx) {
         if (BUSY_STATUSES.has(live.status)) return waited > CLEANUP_WAIT_MS ? finish("kept: in use") : undefined;
         // bb's archive is recursive over children, hidden forks and lifecycle dependents with no check of their own: archive only a thread whose closure is itself.
         const [summary, children, forks] = await Promise.all([
-          bounded(() => bb.sdk.threads.childSummary({ threadId: id }), CLEANUP_READ_MS, signal),
-          bounded(() => bb.sdk.threads.list({ parentThreadId: id, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
-          bounded(() => bb.sdk.threads.list({ sourceThreadId: id, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
+          bounded(() => ctx.host.threads.childSummary(id), CLEANUP_READ_MS, signal),
+          bounded(() => ctx.host.threads.list({ parentThreadId: id, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
+          bounded(() => ctx.host.threads.list({ sourceThreadId: id, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
         ]);
         const liveOthers = (page: typeof children) => page.length >= 100 || page.some((other) => other.id !== id && other.archivedAt === null && other.deletedAt === null);
         if (summary.unarchivedDescendantCount > 0 || liveOthers(children) || liveOthers(forks)) {
@@ -189,7 +190,7 @@ export function createCleanup(ctx: Ctx) {
           const key = ctx.enqueueAlert(row, "cleanup-scope-extra:alert", `Cleaning up ${label} archived ${extra.length} other thread(s) with it: ${extra.join(", ")}. Restore each with: ${extra.map((other) => `bb thread unarchive ${other}`).join("; ")}.`);
           void ctx.deliverAlert(key, signal).catch((error) => bb.log.warn(`Cleanup alert ${key} will be retried: ${String(error)}`));
         }
-        const after = await bounded(() => bb.sdk.threads.get({ threadId: id }), CLEANUP_READ_MS, signal);
+        const after = await bounded(() => ctx.host.threads.get(id), CLEANUP_READ_MS, signal);
         if (after.archivedAt === null) throw new Error("the archive call returned but the thread is not archived");
         archivedAt = after.archivedAt;
         environmentId = after.environmentId ?? environmentId;
@@ -199,7 +200,7 @@ export function createCleanup(ctx: Ctx) {
       let unreadable: string | null = null;
       if (environmentId) {
         try {
-          const environment = await bounded(() => bb.sdk.environments.get({ environmentId: environmentId! }), CLEANUP_READ_MS, signal);
+          const environment = await bounded(() => ctx.host.environments.get(environmentId!), CLEANUP_READ_MS, signal);
           const owns = (threadId: string) => { const owner = store.get(threadId); return eligible.has(threadId) && owner?.chief_thread_id === job.chief_thread_id && owner?.project_id === job.project_id; };
           branch = environment.isWorktree ? ownedBranch(environment.branchName, owns) : null;
         } catch (error) { unreadable = clip(String(error), 200); }
@@ -220,9 +221,9 @@ export function createCleanup(ctx: Ctx) {
     if (live.archivedAt !== generation) return finish("kept: unarchived");
 
     if (job.step === "teardown") {
-      let environment: Awaited<ReturnType<typeof bb.sdk.environments.get>> | null = null;
+      let environment: HostEnvironment | null = null;
       try {
-        environment = await bounded(() => bb.sdk.environments.get({ environmentId: job.environment_id! }), CLEANUP_READ_MS, signal);
+        environment = await bounded(() => ctx.host.environments.get(job.environment_id!), CLEANUP_READ_MS, signal);
       } catch (error) {
         if (!MISSING.test(String(error))) throw error; // a read error is never proof that the environment is gone
       }
@@ -249,9 +250,9 @@ export function createCleanup(ctx: Ctx) {
     }
 
     if (job.step === "branch") {
-      const [project, config] = await Promise.all([
-        bounded(() => bb.sdk.projects.get({ projectId: job.project_id }), CLEANUP_READ_MS, signal),
-        bounded(() => bb.sdk.system.config(), CLEANUP_READ_MS, signal),
+      const [project, primaryHostId] = await Promise.all([
+        bounded(() => ctx.host.projects.get(job.project_id), CLEANUP_READ_MS, signal),
+        bounded(() => ctx.host.machines.primaryId(), CLEANUP_READ_MS, signal),
       ]);
       const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
       const kept = (reason: string, alert = false) => cleanupMove(signal, job, "storage", { outcome: `branch kept: ${reason}` }, alert ? {
@@ -260,7 +261,7 @@ export function createCleanup(ctx: Ctx) {
       } : undefined);
       if (!source?.hostId) return kept("no source host recorded for the project", true);
       if (!source.path) return kept("the project has no checkout path");
-      if (source.hostId !== config.primaryHostId) return kept("the project checkout is on a remote host, not the plugin server");
+      if (source.hostId !== primaryHostId) return kept("the project checkout is on a remote host, not the plugin server");
       // A worker or spec-writer row carries its chain's pr_url; a reviewer's PRs come from the workers it covered.
       const urls = [...new Set([row.pr_url, ...ledger.targets(id).map((target) => store.get(target.worker_thread_id)?.pr_url)].filter((url): url is string => !!url))];
       const mergedHeads = urls.length

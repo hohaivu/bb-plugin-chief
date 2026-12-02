@@ -14,10 +14,10 @@ export function createCheckout(ctx: Ctx) {
     let lookupError: unknown = "no source host recorded";
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const project = await bb.sdk.projects.get({ projectId });
+        const project = await ctx.host.projects.get(projectId);
         const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
         if (!source?.hostId) break;
-        return source.hostId === (await bb.sdk.system.config()).primaryHostId ? null : "the project checkout is on a remote host, not the plugin server";
+        return source.hostId === (await ctx.host.machines.primaryId()) ? null : "the project checkout is on a remote host, not the plugin server";
       } catch (error) { lookupError = error; }
     }
     return `could not confirm which host holds the project checkout (${clip(String(lookupError), 200)})`;
@@ -42,13 +42,13 @@ export function createCheckout(ctx: Ctx) {
   async function serverCheckout(threadId: string, read: ReturnType<typeof stageRead>): Promise<ServerCheckout> {
     let path: string | null = null;
     try {
-      const { environmentId } = await read(() => bb.sdk.threads.get({ threadId }));
+      const { environmentId } = await read(() => ctx.host.threads.get(threadId));
       if (!environmentId) return { path, skipped: "no environment" };
-      const environment = await read(() => bb.sdk.environments.get({ environmentId }));
+      const environment = await read(() => ctx.host.environments.get(environmentId));
       if (!environment.path) return { path, skipped: "no checkout path" };
       path = environment.path;
       if (!environment.defaultBranch) return { path, skipped: "default branch unknown" };
-      if (environment.hostId !== (await read(() => bb.sdk.system.config())).primaryHostId) return { path, skipped: "the checkout is on a remote host, not the plugin server" };
+      if (environment.hostId !== (await read(() => ctx.host.machines.primaryId()))) return { path, skipped: "the checkout is on a remote host, not the plugin server" };
       return { path, branch: environment.defaultBranch };
     } catch (error) {
       const message = String((error as Error)?.message ?? error);
@@ -77,7 +77,7 @@ export function createCheckout(ctx: Ctx) {
         && ((row.role === "architect" && !row.branch) || (row.role === "planner" && !row.branch && sharing !== "no")));
       // A live read that fails or times out counts as running.
       const running = (await Promise.all(candidates.map(async (row) => {
-        const live = await read(() => bb.sdk.threads.get({ threadId: row.thread_id })).catch(() => null);
+        const live = await read(() => ctx.host.threads.get(row.thread_id)).catch(() => null);
         return !live || BUSY_STATUSES.has(live.status) ? row : null;
       }))).find((row) => row);
       if (running) return warn(`${running.role} ${running.thread_id} is still running in it`, co.branch);
@@ -117,10 +117,10 @@ export function createCheckout(ctx: Ctx) {
     const read = stageRead(deadline);
     let skip: string | null = null;
     try {
-      const project = await read(() => bb.sdk.projects.get({ projectId }));
+      const project = await read(() => ctx.host.projects.get(projectId));
       const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
       if (!source?.hostId) skip = "no source host recorded";
-      else if (source.hostId !== (await read(() => bb.sdk.system.config())).primaryHostId) skip = "the project checkout is on a remote host, not the plugin server";
+      else if (source.hostId !== (await read(() => ctx.host.machines.primaryId()))) skip = "the project checkout is on a remote host, not the plugin server";
       else if (!source.path) skip = "no checkout path";
       else {
         const result = await pointBranchAtOrigin({ cwd: source.path, env: forgeEnv(), branch, deadline });

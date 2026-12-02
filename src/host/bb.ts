@@ -1,0 +1,93 @@
+// The bb adapter: each ChiefHost member is one bb.sdk call, its result copied field by field. Timeouts and catches stay at the call sites.
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { ModelSelection } from "../types";
+import type { ChiefHost, HostCommands } from "./port";
+
+/** The `bb thread spawn` model flags for a helper on `execution`: one segment when a provider and a model are pinned, else none. */
+export function modelFlags(execution: Partial<ModelSelection>): string[] {
+  return execution.providerId && execution.model
+    ? [`--provider ${execution.providerId} --model ${execution.model}${execution.reasoningLevel ? ` --reasoning-level ${execution.reasoningLevel}` : ""}`]
+    : [];
+}
+
+const idArg = (id?: string) => (id ? ` ${id}` : "");
+
+export const bbCommands: HostCommands = {
+  spawnHelper: ({ execution = {}, permissionMode, parentNotificationsOff, title, promptFile, heredoc }) => [
+    `bb thread spawn --project "$BB_PROJECT_ID" --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" --environment "$BB_ENVIRONMENT_ID"`,
+    ...modelFlags(execution),
+    ...(permissionMode ? [`--permission-mode ${permissionMode}`] : []),
+    `${parentNotificationsOff ? "--parent-notifications off " : ""}${title ? `--title "${title}" ` : ""}--prompt-file ${promptFile ? `"${promptFile}"` : "-"} --json${heredoc ? " <<'EOF' … EOF" : ""}`,
+  ].join(" "),
+  wait: (id, timeoutSeconds) => (id ? `bb thread wait ${id} --status idle${timeoutSeconds !== undefined ? ` --timeout ${timeoutSeconds}s` : ""}` : "bb thread wait"),
+  show: (id, json) => (id ? `bb thread show ${id}${json ? " --json" : ""}` : "bb thread show"),
+  tell: (id) => `bb thread tell${idArg(id)}`,
+  output: (id) => `bb thread output ${id}`,
+  stop: (id) => `bb thread stop ${id}`,
+  archive: (id) => `bb thread archive ${id}`,
+  unarchive: (id) => `bb thread unarchive ${id}`,
+  retry: (id, at, reason) => `bb thread retry ${id} --send-at ${at}${reason ? ` --reason "${reason}"` : ""}`,
+  envShow: (id) => `bb environment show ${id}`,
+  clearStorage: (id) => `bb storage clear-thread --thread ${id} --yes`,
+  chief: (sub, ...args) => ["bb chief", sub, ...args].join(" "),
+  status: () => "bb status",
+  pluginConfig: (key, value) => `bb plugin config chief set ${key} ${value}`,
+  storageDir: "$BB_THREAD_STORAGE",
+  threadIdVar: "$BB_THREAD_ID",
+  toolPrefix: "mcp__bb-bridge__",
+  hostName: "BB",
+  cli: "bb",
+};
+
+export function createBbHost(bb: BbPluginApi): ChiefHost {
+  const { sdk } = bb;
+  return {
+    threads: {
+      get: async (threadId) => {
+        const t = await sdk.threads.get({ threadId });
+        return {
+          id: t.id, status: t.status, projectId: t.projectId, parentThreadId: t.parentThreadId, title: t.title, titleFallback: t.titleFallback,
+          environmentId: t.environmentId, deletedAt: t.deletedAt, archivedAt: t.archivedAt, pinnedAt: t.pinnedAt, sectionId: t.sectionId,
+          visibility: t.visibility, providerId: t.providerId,
+        };
+      },
+      list: async (query) => (await sdk.threads.list(query)).map((t) => ({ id: t.id, archivedAt: t.archivedAt, deletedAt: t.deletedAt })),
+      childSummary: async (threadId) => ({ unarchivedDescendantCount: (await sdk.threads.childSummary({ threadId })).unarchivedDescendantCount }),
+      output: async (threadId) => (await sdk.threads.output({ threadId })).output,
+      queued: async (threadId) => (await sdk.threads.queuedMessages.list({ threadId })).map((m) => ({ content: m.content })),
+      defaults: async (threadId) => {
+        const d = await sdk.threads.defaultExecutionOptions({ threadId });
+        return d && { model: d.model, permissionMode: d.permissionMode, reasoningLevel: d.reasoningLevel };
+      },
+    },
+    projects: {
+      get: async (projectId) => {
+        const p = await sdk.projects.get({ projectId });
+        return { id: p.id, name: p.name, sources: p.sources };
+      },
+      defaults: async (projectId) => {
+        const d = await sdk.projects.defaultExecutionOptions({ projectId });
+        return d && { providerId: d.providerId, model: d.model, permissionMode: d.permissionMode, reasoningLevel: d.reasoningLevel };
+      },
+      readFile: async (projectId, path) => {
+        const f = await sdk.projects.fileContent({ projectId, path });
+        return { content: f.content, contentEncoding: f.contentEncoding };
+      },
+    },
+    environments: {
+      get: async (environmentId) => {
+        const e = await sdk.environments.get({ environmentId });
+        return {
+          id: e.id, hostId: e.hostId, path: e.path, defaultBranch: e.defaultBranch, isWorktree: e.isWorktree, branchName: e.branchName,
+          workspaceProvisionType: e.workspaceProvisionType, status: e.status, hostLifecycle: e.hostLifecycle,
+          lifecycle: e.lifecycle && { phase: e.lifecycle.phase, teardown: e.lifecycle.teardown },
+        };
+      },
+    },
+    machines: {
+      primaryId: async () => (await sdk.system.config()).primaryHostId,
+      list: async () => (await sdk.hosts.list()).map((h) => ({ id: h.id, name: h.name, status: h.status })),
+    },
+    commands: bbCommands,
+  };
+}

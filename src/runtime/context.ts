@@ -1,4 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { ChiefHost } from "../host/port";
 import type { createCore } from "./core";
 import type { createSweep } from "./sweep";
 import type { createSettingsRuntime } from "./settings";
@@ -60,6 +61,7 @@ export const createState = (): State => ({
  * An interface with lazily resolved members: an intersection of the factory return types would be circular. */
 export interface Ctx {
   bb: BbPluginApi;
+  host: ChiefHost;
   state: State;
   activeChiefForProject: ReturnType<typeof createCore>["activeChiefForProject"];
   anyCooldown: ReturnType<typeof createCore>["anyCooldown"];

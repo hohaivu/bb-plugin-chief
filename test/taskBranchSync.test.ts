@@ -3,7 +3,7 @@ import { createCheckout } from "../src/runtime/checkout";
 
 function setup(projects: { get: () => Promise<unknown> }, primaryHostId = "h1") {
   const warn = vi.fn();
-  const ctx = { bb: { log: { warn }, sdk: { projects, system: { config: async () => ({ primaryHostId }) } } }, store: {} } as never;
+  const ctx = { bb: { log: { warn } }, host: { projects, machines: { primaryId: async () => primaryHostId } }, store: {} } as never;
   return { warn, sync: (branch = "feat") => createCheckout(ctx).syncTaskBranch("proj", branch) };
 }
 

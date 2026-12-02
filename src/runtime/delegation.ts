@@ -14,6 +14,7 @@ import { prMerged } from "../forge/forge";
 import { z } from "zod";
 import { consultParams, delegateParams, logParams, planParams } from "../tools/shapes";
 import { BUSY_STATUSES, MAX_NUDGE_LENGTH } from "./constants";
+import type { HostThread } from "../host/port";
 import type { Ctx } from "./context";
 
 /** chief_continue calls per stall episode that re-arm the stall clock; later ones still deliver the nudge but leave the alert schedule alone. A report resets the count. */
@@ -319,7 +320,7 @@ export function createDelegation(ctx: Ctx) {
     if (params.replaces && (!prior || prior.role !== "worker" || !ctx.controlsThread(prior, chief.thread_id) || prior.project_id !== projectId)) {
       throw new Error(`No managed worker ${params.replaces} for this Chief.`);
     }
-    let priorLive: Awaited<ReturnType<typeof bb.sdk.threads.get>> | undefined;
+    let priorLive: HostThread | undefined;
     if (prior) {
       priorLive = await ctx.waitIdleAfterReport(prior);
       if (BUSY_STATUSES.has(priorLive.status)) ctx.busyRejection(prior, priorLive.status, "replacing it");
@@ -350,7 +351,7 @@ export function createDelegation(ctx: Ctx) {
     // A pinned target or fix run other than the replaced row gives way only when its live BB thread is idle too, not just its managed row.
     const liveBusy = new Set<string>();
     for (const id of docsRepair ? [...docsRepair.targets.map((target) => target.threadId), docsRepair.fixer_thread_id] : []) {
-      if (id && id !== prior!.thread_id && BUSY_STATUSES.has((await bb.sdk.threads.get({ threadId: id })).status)) liveBusy.add(id);
+      if (id && id !== prior!.thread_id && BUSY_STATUSES.has((await ctx.host.threads.get(id)).status)) liveBusy.add(id);
     }
     const resolved = resolveDelegation(params, prior);
     const { issueUrl, verifyCommand } = resolved;

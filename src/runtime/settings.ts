@@ -49,7 +49,7 @@ export function createSettingsRuntime(ctx: Ctx) {
   /** `stopped` is the abandoned supervisor tick's check: a read already dispatched writes no cache once it reads true. */
   async function readRules(projectId: string, stopped?: () => boolean) {
     try {
-      const file = await bb.sdk.projects.fileContent({ projectId, path: RULES_FILE });
+      const file = await ctx.host.projects.readFile(projectId, RULES_FILE);
       if (stopped?.()) return BUILT_IN_RULES;
       const content = file.contentEncoding === "base64"
         ? Buffer.from(file.content, "base64").toString("utf8")
@@ -64,7 +64,7 @@ export function createSettingsRuntime(ctx: Ctx) {
   }
 
   async function projectName(projectId: string) {
-    try { return (await bb.sdk.projects.get({ projectId })).name; }
+    try { return (await ctx.host.projects.get(projectId)).name; }
     catch { return projectId; }
   }
 
@@ -217,7 +217,7 @@ export function createSettingsRuntime(ctx: Ctx) {
   /** The project's default execution options, or null; the fake host lacks the method, so a sync throw must be caught too. */
   async function projectDefaults(projectId: string) {
     try {
-      const options = await bb.sdk.projects.defaultExecutionOptions({ projectId });
+      const options = await ctx.host.projects.defaults(projectId);
       return options?.providerId ? { providerId: options.providerId, model: options.model ?? "" } : null;
     } catch {
       return null;
@@ -243,7 +243,7 @@ export function createSettingsRuntime(ctx: Ctx) {
   }
 
   async function defaultHostId() {
-    const hosts = await bb.sdk.hosts.list();
+    const hosts = await ctx.host.machines.list();
     const host = hosts.find((candidate) => candidate.status === "connected") ?? hosts[0];
     if (!host) throw new Error("No BB host is registered; a host is required for a managed worktree.");
     return host.id;
@@ -252,7 +252,7 @@ export function createSettingsRuntime(ctx: Ctx) {
   /** The machine a role's thread will actually run on, or null when unknown. */
   async function projectHostId(projectId: string, stopped?: () => boolean) {
     try {
-      const project = await bb.sdk.projects.get({ projectId });
+      const project = await ctx.host.projects.get(projectId);
       if (stopped?.()) return null; // an abandoned tick starts no host lookup
       const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
       return source?.hostId ?? await defaultHostId();
@@ -270,7 +270,7 @@ export function createSettingsRuntime(ctx: Ctx) {
   /** The target project's own local checkout path, or null when unknown. */
   async function projectPath(projectId: string) {
     try {
-      const project = await bb.sdk.projects.get({ projectId });
+      const project = await ctx.host.projects.get(projectId);
       const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
       return source?.path ?? null;
     } catch (error) {
@@ -281,7 +281,7 @@ export function createSettingsRuntime(ctx: Ctx) {
 
   async function environmentHostId(environmentId: string) {
     try {
-      return (await bb.sdk.environments.get({ environmentId })).hostId;
+      return (await ctx.host.environments.get(environmentId)).hostId;
     } catch (error) {
       bb.log.warn(`Could not resolve the machine for ${environmentId}: ${String(error)}`);
       return null;

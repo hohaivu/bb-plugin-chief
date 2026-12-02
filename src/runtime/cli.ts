@@ -134,7 +134,7 @@ export function registerCli(ctx: Ctx) {
           if (registered && registered.role !== "chief") {
             return fail(`Thread ${threadId} is already a managed ${registered.role} (“${registered.title}”). Adopting it would discard its branch, forge links, and report.`);
           }
-          const thread = await bb.sdk.threads.get({ threadId });
+          const thread = await ctx.host.threads.get(threadId);
           const previous = ctx.chiefForProject(thread.projectId);
           if (previous && previous.thread_id !== threadId && registered && !ctx.compatibleSuccessor(previous, registered)) {
             return fail(`Thread ${threadId} belongs to Coordinator ${ctx.liveCoordinatorId(registered)}; the project's Chief ${previous.thread_id} does not. Adopting it would move that work to another Coordinator.`);

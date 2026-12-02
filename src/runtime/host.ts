@@ -145,7 +145,7 @@ export function registerHost(ctx: Ctx) {
       return { role: !row ? null : row.role === "worker" ? (kind.success ? kind.data : "worker" as const) : row.role };
     },
     modelConfiguration: async () => ({
-      hosts: await Promise.all((await bb.sdk.hosts.list()).map(async (host) => {
+      hosts: await Promise.all((await ctx.host.machines.list()).map(async (host) => {
         const connected = host.status === "connected";
         const selections = {
           chief: ctx.readRoleModel(host.id, "chief"),

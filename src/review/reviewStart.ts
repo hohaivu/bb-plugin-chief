@@ -8,12 +8,12 @@ import { helperPrompt, lensSection, loadLenses } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
 import { clip, clipMiddle, recordedLines, type RecordedCommand } from "../core/text";
 import { terminal } from "../types";
+import type { HostThread } from "../host/port";
 import { repairTarget, type GateTarget, type ReviewGate, type ThreadStore } from "../db/threadStore";
 import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type PinnedHead, type ReviewBriefInput } from "./reviewBrief";
 import { chainOf, isReady, isWriter, type PlanWave } from "../plan/waveSchedule";
 
 type Database = ReturnType<BbPluginApi["storage"]["database"]>;
-type LiveThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
 
 
 /** What startReview and startBranchReview read of a managed_threads row; the server's ManagedRow satisfies it. */
@@ -59,7 +59,7 @@ interface ReviewInsert {
 /** What a review attempt asks of the BB host and the plugin server. */
 export interface ReviewHost<Row> {
   /** Waits for the worker's turn to end after its report, then refuses (with the shared busy wording) while it is still busy. */
-  settledLive: (worker: Row) => Promise<LiveThread>;
+  settledLive: (worker: Row) => Promise<HostThread>;
   projectPath: (projectId: string) => Promise<string | null>;
   /** The machine the project's reviewer runs on. */
   projectHost: (projectId: string) => Promise<string>;
