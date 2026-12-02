@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { fill, prompt } from "../src/prompts";
-import { roleRules } from "../src/core/roleRules";
+import { chiefProcedure, roleRules } from "../src/core/roleRules";
 
 const dir = join(__dirname, "../src/prompts");
 
@@ -37,5 +37,13 @@ test("every role and kind gets filled rules", () => {
     const text = roleRules(role, kind);
     expect(text.trim()).not.toBe("");
     expect(text).not.toContain("{{");
+  }
+});
+
+test("the Chief procedure is filled with and without planning, leaving no gap where a line was dropped", () => {
+  for (const planning of [true, false]) {
+    const text = chiefProcedure(planning);
+    expect(text).not.toContain("{{");
+    expect(text).not.toMatch(/^- .*\n\n- /m);
   }
 });

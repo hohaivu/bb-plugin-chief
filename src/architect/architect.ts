@@ -4,7 +4,7 @@ import { modelFlags, worktreeEnvironment, type ManagedSpawn } from "../research/
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
-import { readPrompt } from "../prompts";
+import { prompt, readPrompt } from "../prompts";
 
 export { modelSelectionSchema, type ModelSelection } from "../types";
 
@@ -27,9 +27,11 @@ export function loadEpicRules(): string | undefined {
   return readPrompt("epic-rules.md");
 }
 
+const ARCHITECT_LINE = prompt("chief/architect-line.md");
+
 /** The one chief_architect instruction line: Chief's, while the switch is on. */
 export function architectLine(role: string, settings: ResearchSettings | null) {
-  return role === "chief" && settings?.enabled ? "Use chief_architect for read-only research and design by an Architect thread." : null;
+  return role === "chief" && settings?.enabled ? ARCHITECT_LINE : null;
 }
 
 /** An Architect's prompt: ticket-blind helper research (stages 1-2), then its own choice of outcome: a user-approved design.md or an answer. */

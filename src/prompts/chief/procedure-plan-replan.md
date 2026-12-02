@@ -1,0 +1,2 @@
+- A plan that turns out wrong after approval goes to a fresh chief_plan, never revises.
+- A Spec delta that cannot be built goes to a fresh chief_plan.
