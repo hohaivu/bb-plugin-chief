@@ -165,9 +165,13 @@ Reason: the reviewer cannot start before its context file exists, so the prompt 
 
 `bb.settings.define` declares the settings. The code reads them when it uses them, for example `settings.get()` for `cascadeArchive` at spawn. `createReviewStart` receives its dependencies from `server.ts`.
 
+The settings `reviewEngine` and `prAgentDir` are retired. No code reads them, and a stored value changes no review output. Reason: pr-agent is removed, see [Review lens helpers replace pr-agent](../decisions/2026-12-02-review-lens-helpers.md).
+
 ### Finding limits
 
 A reviewer's ready report carries `findings`. Each finding has `file` (1 to 300 characters), `message` (1 to 1000), `severity` (`blocking` or `nit`), an optional `line` (integer, 1 or more), and an optional `fix` (at most 1000). A report has at most 40 findings. `request_changes` needs at least one blocking finding. `approve` allows none. Reason: Chief routes on the verdict field.
+
+The three character limits are the constants `FINDING_FILE_MAX`, `FINDING_MESSAGE_MAX` and `FINDING_FIX_MAX` in `src/reportLimits.ts`. Report intake and the reviewer prompt both read them. Reason: one value keeps the prompt and the intake in step.
 
 ## Review Helpers
 
@@ -201,10 +205,12 @@ Each rules file `src/prompts/lenses/<id>.md` has three headings: Scope, Check an
    A `{"blocked": …}` block, no block, or any block that breaks these rules fails that lens.
 7. The reviewer reviews each failed lens itself, after every helper is idle, in `error` or confirmed stopped.
 8. The reviewer uses valid helper findings as given. It does not re-check them in the code.
-9. The reviewer merges its findings with the helper findings. Two findings merge only when target, file, line and problem all match. It never merges across targets. A merged finding keeps its target and stays blocking if either source finding is blocking. A plan review prefixes each message with `[<branch>] `.
+9. The reviewer merges its findings with the helper findings. Two findings merge only when target, file, line and problem all match. It never merges across targets. A merged finding is blocking if either source finding is blocking. Each finding keeps its target until the end.
 10. When blocking findings alone exceed 40, the reviewer folds the blocking findings of one target and file into one finding that names the lines. It keeps every blocking finding, fills the rest with nits and names the dropped nit count in its result.
-11. The reviewer sends one `chief_report`. When the prompt has a `## Review helpers` section, its result starts with the `Lenses:` line (see Result).
-12. After the report is accepted, the reviewer archives each helper with `bb thread archive <id>`. A failed archive appears in its final message.
+11. A plan review (more than one target) adds the prefix `[<branch>] ` to each message once. It adds no prefix to a message that already starts with it. The prefix runs after the merge and the fold, so it applies to each final finding.
+12. The reviewer checks every final finding against the limits in [Finding limits](#finding-limits). A message has 1 to 1000 characters after trimming. A file has 1 to 300. A fix has at most 1000. The reviewer shortens an over-long message or fix. The shorter text keeps the problem, the target and the severity. Reason: report intake refuses the whole report when one finding is over a limit.
+13. The reviewer sends one `chief_report`. When the prompt has a `## Review helpers` section, its result starts with the `Lenses:` line (see Result).
+14. After the report is accepted, the reviewer archives each helper with `bb thread archive <id>`. A failed archive appears in its final message.
 
 ### Result
 
@@ -398,6 +404,7 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 | A completed worker of a closed gate gets a refusal, and no re-pin or launch runs. | The closed gate keeps its verdicts. |
 | A chat fix that joined an open chain gate completes only when that gate passes. | The chat fix must not bypass the gate. |
 | A reviewer that ends without `chief_report` gets the no-report recovery in the `chief_review` reply. | An ended turn never sends the report it owes. |
+| Every final finding of a report meets the intake limits after the branch prefix. The reviewer shortens an over-long message or fix and keeps its problem, target and severity. | Report intake refuses the whole report when one finding is over a limit. |
 | A docs repair is admitted only for the exact row of a `docsRepair` decision, with no busy holder. | A code-only pass and a busy branch both need no repair. |
 | A blocked docs repair gets `escalate` with its in-place `chief_continue` route. | The blocked repair already reported, so waiting stalls. |
 
