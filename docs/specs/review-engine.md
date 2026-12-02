@@ -2,11 +2,10 @@
 
 ## Purpose
 
-The review engine decides how a Chief-managed worker reviewer forms its verdict for review targets pinned to a pull request head. The default engine reads the code. Two optional engines add pr-agent, an external review tool.
+The review engine decides how a Chief-managed worker reviewer forms its verdict for review targets pinned to a pull request head. The reviewer reads the code itself. A first gate review may also spawn up to four lens helpers, one per review area (UX, Code Simplicity, Edge Cases, Security).
 
 ## Domain Terms
 
-- **Engine**: the setting `reviewEngine`. Its values are `reviewer`, `pr-agent`, and `both`.
 - **Target**: one worker that a review covers. A target is pinned when the gate reads its head commit: the pull request head, else the branch head on origin. Otherwise it is not pinned.
 - **Target line**: one line of a plan review subject. It covers one pull request (pinned targets) or one branch (unpinned targets), and names every worker of that group.
 - **Review gate**: the one review of a plan (or of an unplanned task). It holds one reviewer, and its targets stay pinned. Its fix run joins it when needed. See Review Gate.
@@ -16,45 +15,41 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 - **Docs repair**: a Spec Writer that replaces a row to fix the docs findings of a gate. See Docs Repair.
 - **Gate decision**: the state that `gateDecision` returns for a gate: start, restart, wait, fix, docsRepair, escalate or pass.
 - **Accepted gap**: a verification gap that Chief accepted before the review and passed in `acceptedGaps`.
-- **Outcome**: the one result an engine gives for a target: definitive, needs_review, failure, or not pinned.
-- **Wrapper**: the script `pr-agent-review.sh` in the attempt folder. It runs pr-agent and prints a translated result.
-- **Helper**: a plain BB child thread named `Review helper`. It does the direct review in `both` mode.
-- **Direct review**: the plain review in which the reviewer reads the code.
-- **Fallback**: a direct review that replaces a failed or inconclusive engine step.
+- **Lens**: one review area with a rules file in `src/review/lenses/`. The lenses are UX, Code Simplicity, Edge Cases and Security.
+- **Review helper**: a plain BB child thread named `Review helper: <Lens>`. It reviews one lens for the reviewer. It has no managed row.
 - **Reviewer storage**: `$BB_THREAD_STORAGE` of the reviewer thread.
-- **Attempt folder**: `<BB data dir>/chief/<projectId>/<worker id>/review-<report number>/<attempt id>/`, Chief's data folder for the reviewed worker, on the host the reviewer runs on. The attempt id is a fresh 8-character id for each review start, so a repeat review never reads another attempt's files. The code writes `review-context.md`, the wrapper and the helper prompt here before the reviewer is spawned. The prompt and the engine section name the absolute path, as that host returned it.
+- **Attempt folder**: `<BB data dir>/chief/<projectId>/<worker id>/review-<report number>/<attempt id>/`, Chief's data folder for the reviewed worker, on the host the reviewer runs on. The attempt id is a fresh 8-character id for each review start, so a repeat review never reads another attempt's files. The code writes `review-context.md` and the lens helper files here before the reviewer is spawned. The prompt and the lens section name the absolute paths, as that host returned them.
 
 ## Ownership and Entry Points
 
 | Entry point | File | Role |
 | --- | --- | --- |
-| `reviewEngine(raw)` | `src/review/prAgent.ts` | Parses the two settings. It is the only validation point. |
-| `prAgentScript(dir)` | `src/review/prAgent.ts` | Returns the wrapper text, which includes the translation step. |
-| `prAgentSection(mode, targets, dir)` | `src/review/prAgent.ts` | Returns the prompt lines that name the engine rules. |
-| `helperPrompt(reviewerPrompt, context)` | `src/review/prAgent.ts` | Returns the helper prompt. |
+| `loadLenses()` | `src/review/lenses.ts` | Returns the lenses whose rules file is readable, in fixed order. |
+| `helperPrompt(reviewerPrompt, context, lens)` | `src/review/lenses.ts` | Returns the content of one helper file. |
+| `lensSection(lenses, dir, execution)` | `src/review/lenses.ts` | Returns the prompt lines under `## Review helpers`. |
+| `modelFlags(execution)` | `src/research/managedSpawn.ts` | Returns the `--provider` and `--model` flags of a model pick. |
 | `reviewContext(input)` | `src/review/reviewStart.ts` | Returns the context text. It is a pure function. |
 | `computeImpactSlice` | `src/review/impactSlice.ts` | Returns the impact slice, the changed paths (`changed`) and the docs history (`docsHistory`). |
 | `reviewParams` | `src/tools/review.ts` | Defines the `chief_review` inputs, `focus` and `acceptedGaps` included. |
-| `startReview` | `src/review/reviewStart.ts` | Opens or joins the review gate, pins its targets, re-pins them on each later launch, and launches the missing side or the re-review. Reads the engine once at review start. It appends the section and writes the files. |
+| `startReview` | `src/review/reviewStart.ts` | Opens or joins the review gate, pins its targets, re-pins them on each later launch, and launches the missing side or the re-review. On a first gate review it writes the lens helper files and appends the lens section. |
 | `gateDecision(gate)` | `src/plan/planProgress.ts` | Returns the gate decision from the gate row, its rows and the reviewer verdict. It is pure. |
 | `chainGate(threadId)` | `src/runtime/nextAction.ts` | Returns the newest gate on the row's `replaces:` chain, planned or unplanned. It only reads. |
 | `gateOf(row)`, `gateLine(gate, decision)` | `src/runtime/nextAction.ts` | `gateOf` returns the gate and its decision for a row: its own gate, else the open unplanned chain gate. `gateLine` renders the gate's next call. |
 | `fixAdmission`, `docsRepairGate` | `src/runtime/delegation.ts` | `fixAdmission` admits the fix run and the docs repair of a gate, and refuses every other second repair. `docsRepairGate` names the unplanned gate whose docs repair a row is. |
 | `completionRefusal` | `src/runtime/completion.ts` | Refuses `chief_complete` unless the row's gate decision is `pass`. |
 | `review_gates` | `src/db/migrations.ts` | Stores one row for each gate: its key, its pinned targets and its reviewer and fix ids. The tester and corrector columns are legacy. |
-| `bb.settings.define` | `server.ts` | Defines `reviewEngine` and `prAgentDir`. |
 
-`startBranchReview` never reads the engine. An unowned branch review always uses the direct review.
+`startBranchReview` and the advisory re-review write no helper file and use no helpers.
 
 ## Plain Review (baseline)
 
-This section describes the behaviour of the code at commit 6638ef5, before the engine. The `reviewer` engine keeps it unchanged.
+This section describes the behaviour of the code at commit 6638ef5, before the review helpers. The first gate review keeps it, except for the lens helpers in Review Helpers.
 
 Code paths: `reviewerPrompt`, `reviewBrief`, `startReview`, `startBranchReview` in `src/review/reviewStart.ts`. `REVIEW_ONLY` in `src/core/roles.ts`. The `bb.settings.define` block and the `createReviewStart` call in `server.ts`. `checkReport` in `src/report/reportIntake.ts` and `reportFinding` in `server.ts`, for the finding limits only.
 
 ### Reviewer prompt
 
-`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the reviewer rules, such as the gate rule, the docs-ownership policy and the read-in-full policy. The reviewer loads no skill. `prAgent.ts` no longer restates the rule that a reviewer runs no checks.
+`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the reviewer rules, such as the gate rule, the docs-ownership policy and the read-in-full policy. The reviewer loads no skill.
 
 CHANGED: the invariant prefix of `reviewerPrompt` holds the gate rule, the docs-ownership policy (the `Chief-Spec-Writer` trailer) and the read-in-full policy for `review-context.md`. The docs-ownership policy applies only when the brief has a `## Docs ownership` section. The read-in-full policy renders only when the brief names a context file. `reviewBrief` carries only the conditional Spec Writer list and the per-run context path or inline context.
 
@@ -151,7 +146,7 @@ The review start chooses the base ref of the slice for each target without a pin
    - When it starts nothing and the reviewer is not busy, the reply is the gate's next executable call (`gateLine`). It never says that the reviewer runs. Reason: a finished reviewer that the reply names as running gives Chief no next step.
    - When that reviewer ended its turn without a `chief_report`, the reply is the no-report recovery: inspect it, then `chief_continue` it for its report. Reason: an ended turn never sends the report it owes, so waiting on it stalls the review.
 5. It reads the impact slices. They never refuse a review. Each success carries the changed paths and the docs history.
-6. It writes `review-context.md` to the attempt folder, before the launch. It makes 3 attempts with 1 s then 2 s of backoff. The file content is the context plus a newline. An empty context writes no file.
+6. It writes `review-context.md` to the attempt folder, before the launch. It makes 3 attempts with 1 s then 2 s of backoff. The file content is the context plus a newline. An empty context writes no file. A first gate review also writes its lens helper files there, see Review Helpers.
 7. It builds the brief and launches the reviewer in a fresh managed worktree on the pinned commit. The prompt names the absolute path that the write returned.
 8. When all 3 attempts fail, it sends one Chief alert with the key `review-<report number>/<attempt id>/review-context:<worker id>`. The launch still happens, and the prompt carries the context inline under `## review-context.md`. When the alert fails, it logs the failure. The write never throws.
 
@@ -174,94 +169,62 @@ Reason: the reviewer cannot start before its context file exists, so the prompt 
 
 A reviewer's ready report carries `findings`. Each finding has `file` (1 to 300 characters), `message` (1 to 1000), `severity` (`blocking` or `nit`), an optional `line` (integer, 1 or more), and an optional `fix` (at most 1000). A report has at most 40 findings. `request_changes` needs at least one blocking finding. `approve` allows none. Reason: Chief routes on the verdict field.
 
-## Engine Behaviour (this change)
+## Review Helpers
 
-### Settings
+A first gate review may spawn lens helpers. Each helper reviews one lens, and the reviewer sends one report that merges all findings. Other reviews use no helpers, see Starting a review and Branch review.
 
-| Setting | Default | Effect |
+### Lenses
+
+| Lens | ID | Picked when |
 | --- | --- | --- |
-| `reviewEngine` | `reviewer` | `reviewer`, `pr-agent`, or `both`. |
-| `prAgentDir` | `/Volumes/VuHo_T5/Develop/personal/research/pr-agent` | The directory where `uv run pr-agent` runs. |
+| UX | `ux` | UI, user-facing text, CLI output or error messages change. |
+| Code Simplicity | `simplicity` | New modules, abstractions or options appear, or the change is over about 200 lines. |
+| Edge Cases | `edge-cases` | Parsing, state, concurrency, limits, time, money or migration change. |
+| Security | `security` | Auth, secrets, outside input, shell, paths, network or permissions change. |
 
-`reviewEngine()` trims each value. The mode is `pr-agent` or `both` only for that exact trimmed string. Any other value gives `reviewer`. An empty or non-string directory gives the default. `startReview` reads the settings once at review start. A rejected read gives `reviewer` and logs the error.
+The reviewer picks no lens for a docs-only, test-only or config-only change, or for a diff under about 50 changed lines. A picked lens has one helper, so a review has at most four helpers.
+
+Each rules file `src/review/lenses/<id>.md` has three headings: Scope, Check and Do not report. The code reads the files at review start from `dist/lenses/`, then from the source. The build copies them. A lens whose file cannot be read is not offered.
 
 ### Flow
 
-1. `startReview` builds the brief as in the plain review.
-2. In `reviewer` mode, the prompt and the files stay as in the plain review.
-3. In another mode, the prompt is the plain prompt plus the engine section. The section lists every target once.
-4. Before the launch, the code writes `review-context.md` to the attempt folder, as in Starting a review.
-5. Before the launch, when some target is pinned, the code writes `pr-agent-review.sh` to the attempt folder. In `both` mode it also writes `review-helper.md` there. If the wrapper cannot be written, the prompt has no engine section and the reviewer does a direct review. If the helper prompt cannot be written, the section has no helper lines and no helper spawn command: the reviewer does the direct half itself, a direct review of every target (definitive pr-agent outcomes included) combined with the pr-agent outcomes, and the result line says `direct half: reviewer (helper prompt not written)`.
-6. A write of either of these files follows the same 3 attempts. After 3 failures one Chief alert names the file. The alert key is `review-<report number>/<attempt id>/<file name without extension>:<worker id>`, for example `review-3/1a2b3c4d/pr-agent-review:<worker id>`. The text says the reviewer falls back to a direct review. The launch stays.
-7. The reviewer runs the wrapper once for each distinct `<url> <sha>` pair. It then gives each target one outcome.
-8. The reviewer sends one `chief_report`.
+1. The reviewer checks out the pinned head and reads the diff.
+2. The reviewer picks lenses by the rules above.
+3. The reviewer spawns one helper for each picked lens, titled `Review helper: <Lens>`. The spawn uses `--parent-notifications off`, the reviewer as lifecycle owner, and the reviewer's model pick (`modelFlags(prepared.execution)`).
+4. The reviewer does its own general review while the helpers run.
+5. The reviewer waits for each helper for 540 s, at most twice. A helper that is not idle or failed gets `bb thread stop`, and the reviewer confirms the stop with `bb thread show`.
+6. The reviewer reads the last fenced `json` block of each helper. A block that breaks the verdict or finding rules, or a `{"blocked": …}` block, fails that lens.
+7. The reviewer reviews each failed lens itself, after its stop is confirmed.
+8. The reviewer uses valid helper findings as given. It does not re-check them in the code.
+9. The reviewer merges its findings with the helper findings. Two findings merge only when target, file, line and problem match. It never merges across targets. A plan review prefixes each message with `[<branch>] `.
+10. When blocking findings alone exceed 40, the reviewer folds the blocking findings of one target and file into one finding that names the lines. It keeps every blocking finding and fills the rest with nits.
+11. The reviewer sends one `chief_report`. Its result starts with the `Lenses:` line.
+12. After the report is accepted, the reviewer archives each helper with `bb thread archive <id>`. A failed archive appears in its final message.
 
-### Outcomes
+### Result
 
-| Outcome | When | `pr-agent` mode | `both` mode |
-| --- | --- | --- | --- |
-| definitive | The wrapper exits 0 with `changes_required` or `no_concerns_found`. | The reviewer uses the findings as given, without re-reading the code. | Same. |
-| needs_review | The wrapper exits 0 with `needs_review`. | Direct review of the target, starting from the findings. | The findings stay nits. The helper covers the target. |
-| failure | The wrapper exits non-zero, a tool error or tool timeout occurs, or stdout is not exactly one JSON line. | Direct review of the target. | Only the direct half covers the target. |
-| not pinned | The target has no pinned head. | Direct review. | Direct half only. |
+The first line of the result is `Lenses: <names or none>: <reason>`. Each picked lens then has one line: `<name>: helper` or `<name>: reviewer (<reason>)`.
 
-The reviewer names the reason of each fallback in its result. The result starts with `Engine: <mode>`.
+### Helper files
 
-### Section rules
+- The code writes one file `review-helper-<id>.md` for each lens that loads. It writes the files to the attempt folder before the launch.
+- A file holds a header, the reviewer prompt byte for byte, the lens rules under `## Lens: <name>`, and the context under `## review-context.md`. The context appears only when `review-context.md` was written.
+- The header tells the helper to review only its lens. It forbids `chief_*` calls, thread spawns, file edits, commits, pushes and git commands that change the shared checkout.
+- The helper ends with a fenced `json` block with `verdict`, `findings`, `result` and optional `regression`. A blocked helper ends with a `{"blocked": …}` block instead.
+- Each write uses `writeStorage` with 3 attempts. After 3 failures one Chief alert with key `review-<n>/<attempt>/review-helper-<id>:<worker>` says that the reviewer reviews the lens itself.
+- A lens whose write fails is not offered. The launch still happens.
+- With at least one file written, the prompt is the plain prompt plus the `## Review helpers` section. With none, it is the plain prompt.
 
-- The section adds to the plain prompt. Every rule above it holds unless the section names an exception. It has no exclusive list of allowed commands.
-- The ban on builds, linters, typecheckers, and tests holds. Direct-review reads (`git fetch`, `git checkout`, `git diff`, `gh pr view`, `glab mr view`) stay allowed.
-- With no pinned target, the section holds only the heading and a direct-review line. The line says `no pinned pull request head`. It names no wrapper and no helper.
-- A mixed review lists each unpinned target as direct.
-- The wrapper call uses a tool timeout of 570000 ms. A missing wrapper file gets one retry after 10 seconds. Then the outcome is failure `wrapper missing`.
-- The reviewer aggregates once. It merges two findings only when target, file, line, and problem match. It never merges across targets. A plan review prefixes each message with `[<branch>] `.
-- Over 40 findings: keep every blocking finding and fill with nits. When blocking findings alone exceed 40, fold the blocking findings of one target and file into one finding that names the lines. The reviewer never drops a blocking finding.
+### Invariants
 
-### Wrapper
-
-The wrapper is a bash 3.2 script. Usage: `bash pr-agent-review.sh <pr_url> <pinned_sha>`. The output file `pr-agent-<first 12 of sha>.json` stays next to the script as evidence. The script removes a stale output file before the run.
-
-1. Validate the arguments, the directory, `uv`, `gh`, and the host `github.com`.
-2. Compare the pull request head with the pinned sha. Mismatch or `gh` failure ends the script, and pr-agent does not run.
-3. Run `uv run pr-agent --pr_url <url> --json-output <path> review` in the directory, with the five environment variables below.
-4. Compare the head again. Mismatch or `gh` failure ends the script, even when pr-agent succeeded.
-5. Translate the output file and print one JSON line.
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | One JSON line on stdout. |
-| 2 | Usage, missing directory, missing `uv` or `gh`, or a host that is not GitHub. |
-| 3 | The head moved or cannot be read. |
-| 4 | A step ran out of time. |
-| 5 | pr-agent exited non-zero. |
-| 6 | The output is invalid: missing, empty, malformed, stale, a recommendation outside the three values, an issue without a file, or `changes_required` with no issue. |
-
-Every failure prints one line `pr-agent-review: <step>: <reason>` on stderr. Stdout stays empty.
-
-Translation table:
-
-| pr-agent `merge_recommendation` | Verdict | Finding severity |
-| --- | --- | --- |
-| `changes_required` | `request_changes` | blocking |
-| `no_concerns_found` | `approve` | nit |
-| `needs_review` | `approve` | nit |
-
-A finding has `file` (the trimmed `relevant_file`, at most 300), `message` (`<issue_header>: <issue_content>`, at most 900), and `line` (`start_line` when it is an integer of 1 or more, else absent). It has no `fix`. The JSON line also holds `prUrl`, `sha`, `recommendation`, and `filesNotReviewed`.
-
-### Helper (`both` mode)
-
-The helper is a plain child thread. It has no managed role.
-
-1. The reviewer checks that `review-helper.md` exists. It waits 10 seconds once, then treats a missing file as a failed direct half. This wait does not apply to `review-context.md`.
-2. The reviewer spawns the helper with `--lifecycle-owner-thread` set to its own thread and `--parent-notifications off`.
-3. The helper reviews every target in the shared checkout. It ends with a fenced `json` block: `verdict`, `findings`, `result`, and optional `regression`. It calls no `chief_*` tool.
-4. The reviewer waits for the helper after the wrapper runs. The wait is 540 s and runs at most twice.
-5. A helper that is not idle or failed gets `bb thread stop`. The reviewer confirms the stop with `bb thread show`.
-6. The reviewer reads the last `json` block. A block that breaks the verdict or finding rules, or a `{"blocked": …}` block, fails the direct half.
-7. A failed direct half means the reviewer reviews every target itself, after the stop is confirmed.
-8. After `chief_report` is accepted, the reviewer archives the helper. A failed archive appears in its final message.
-
-`review-helper.md` holds a header, the plain prompt byte for byte, and the context under `## review-context.md`. The header replaces the instruction to read `review-context.md` and the `chief_report` and blocked rules. It never mentions a missing-file rule. It never holds the engine section. When the plain prompt already carries the context inline, the file does not hold the context a second time.
+- A gate still holds one reviewer. Helpers have no managed row and never call `chief_*` tools. Reason: only the reviewer reports to Chief.
+- The cap is four helpers, one for each lens, by prompt text. Reason: the lens rules pick one helper per lens.
+- Helpers read the shared checkout and write nothing, by prompt text only. No code guard enforces this. Reason: a guard is outside this change.
+- The reviewer does not change the shared checkout while a helper can run. It stops each helper and confirms the stop first. Reason: one checkout serves two agents.
+- An unconfirmable stop is the only blocked path of the review helpers. The report names the helper id. Reason: the reviewer cannot use the checkout safely.
+- The reviewer archives a helper only after `chief_report` is accepted. A failed archive never undoes the report. Reason: the required result comes before optional cleanup.
+- `startBranchReview` and the advisory re-review write no helper file and get no `## Review helpers` section. Reason: a branch review has no pinned worker, and a re-review keeps its single advisory run.
+- The gate, the verdict, `reportIntake`, the ledger and the approve gate are unchanged. Reason: helpers only change how the reviewer forms its verdict.
 
 ## Review Gate
 
@@ -403,26 +366,15 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 
 | Contract | Reason |
 | --- | --- |
-| `reviewer` mode produces the same prompt, files, and alerts as the plain review. An invalid setting value gives `reviewer`. | The engine changes no behaviour without opt-in. |
-| `startBranchReview` ignores the engine. | The engine binds to a pinned head of a managed worker. |
-| Every target gets exactly one outcome. | One report covers every target of a plan. |
-| A definitive outcome is translated without re-verification. | See the decision note. |
+| A first gate review with no readable lens file gets the plain prompt and writes only `review-context.md`. | With no lens, the review is the plain review. |
 | The verdict is `request_changes` if and only if a retained finding is blocking. | `checkReport` refuses any other report. |
 | The reviewer never drops a blocking finding to fit the cap, and never merges findings across targets. | Each branch owns its findings. |
-| Every pr-agent call carries `CONFIG__PUBLISH_OUTPUT=false`, `CONFIG__PROPAGATE_TOOL_ERRORS=true`, `PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION=true`, `CONFIG__USE_REPO_SETTINGS_FILE=false`, and `CONFIG__USE_GLOBAL_SETTINGS_FILE=false`. | pr-agent never posts to the pull request. The last two variables stop the reviewed repository or organization from enabling posting. |
-| A moved or unreadable head never gives exit 0. | The verdict binds to the pinned commit. |
-| Every wrapper step has a time limit. The script returns within 540 s plus 5 s of kill grace. It kills the process group of a step that runs out of time. | The reviewer stays inside its 570 s tool timeout. |
-| The wrapper never uses a GitLab host. | Only the `gh` head check exists. |
-| In `both` mode the reviewer does not change the shared checkout while the helper can run. It stops the helper and confirms the stop first. | One checkout serves two agents. |
-| An unconfirmable stop is the only blocked path of the engine section. The report names the helper id. | The reviewer cannot use the checkout safely. |
-| The reviewer archives the helper only after `chief_report` is accepted. A cleanup failure never undoes the report. | Required result comes before optional cleanup. |
-| A failed write of a new file never throws and never undoes the launch. | The reviewer falls back to a direct review or to the inline context. |
+| A failed write of `review-context.md` or a helper file never throws and never undoes the launch. | The reviewer gets the context inline, or reviews the lens itself. |
 | The code reads the forge head one time for each distinct pull request in a review start. | All targets of one pull request must share one pinned commit. |
 | `review-context.md` is written before the launch. | A launched reviewer never names a file that does not exist. |
 | `changed` equals the set of `git diff --name-only -z --no-renames <merge-base> <sha>`. A failed lookup gives `null`, never `[]`. | The conditional blocks need a complete path list, binary and mode-only paths included. |
 | `docsHistory` is true when some non-merge commit in `<merge-base>..<sha>` touches docs/, a reverted change included. A failed lookup gives `null`, never `false`. | The ownership rule is per commit. |
 | Unknown paths or unknown docs history keep `## Docs ownership`. | A failed lookup never removes a rule. |
-| The engine changes no ledger, verdict storage, approve gate, or lesson rule. The engine appears only in the result text. | The engine is a way to form a verdict, not a new owner. |
 | One writable owner holds a gate at a time: the first target, then the fix run. A docs repair runs only while the fix run is not busy. | Two writers on one checkout can overwrite each other's commits. |
 | For an unplanned worker, `chief_review` and `chief_complete` resolve the same gate. A row never gets "has no review gate" while `chief_review` claims a gate for it. | One gate answers each row, so Chief gets one next call. |
 | `chief_review` never says that a reviewer runs when that reviewer is not busy. It returns the gate's next call. | A reply with no next step stalls the review. |
@@ -439,6 +391,6 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 
 ## Related Decisions
 
-- [Translate pr-agent output without re-verification](../decisions/2026-11-06-pr-agent-no-reverify.md)
+- [Review lens helpers replace pr-agent](../decisions/2026-12-02-review-lens-helpers.md)
 - [One fix run per gate](../decisions/2026-11-18-single-review-gate.md)
 - [Spec Writer may repair docs on an unplanned gate](../decisions/2026-11-25-spec-writer-docs-repair-exception.md)

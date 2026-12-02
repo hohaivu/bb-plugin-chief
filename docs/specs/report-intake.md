@@ -243,7 +243,7 @@ This section covers what Chief hears when a managed thread ends a turn. The inta
 - `launch` in `src/research/managedSpawn.ts` starts each managed thread with BB parent notifications `stuck`. No caller setting overrides it. Reason: the report alert replaces BB's `completed` notice, which BB sent for each report, 26 of 26 in one Chief timeline.
 - BB still sends Chief the failed, interrupted and needs-attention notices. Reason: the plugin does not replace these notices.
 - Chief threads have no parent, so the setting does not apply to them. Reason: Chief spawns outside `launch`.
-- The pr-agent review helper keeps `--parent-notifications off`. Reason: its spawn in `src/review/prAgent.ts` is outside `launch`, and this change leaves it unchanged.
+- The review lens helpers keep `--parent-notifications off`. Reason: the reviewer spawns them with the bb CLI outside `launch`.
 - A thread spawned before this change keeps `auto`, and its `completed` notice, until it is replaced. Reason: the plugin does not update live threads.
 - Under `stuck`, the managed header says that results reach Chief only through `chief_report`. The header forbids `bb thread tell` for results, although BB's guide asks for it under `stuck`. Reason: a tell would duplicate the report alert, and the plugin does not process tells.
 
