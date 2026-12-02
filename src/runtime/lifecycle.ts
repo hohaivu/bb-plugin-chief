@@ -50,7 +50,7 @@ export function createLifecycle(ctx: Ctx) {
   }
 
   const intake = createReportIntake({
-    db, store, ledger, planReview: ctx.planReview, lookupRow, writePlan: ctx.writePlan, writeArtifact: ctx.writeArtifact, writeAlert: ctx.writeAlert, alertChief: ctx.alertChief, enqueueVerdictComments: ctx.enqueueVerdictComments, enqueueBlockedComment: ctx.enqueueBlockedComment,
+    commands: ctx.host.commands, db, store, ledger, planReview: ctx.planReview, lookupRow, writePlan: ctx.writePlan, writeArtifact: ctx.writeArtifact, writeAlert: ctx.writeAlert, alertChief: ctx.alertChief, enqueueVerdictComments: ctx.enqueueVerdictComments, enqueueBlockedComment: ctx.enqueueBlockedComment,
     appendPlanLog: ctx.appendPlanLog, recordedCommands: (...a) => ctx.recordedCommands(...a), reportStamp: ctx.reportStamp,
     readEpic: (threadId) => ctx.readStorageFile(threadId, "epic.md"),
     actionLine: (current) => ctx.nextAction(current, true) ?? ctx.waveWaitLine(current)
@@ -213,7 +213,7 @@ export function createLifecycle(ctx: Ctx) {
         ? [`Usage limit resets at ${new Date(resetAt).toISOString()} (about ${minutes} min from now).`]
         : ["The error does not say when the usage limit resets."]),
       ...(cooling ? [`New chief_delegate/chief_review/chief_plan/chief_consult/chief_architect work on ${cooling.providerId}/${cooling.model} is refused until ${new Date(cooling.until).toISOString()}; other models on ${cooling.providerId} stay usable.`] : []),
-      `Do not spawn a replacement: a fresh thread on the same provider and model hits the same error. Retry this same thread with: bb thread retry ${row.thread_id} --send-at ${backoff} --reason "${usageLimit ? "usage limit reset" : "transient provider error"}"`,
+      `Do not spawn a replacement: a fresh thread on the same provider and model hits the same error. Retry this same thread with: ${ctx.host.commands.retry(row.thread_id, backoff, usageLimit ? "usage limit reset" : "transient provider error")}`,
       "If the retry fails the same way again, escalate to the user (wait for the limit or switch provider/model) instead of retrying again.",
       ...(unrecorded ? [unrecorded] : []),
     ].join("\n"));

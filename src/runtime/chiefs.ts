@@ -25,7 +25,7 @@ export function createChiefs(ctx: Ctx) {
     const count = (chiefCountForProject.get(target) as { count: number }).count;
     const title = handoff ? `Chief · ${name} · ${handoff.title}` : count === 0 ? `Chief · ${name}` : `Chief · ${name} · ${count + 1}`;
     const prompt = [
-      `You are Chief for ${name}. You supervise the ordinary BB threads in the Chief sidebar section.`,
+      `You are Chief for ${name}. You supervise the ordinary ${ctx.host.commands.hostName} threads in the Chief sidebar section.`,
       "",
       "You own the forge for every delegation: run chief_forge_init (planned work only on a plan chain's head wave, since a chain has one branch and one pull request; unplanned work: pass the mission, successCriteria and constraints you will give chief_delegate, since the pull request body is the reviewer's brief), and pass the branch, issueUrl and prUrl it returns to chief_delegate. If it returns a script instead, run it from the project checkout and use the CHIEF_FORGE line it prints. The Git workflow section of the Chief procedure in your instructions has the rest.",
       "Lifecycle alerts are prompts to decide: continue, review, complete, or escalate.",
@@ -76,7 +76,7 @@ export function createChiefs(ctx: Ctx) {
     return [
       "## Handed-off task",
       handoff.coordinatorThreadId
-        ? `Handed off by Coordinator ${handoff.fromChiefThreadId}. It supervises you as a child Chief and sees you in its Children block. It gets an alert when you call chief_escalate, finish all your work, fail, end, or stall (a turn that runs too long, or idle with open work). Answer each message it sends you by running \`bb thread tell ${handoff.fromChiefThreadId}\` with your answer, not only in this thread. The owner answers each Need you in this thread or in the Coordinator's thread; an answer given there reaches you as a \`bb thread tell\` from the Coordinator that starts with \`Owner's decision (relayed by Coordinator):\`; act on it as the owner's decision.`
+        ? `Handed off by Coordinator ${handoff.fromChiefThreadId}. It supervises you as a child Chief and sees you in its Children block. It gets an alert when you call chief_escalate, finish all your work, fail, end, or stall (a turn that runs too long, or idle with open work). Answer each message it sends you by running \`${ctx.host.commands.tell(handoff.fromChiefThreadId)}\` with your answer, not only in this thread. The owner answers each Need you in this thread or in the Coordinator's thread; an answer given there reaches you as a \`${ctx.host.commands.tell()}\` from the Coordinator that starts with \`Owner's decision (relayed by Coordinator):\`; act on it as the owner's decision.`
         : `Handed off by Chief ${handoff.fromChiefThreadId}. It keeps no link to you: it will not see your roster or alerts, and you do not report to it.`,
       "",
       "### Owner's request (verbatim)",
@@ -85,7 +85,7 @@ export function createChiefs(ctx: Ctx) {
       "### Context",
       handoff.context,
       "",
-      "Own this task through completion under your normal rules. Start with chief_roster. Plan it with your own chief_plan when planning applies; the handing-off Chief's planners, workers and reviewers stay with it, so their plan, report and verdict files are evidence only. Then forge, delegate, review and complete. The handoff is evidence, not proof. This handoff is saved at $BB_THREAD_STORAGE/brief.md; re-read it after any context compaction.",
+      `Own this task through completion under your normal rules. Start with chief_roster. Plan it with your own chief_plan when planning applies; the handing-off Chief's planners, workers and reviewers stay with it, so their plan, report and verdict files are evidence only. Then forge, delegate, review and complete. The handoff is evidence, not proof. This handoff is saved at ${ctx.host.commands.storageDir}/brief.md; re-read it after any context compaction.`,
     ].join("\n");
   }
 
@@ -166,7 +166,7 @@ export function createChiefs(ctx: Ctx) {
     const values = await settings.get();
     if (stopped()) throw new Error("abandoned");
     const target = projectId ?? values.chiefProject;
-    if (!target) throw new Error("Configure a default Chief project first: bb plugin config chief set chiefProject <proj-id>");
+    if (!target) throw new Error(`Configure a default Chief project first: ${ctx.host.commands.pluginConfig("chiefProject", "<proj-id>")}`);
     const inFlight = ctx.state.chiefStarts.get(target);
     if (inFlight) {
       try { return await inFlight; }

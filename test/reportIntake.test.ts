@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { contractsOf, createReportIntake, sectionOf, type ReportIntakeAdapters } from "../src/report/reportIntake";
 import { createReviewLedger } from "../src/review/reviewLedger";
@@ -54,7 +55,7 @@ function world(over: Partial<ReportIntakeAdapters> = {}) {
 
   const pendingRows = new Map<string, ThreadInsert<ManagedRow["role"], ManagedRow["state"]>>();
   const adapters: ReportIntakeAdapters = {
-    db,
+    commands: bbCommands, db,
     store: {
       ...store,
       batch: (fn) => { log.push("batch:start"); const result = store.batch(fn); log.push("batch:end"); return result; },

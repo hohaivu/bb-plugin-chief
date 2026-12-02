@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import { APPROVE, NO_DEVIATIONS, PLAN_FIXTURE, REQUEST_CHANGES, approvePlan, wave, completeWorker, delegate, disposeAll, planFile, planTwoWaves, setup, start, status } from "./harness";
 import { forgeAnswers, forged } from "./gateForge";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
@@ -22,7 +23,7 @@ describe("Chief backend", () => {
     expect(state.sent).toHaveLength(1);
     const text = state.sent[0].input[0].text;
     expect(state.sent[0].threadId).toBe(chief.threadId);
-    expect(text).toContain(`bb thread retry ${worker.threadId} --send-at 38m`);
+    expect(text).toContain(bbCommands.retry(worker.threadId, "38m"));
     await state.harness.behavior.emitThreadEvent("thread.failed", { thread: state.live.get(worker.threadId)!, error: null });
     expect(state.sent).toHaveLength(1);
   });
@@ -34,7 +35,7 @@ describe("Chief backend", () => {
     await failWith(state, worker.threadId, "Connection error.");
     expect(state.sent).toHaveLength(1);
     const text = state.sent[0].input[0].text;
-    expect(text).toContain(`bb thread retry ${worker.threadId} --send-at 2m`);
+    expect(text).toContain(bbCommands.retry(worker.threadId, "2m"));
   });
 
   test("transient provider: a non-transient error alerts Chief to reroute, with no retry", async () => {
@@ -46,7 +47,7 @@ describe("Chief backend", () => {
     const text = state.sent[0].input[0].text;
     expect(text).toContain(worker.threadId);
     expect(text).toContain("context window exceeded");
-    expect(text).not.toContain("bb thread retry");
+    expect(text).not.toContain(bbCommands.retry(worker.threadId, "").split(" --send-at")[0]);
   });
 
   const MODEL_COOLDOWN = `cpa API error (429): {"code":"model_cooldown","model":"gpt-6-astra","reset_seconds":2194}`;

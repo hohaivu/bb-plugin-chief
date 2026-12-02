@@ -197,7 +197,7 @@ export function createDelegation(ctx: Ctx) {
       const branch = params.branch ?? targetBranch ?? undefined;
       const prepared = await ctx.managedSpawn.prepare(projectId, { role: "advisor", hostId: await ctx.projectHostId(projectId) });
       const title = `Consult · ${params.title.replace(/^Consult · /, "")}`;
-      const prompt = advisorBrief({ title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch, ...input });
+      const prompt = advisorBrief({ commands: ctx.host.commands, title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch, ...input });
       const thread = await ctx.managedSpawn.launch(prepared,
         { projectId, environment: await readerEnvironment(projectId, branch), title, prompt },
         { role: "advisor", chiefThreadId, planThreadId: targetId, ...(branch ? { branch } : {}) });
@@ -424,7 +424,7 @@ export function createDelegation(ctx: Ctx) {
       }),
       ...(prior?.blocker && prior.last_report_state === "blocked" ? [{ id: prior.thread_id, kind: "spec-writer", wave: prior.plan_wave, blocker: true, text: prior.blocker }] : []),
     ] : [];
-    const { prompt, reviewerBrief, docsWorkFile } = workerBrief({
+    const { prompt, reviewerBrief, docsWorkFile } = workerBrief({ commands: ctx.host.commands,
       title: params.title, chiefThreadId: chief.thread_id, params, wave, waveTotal, waveNext, waveIndependent, stackBase, designWave, implementsDesign,
       contracts, planContextLine, kind, verifyCommand, branch, issueUrl, prUrl, prior, findings, structured, ruledOut, specSources, baseline,
       specDocs, specWave, lane, docsWork, heavyPath, fixRun: fix ? fixRunBrief(fix, prior!) : undefined,

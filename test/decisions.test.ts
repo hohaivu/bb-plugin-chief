@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import { completeWorker, delegate, disposeAll, setup, start } from "./harness";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
@@ -15,7 +16,7 @@ afterEach(disposeAll);
 // pruned and never fails a tool call. Regression: a lost entry, an unbounded file, a read failure that overwrites the file, a write
 // failure that fails chief_roster, an entry that leaks into another Chief's file.
 type State = Awaited<ReturnType<typeof setup>>;
-const DECISIONS_PATH = "Decisions: $BB_THREAD_STORAGE/decisions.md";
+const DECISIONS_PATH = `Decisions: ${bbCommands.storageDir}/decisions.md`;
 const call = (state: State, tool: string, params: object, threadId: string) => state.harness.behavior.callAgentTool(tool, params, { threadId, projectId: "proj_1" }) as Promise<string>;
 const decide = (state: State, id: string, decision: object) => call(state, "chief_roster", { decision }, id);
 const fileOf = (state: State, id: string) => join(state.storageRoot, id, "decisions.md");
@@ -132,7 +133,7 @@ describe("decisions file: chief_roster", () => {
     const state = await setup();
     const chief = (await start(state)).threadId;
     const small = await call(state, "chief_roster", { todo: { text: "first" } }, chief);
-    expect(small).toMatch(/^Decisions: \$BB_THREAD_STORAGE\/decisions\.md\nPending:\n- todo #1: first/);
+    expect(small.startsWith(`${DECISIONS_PATH}\nPending:\n- todo #1: first`)).toBe(true);
     for (let i = 0; i < 40; i++) await call(state, "chief_roster", { todo: { text: `todo ${i} ${"x".repeat(400)}` } }, chief);
     const out = await call(state, "chief_roster", {}, chief);
     expect(out.length).toBeLessThanOrEqual(6_000);

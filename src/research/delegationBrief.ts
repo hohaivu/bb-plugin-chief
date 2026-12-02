@@ -4,6 +4,7 @@ import { isWriter } from "../plan/waveSchedule";
 import type { FailEntry } from "../types";
 import { bullets, clip, clipMiddle } from "../core/text";
 import { quote } from "../forge/forge";
+import type { HostCommands } from "../host/port";
 
 // The delegation split, like reviewBrief in reviewStart.ts: resolve what a replaces: successor inherits, and render
 // the worker, planner and advisor prompts. Pure: startWorker, startPlan and startConsult gather the inputs
@@ -55,12 +56,12 @@ type PriorRow = VerdictRow & {
 };
 
 /** A reviewer's verdict for another thread's prompt: the clipped findings plus where to read them in full. */
-export function verdictPreview(review: VerdictRow, suffix = "") {
+export function verdictPreview(review: VerdictRow, commands: HostCommands, suffix = "") {
   return [
     `Verdict: ${review.verdict ?? "none"}${suffix}`,
     ...(review.verdict_path ? [`Verdict file (read it in full): ${review.verdict_path}`] : []),
     review.summary ?? clip(review.result ?? "", 300),
-    `Full report and last output: bb chief inspect ${review.thread_id}`,
+    `Full report and last output: ${commands.chief("inspect", review.thread_id)}`,
   ];
 }
 
@@ -90,6 +91,7 @@ export function resolveDelegation(params: DelegateInput, prior: PriorRow | undef
 }
 
 export type WorkerBriefInput = {
+  commands: HostCommands;
   title: string;
   chiefThreadId: string;
   params: Pick<DelegateInput, "mission" | "successCriteria" | "constraints" | "context">;
@@ -183,7 +185,7 @@ export type DocsWorkItem = { id: string; kind: string; wave: number | null; bloc
 /** The repair's docs work list. The section is at most DOCS_WORK_MAX characters. It shows the longest prefix of whole items (possibly none)
  * that leaves room for the exact omitted count and every omitted source id. Only when no prefix fits with the ids does the overflow line
  * point to `file`, the full list written to the repair's thread storage; `file` is then that text. */
-function docsWorkSection(wave: number | undefined, items: DocsWorkItem[]): { lines: string[]; file?: string } {
+function docsWorkSection(wave: number | undefined, items: DocsWorkItem[], commands: HostCommands): { lines: string[]; file?: string } {
   const heading = `## Docs work list (wave ${wave})`;
   const closing = "Fix every item that still holds, together with the Spec delta and the docs findings your mission assigns, then fold once (the Fold steps in your rules). List an item already true in the docs at your HEAD under `## Already done`, and one that does not hold under `## Disputed findings`.";
   const lines = items.map((item) => `${item.id} ${item.blocker ? "(blocker)" : `(wave ${item.wave})`}: ${item.text}`);
@@ -192,8 +194,8 @@ function docsWorkSection(wave: number | undefined, items: DocsWorkItem[]): { lin
   for (const line of lines) itemsLen.push(itemsLen[itemsLen.length - 1] + line.length);
   const idsLen = Array<number>(n + 1).fill(0);
   for (let i = n - 1; i >= 0; i--) idsLen[i] = idsLen[i + 1] + items[i].id.length + (i < n - 1 ? 1 : 0);
-  const inlineLine = (shown: number) => `${n - shown} more items not shown. Read each in full with bb chief inspect <id>: its \`## Docs needed\`, or its blocker for the prior writer's id: ${items.slice(shown).map((item) => item.id).join(" ")}.`;
-  const fileLine = (shown: number) => `${n - shown} more items not shown, too many ids to list. All ${n} items, each in full with its source id, kind and wave, are in $BB_THREAD_STORAGE/${DOCS_WORK_FILE}: read that file.`;
+  const inlineLine = (shown: number) => `${n - shown} more items not shown. Read each in full with ${commands.chief("inspect", "<id>")}: its \`## Docs needed\`, or its blocker for the prior writer's id: ${items.slice(shown).map((item) => item.id).join(" ")}.`;
+  const fileLine = (shown: number) => `${n - shown} more items not shown, too many ids to list. All ${n} items, each in full with its source id, kind and wave, are in ${commands.storageDir}/${DOCS_WORK_FILE}: read that file.`;
   // The serialized size: heading, shown lines, the optional overflow line and the closing line, joined by newlines after the empty first line.
   const size = (shown: number, overflow: number) => heading.length + closing.length + itemsLen[shown] + overflow + (shown + (overflow ? 4 : 3) - 1);
   const render = (shown: number, overflow: string) => ["", heading, ...lines.slice(0, shown), ...(overflow ? [overflow] : []), closing];
@@ -212,10 +214,10 @@ function docsWorkSection(wave: number | undefined, items: DocsWorkItem[]): { lin
 
 /** The worker's prompt, its brief, and the cut-down brief its reviewer judges against. */
 export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: string; reviewerBrief: string; /** The full docs work list, only when the brief's section points to it. */ docsWorkFile: string | undefined } {
-  const { title, chiefThreadId, params, wave, waveTotal, waveNext, waveIndependent, stackBase, designWave, implementsDesign, contracts, planContextLine,
+  const { commands, title, chiefThreadId, params, wave, waveTotal, waveNext, waveIndependent, stackBase, designWave, implementsDesign, contracts, planContextLine,
     kind, verifyCommand, branch, issueUrl, prUrl, prior, findings, structured, ruledOut, specSources, specDocs = [], baseline = false, specWave = false, lane = "implementation", docsWork, sharedReview = false, heavyPath = null, fixRun } = input;
   const specWriter = isWriter(kind);
-  const docsSection = specWriter && docsWork?.length ? docsWorkSection(wave, docsWork) : undefined;
+  const docsSection = specWriter && docsWork?.length ? docsWorkSection(wave, docsWork, commands) : undefined;
   const side = specWriter && lane === "side" && branch !== undefined;
   const context = [params.context, planContextLine].filter((value): value is string => Boolean(value)).join("\n\n") || undefined;
   const render = (mission: string, contextText?: string) => [
@@ -241,7 +243,7 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
         ...(findings.verdict_path ? [`Verdict file: ${findings.verdict_path}`] : []),
         ...findingLines(structured, "blocking"),
         ...(structured.some((entry) => entry.severity === "nit") ? ["Optional nits:", ...findingLines(structured, "nit")] : []),
-      ] : verdictPreview(findings)),
+      ] : verdictPreview(findings, commands)),
       ...(specWriter && sharedReview ? ["This review covers several branches and waves. Fix only the docs findings your mission assigns to this wave; leave the others to their owners and do not list them as disputed."] : []),
       ...(findings.recommendation ? [`Recommendation: ${clip(findings.recommendation, 600)}`] : []),
       "First verify each finding against the code and the brief. Fix every blocking finding that holds.",
@@ -277,7 +279,7 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
       "", "## Spec",
       specWave
         ? "The plan file is your source of truth. Pre-plan specs may be stale for the domains this wave touches: where they conflict with the plan, follow the plan and name the conflict in your report. A Spec Writer records this change in docs/ after the last wave of the plan is ready: do not wait for it and do not implement against its docs."
-        : "Read each Spec Writer report below (`bb chief inspect <id>`), docs/INDEX.md and the specs those reports changed, and implement to match them.",
+        : `Read each Spec Writer report below (\`${commands.chief("inspect", "<id>")}\`), docs/INDEX.md and the specs those reports changed, and implement to match them.`,
       ...specDocs,
         specWave
           ? "- If the Spec delta cannot be built, report blocked and recommend a fresh chief_plan."
@@ -307,7 +309,7 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
         : branch ? [`Task branch: ${branch}. Before any file read, sync and record \`Local sync: <sha>\`; push every commit with \`git push origin HEAD:${branch}\`.`] : []),
       ...(prior ? [`${side
         ? `Your worktree is fresh from ${branch}; it does not hold the previous Spec Writer's (${prior.thread_id}) commits. Write the Spec delta again on the current docs of ${branch}; never cherry-pick or merge the previous writer's commits.`
-        : `This worktree already holds the previous worker's changes (${prior.thread_id}); continue from them.`}${prior.result ? "" : ` Its last report: bb chief inspect ${prior.thread_id}`}`] : []),
+        : `This worktree already holds the previous worker's changes (${prior.thread_id}); continue from them.`}${prior.result ? "" : ` Its last report: ${commands.chief("inspect", prior.thread_id)}`}`] : []),
       ...(issueUrl ? [`Tracking issue: ${issueUrl}`] : []),
       ...(prUrl ? [`Draft pull request: ${prUrl}`] : []),
     ] : []),
@@ -344,7 +346,7 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
       "- Planned: the `## Spec delta` of each spec: true wave is your work list. Unplanned: Chief's mission is your Spec delta; it names the docs and domains to change.",
       "- Inputs: the plan file, docs/INDEX.md first, then only the docs/ files the delta names and the decisions they link. Read code only to check a name or path the delta states; a gap goes under `## Open questions`.",
       ...(baseline ? ["- Baseline: a spec wave's plan file has a `## Spec baseline` heading. It names each new docs/specs file and the code paths it covers. For each named file that does not exist at your Base commit, first document the current behaviour of that code as the Baseline steps in your rules say, then apply the Spec delta. Behaviour that looks like a bug goes under `## Open questions` in your report, never into the docs as a contract."] : []),
-      ...(prior && !isWriter(prior.kind) ? [`- Repair: Chief's mission is the docs fix. Read the report of the ${prior.kind ?? "worker"} you replace: bb chief inspect ${prior.thread_id}.`] : []),
+      ...(prior && !isWriter(prior.kind) ? [`- Repair: Chief's mission is the docs fix. Read the report of the ${prior.kind ?? "worker"} you replace: ${commands.chief("inspect", prior.thread_id)}.`] : []),
       "- Record `git rev-parse HEAD` as `Base commit: <sha>` when you start and as `Head commit: <sha>` when you report.",
       side
         ? "- Ready: docs committed and folded onto the branch. A delta item the docs already reflect needs no commit: say so, and record `Fold: none`. Automated Verification: the `git diff --name-only $U..HEAD` of Fold step 4 showing only `docs/` paths, with exit status; `wc -l`"
@@ -410,6 +412,7 @@ export function plannerBrief(input: PlannerBriefInput): string {
 }
 
 export type AdvisorBriefInput = {
+  commands: HostCommands;
   title: string;
   chiefThreadId: string;
   mission: string;
@@ -424,7 +427,7 @@ export type AdvisorBriefInput = {
 
 /** A plan advisor's prompt: the question, the plan files and the plan-review checklist. */
 export function advisorBrief(input: AdvisorBriefInput): string {
-  const { title, chiefThreadId, mission, context, plan, epic, branch } = input;
+  const { commands, title, chiefThreadId, mission, context, plan, epic, branch } = input;
   const head = [
     `You are the managed advisor for “${title}”. Report to Chief thread ${chiefThreadId}.`,
     ...(branch ? [branchLine(branch)] : []),
@@ -450,7 +453,7 @@ export function advisorBrief(input: AdvisorBriefInput): string {
     "", "## Plan to review",
     `Planner ${plan.plannerThreadId} wrote this plan. Read every plan file:`,
     ...plan.paths.map((path) => `- ${path}`),
-    `Planner report: ${plan.reportPath ?? `bb chief inspect ${plan.plannerThreadId}`}`,
+    `Planner report: ${plan.reportPath ?? commands.chief("inspect", plan.plannerThreadId)}`,
     "", "## Plan-review checklist",
     "- Wrong or missing files and callers.",
     "- An unsound wave split or `dependsOn`.",

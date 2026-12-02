@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import { createHash } from "node:crypto";
 import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -379,8 +380,8 @@ describe("Coordinator", () => {
       const lines = (await call(state, "chief_attach", { threadIds: ids }, parent)).split("\n");
       expect(lines).toEqual([
         `${parent}: not attached: is you.`,
-        `${worker}: not attached: is not a Chief row: run \`bb chief adopt --thread ${worker}\` first.`,
-        "thr_nowhere: not attached: is not a Chief row: run `bb chief adopt --thread thr_nowhere` first.",
+        `${worker}: not attached: is not a Chief row: run \`${bbCommands.chief("adopt", "--thread", worker)}\` first.`,
+        `thr_nowhere: not attached: is not a Chief row: run \`${bbCommands.chief("adopt", "--thread", "thr_nowhere")}\` first.`,
         `${archived}: not attached: is archived.`,
         `${finished}: not attached: is complete.`,
         `${other}: not attached: is a Coordinator.`,
@@ -490,7 +491,7 @@ describe("Coordinator", () => {
       const brief = await readFile(join(state.storageRoot, child.id, "brief.md"), "utf8");
       expect(brief).toContain(coord);
       expect(brief).toContain("chief_escalate");
-      expect(brief).toContain(`bb thread tell ${coord}`);
+      expect(brief).toContain(bbCommands.tell(coord));
 
       const plain = await make(state);
       const plainChild = await spawnChild(state, plain);
@@ -537,7 +538,7 @@ describe("Coordinator", () => {
       expect(message.input[0].text).toContain(worker.threadId);
       expect(message.input[0].text).toContain("Fix totals");
       expect(message.input[0].text).toContain(child);
-      expect(message.input[0].text).toContain(`bb thread tell ${child}`);
+      expect(message.input[0].text).toContain(bbCommands.tell(child));
     });
 
     test("a chat-only escalation (planner with no tracking issue) and one without a threadId each alert once", async () => {
@@ -830,7 +831,7 @@ describe("Coordinator", () => {
       await call(state, "chief_roster", { todo: { text: "Far todo" } }, far, "proj_2");
       await call(state, "chief_roster", { todo: { text: "Own todo" } }, coord);
       const text = await call(state, "chief_roster", {}, coord);
-      expect(text.startsWith("Decisions: $BB_THREAD_STORAGE/decisions.md\n## Children\n")).toBe(true);
+      expect(text.startsWith(`Decisions: ${bbCommands.storageDir}/decisions.md\n## Children\n`)).toBe(true);
       expect(text).toMatch(new RegExp(`^- “[^”]*Near child” \\(${near}\\) · project proj_1 · \\w+$`, "m"));
       expect(text).toMatch(new RegExp(`^- “[^”]*Far child” \\(${far}\\) · project proj_2 · \\w+$`, "m"));
       expect(text).not.toContain(stranger);
@@ -887,7 +888,7 @@ describe("Coordinator", () => {
         const child = (await spawnChild(state, coord, { title: `Child ${index}` })).id;
         for (let item = 0; item < 3; item += 1) await call(state, "chief_roster", { todo: { text: `Todo ${index}.${item} ${"x".repeat(300)}` } }, child);
       }
-      const path = "Decisions: $BB_THREAD_STORAGE/decisions.md\n";
+      const path = `Decisions: ${bbCommands.storageDir}/decisions.md\n`;
       const text = await call(state, "chief_roster", {}, coord);
       expect(text.length).toBeLessThanOrEqual(6_000);
       expect(text.startsWith(`${path}## Children\n`)).toBe(true);
@@ -914,7 +915,7 @@ describe("Coordinator", () => {
       state.failWritesMatching(null);
       const own = text.slice(text.lastIndexOf("\nPending:\n") + 1);
       expect(text.length).toBeLessThanOrEqual(6_000);
-      expect(text.startsWith("Decisions: $BB_THREAD_STORAGE/decisions.md\n## Children\n")).toBe(true);
+      expect(text.startsWith(`Decisions: ${bbCommands.storageDir}/decisions.md\n## Children\n`)).toBe(true);
       expect(text).toContain(`\nNote: decisions.md was not updated (see the plugin log).\nPending:\n`);
       // The own block fits whole: all three todos and the last one, exactly as the Pending block renders them.
       expect(own).toBe(`Pending:\n${[1, 2, 3].map((n) => `- todo #${n}: Own todo ${n - 1} ${"x".repeat(80)}`).join("\n")}\n- todo #4: Last own todo`);
@@ -964,7 +965,7 @@ describe("Coordinator", () => {
         if (reachesCap) expect(instructions.length).toBe(32768);
         expect(instructions).not.toContain("# Chief core rules");
         expect(instructions).not.toContain("# Chief operating rules");
-        expect(instructions).toContain("bb thread tell");
+        expect(instructions).toContain(bbCommands.tell());
         // Identity, then the Coordinator rules, then the project rules last: three blank-line-separated blocks.
         const blocks = instructions.split("\n\n");
         expect(blocks).toHaveLength(3);
@@ -1664,7 +1665,7 @@ describe("Coordinator", () => {
       expect(notices[0]!.senderThreadId).toBeUndefined();
       expect(String(notices[0]!.input[0].text)).toContain(coord);
       expect(String(notices[0]!.input[0].text)).toContain("chief_escalate");
-      expect(String(notices[0]!.input[0].text)).toContain(`bb thread tell ${coord}`);
+      expect(String(notices[0]!.input[0].text)).toContain(bbCommands.tell(coord));
       expect(String(notices[0]!.input[0].text).endsWith(marker(`${plain}:coordinator-attached:${coord}`))).toBe(true);
     });
 

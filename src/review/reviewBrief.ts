@@ -137,13 +137,13 @@ function contextSections(input: ReviewBriefInput) {
     ? targets.flatMap((target) => target.hasResult ? [
       `## The report of worker ${target.threadId}`,
       ...(target.reportPath ? [`Full report: ${target.reportPath}`] : []),
-      `Full report and last output: bb chief inspect ${target.threadId}`, "",
+      `Full report and last output: ${input.commands.chief("inspect", target.threadId)}`, "",
     ] : [])
     : worker.hasResult ? [
       head ? "## The worker's report file" : "## What the worker reported",
       ...(head ? [] : [worker.reported]),
       ...(worker.reportPath ? [`Full report: ${worker.reportPath}`] : []),
-      `Full report and last output: bb chief inspect ${worker.threadId}`,
+      `Full report and last output: ${input.commands.chief("inspect", worker.threadId)}`,
     ] : [];
   const previousSection = previous ? [
     `## The previous review (${previous.threadId})`,
@@ -178,7 +178,7 @@ function contextSections(input: ReviewBriefInput) {
     ...withEarlier.flatMap((target) => [
       ...(many ? [`### Before worker ${target.threadId}`] : []),
       ...target.earlier!.flatMap((earlier) => [
-        `- ${earlier.kind ?? "worker"} ${earlier.threadId}: ${earlier.reportPath ? `Full report: ${earlier.reportPath}; ` : ""}bb chief inspect ${earlier.threadId}`,
+        `- ${earlier.kind ?? "worker"} ${earlier.threadId}: ${earlier.reportPath ? `Full report: ${earlier.reportPath}; ` : ""}${input.commands.chief("inspect", earlier.threadId)}`,
         ...(earlier.recorded ?? []).map((line) => `  ${line}`),
       ]),
     ]),
@@ -186,7 +186,7 @@ function contextSections(input: ReviewBriefInput) {
   const specWaiverSection = specWaiverLines.length ? ["## Bypassed Spec Writer steps", ...specWaiverLines] : [];
   const sideWriterSection = sideWriters.length ? [
     "## Side-lane Spec Writers",
-    ...sideWriters.map((writer) => `- wave ${writer.wave} Spec Writer ${writer.threadId}: ${writer.reportPath ? `Full report: ${writer.reportPath}; ` : ""}bb chief inspect ${writer.threadId}`),
+    ...sideWriters.map((writer) => `- wave ${writer.wave} Spec Writer ${writer.threadId}: ${writer.reportPath ? `Full report: ${writer.reportPath}; ` : ""}${input.commands.chief("inspect", writer.threadId)}`),
   ] : [];
   const sections = [briefSection, recordedSection, reportSection, earlierSection, previousSection, planSection, sideWriterSection, specWaiverSection, sliceSection, guidelineSection].filter((lines) => lines.length);
   return { briefSection, recordedSection, reportSection, earlierSection, withEarlier, context: sections.map((lines) => lines.join("\n")).join("\n\n") };

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import { advisorBrief, plannerBrief, type AdvisorBriefInput, type PlannerBriefInput } from "../src/research/delegationBrief";
 
 const advisor = (plan: Partial<NonNullable<AdvisorBriefInput["plan"]>> = {}): string => advisorBrief({
-  title: "Review plan", chiefThreadId: "thr_chief", mission: "Review this plan", reviews: [],
+  commands: bbCommands, title: "Review plan", chiefThreadId: "thr_chief", mission: "Review this plan", reviews: [],
   plan: { plannerThreadId: "thr_plan", paths: ["/p/plan-1.md", "/p/plan-2.md"], summary: "The planner's own summary", reportPath: "/p/report-1.md", ...plan },
 });
 const reviser = (revision: Partial<NonNullable<PlannerBriefInput["revision"]>> = {}): string => plannerBrief({
@@ -18,9 +19,9 @@ describe("advisor plan-review brief", () => {
     expect(text).not.toContain("The planner's own summary");
   });
 
-  test("with no report path the line names bb chief inspect for the planner", () => {
+  test("with no report path the line names the inspect command for the planner", () => {
     const without = advisor({ reportPath: null });
-    expect(without).toContain("bb chief inspect thr_plan");
+    expect(without).toContain(bbCommands.chief("inspect", "thr_plan"));
     expect(without).not.toContain("/p/report-1.md");
   });
 });

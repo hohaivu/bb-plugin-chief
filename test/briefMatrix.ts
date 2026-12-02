@@ -1,4 +1,5 @@
 import type { WorkerBriefInput } from "../src/research/delegationBrief";
+import { bbCommands } from "../src/host/bb";
 
 type Kind = WorkerBriefInput["kind"];
 
@@ -25,7 +26,7 @@ export function briefMatrix(): [string, WorkerBriefInput][] {
   for (const [name, kind, lane] of kinds) for (const planned of [false, true]) for (const withFindings of [false, true]) for (const withPrior of [false, true])
     for (const verifyCommand of [null, "npm test"]) for (const specDocs of [[], ["- Wave 1 Spec Writer thr_w: report /r.md"]]) for (const baseline of [false, true]) {
       cells.push([`${name} planned=${planned} findings=${withFindings} prior=${withPrior} verify=${verifyCommand} specDocs=${specDocs.length} baseline=${baseline}`, {
-        title: "Totals", chiefThreadId: "thr_chief",
+        commands: bbCommands, title: "Totals", chiefThreadId: "thr_chief",
         params: { mission: "Fix totals", successCriteria: ["Totals hold"], constraints: ["Keep the API"], context: planned ? "Extra context" : undefined },
         wave: planned ? 2 : undefined, waveTotal: planned ? 3 : undefined, waveNext: planned ? 3 : null, waveIndependent: false, designWave: false, implementsDesign: null,
         contracts: planned ? "- [ ] Totals hold" : undefined, planContextLine: planned ? "Plan file (wave 2 of 3): /plans/plan-2.md" : undefined,

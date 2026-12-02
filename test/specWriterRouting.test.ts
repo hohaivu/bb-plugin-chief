@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { bbCommands } from "../src/host/bb";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { MIGRATIONS } from "../src/db/migrations";
 import { checkPlan } from "../src/report/reportIntake";
@@ -433,7 +434,7 @@ describe("worker kinds", () => {
       const retry = `chief_delegate (replaces: ${writer}, kind: spec-writer)`;
       const rosterText = await roster(state, chief.threadId);
       for (const text of [alert, rosterText]) {
-        for (const part of [inPlace, "Delta names no domain", retry, branch, `bb chief inspect ${writer}`]) expect(text).toContain(part);
+        for (const part of [inPlace, "Delta names no domain", retry, branch, bbCommands.chief("inspect", writer)]) expect(text).toContain(part);
         expect(text).not.toContain("kind: worker");
       }
       expect(rosterText).toContain(paths);
@@ -600,7 +601,7 @@ describe("docs work list", () => {
     expect(list).not.toContain("END-T6");
     const found = sourcesOf(list);
     expect(found).toMatchObject({ shown: [ctx.w5], count: 2, ids: [ctx.w6, ctx.s5] });
-    expect(list.split("bb chief inspect")).toHaveLength(2);
+    expect(list.split(bbCommands.chief("inspect"))).toHaveLength(2);
     expect(list.split(ctx.w5)).toHaveLength(2);
     noFile(state, ctx, 5);
   });
@@ -634,7 +635,7 @@ describe("docs work list", () => {
     expect(shown).toEqual(total.slice(0, shown.length));
     expect(omitted).toBe(total.length - shown.length);
     expect(ids).toEqual(total.slice(shown.length));
-    expect(list).not.toContain("bb chief status");
+    expect(list).not.toContain(bbCommands.chief("status"));
     expect(list).not.toContain("docs-work.md");
     noFile(state, ctx, 5);
     // Largest: one more item (and one id fewer) would put the section over the cap. The next item is a clone, as long as the first clone.
@@ -681,8 +682,8 @@ describe("docs work list", () => {
     expect(shown).not.toContain(ctx.s5);
     expect(count).toBe(total.length - shown.length);
     expect(ids).toEqual([]);
-    expect(line).toContain("$BB_THREAD_STORAGE/docs-work.md");
-    expect(list).not.toContain("bb chief status");
+    expect(line).toContain(`${bbCommands.storageDir}/docs-work.md`);
+    expect(list).not.toContain(bbCommands.chief("status"));
 
     const file = readFileSync(docsFile(state, writerOn(state, ctx.P, 5).thread_id), "utf8");
     const once = (needle: string) => expect(file.split(needle)).toHaveLength(2);
@@ -730,7 +731,7 @@ describe("docs work list", () => {
     expect(message).toContain("Repeat this chief_delegate call");
     expect(message).not.toContain("FAILED");
     // The new thread was spawned with the pointer in its prompt, then stopped; no file exists for it.
-    expect(lastPrompt(state)).toContain("$BB_THREAD_STORAGE/docs-work.md");
+    expect(lastPrompt(state)).toContain(`${bbCommands.storageDir}/docs-work.md`);
     expect(state.stopped).toContain(failed);
     expect(existsSync(docsFile(state, failed))).toBe(false);
     // The failed attempt leaves the plan (it stays a row for diagnostics): the plan's newest wave 5 writer is still the blocked prior, which is still owed.

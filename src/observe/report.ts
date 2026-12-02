@@ -77,7 +77,7 @@ export async function buildDailyReport(ctx: Ctx, since: number, until: number, a
   const proposed = lessons.filter((lesson) => lesson.status === "proposed");
   const recurringSurface = new Set([...new Set(proposed.map((lesson) => lesson.surface ?? "other"))].filter((surface) => new Set(proposed.filter((lesson) => (lesson.surface ?? "other") === surface && lesson.at >= until - 14 * DAY_MS && lesson.plan_thread_id).map((lesson) => lesson.plan_thread_id)).size >= 2));
   block("Lessons", [
-    `${proposed.length} proposed awaiting a decision (bb chief lessons --status proposed; accept or retire with a reason); ${lessons.filter((lesson) => lesson.status === "accepted").length} accepted, ${lessons.filter((lesson) => lesson.status === "retired").length} retired (gated lessons).`,
+    `${proposed.length} proposed awaiting a decision (${ctx.host.commands.chief("lessons", "--status", "proposed")}; accept or retire with a reason); ${lessons.filter((lesson) => lesson.status === "accepted").length} accepted, ${lessons.filter((lesson) => lesson.status === "retired").length} retired (gated lessons).`,
     ...[...new Set(proposed.map((lesson) => lesson.surface ?? "other"))].sort((a, b) => Number(recurringSurface.has(b)) - Number(recurringSurface.has(a)) || a.localeCompare(b)).flatMap((surface) => [
       `### ${surface}${recurringSurface.has(surface) ? " (recurring: 2+ plans in 14 days)" : ""}`,
       ...proposed.filter((lesson) => (lesson.surface ?? "other") === surface).map((lesson) => `- #${lesson.id}: ${clip(lesson.text.replace(/\s+/g, " "), 200)}`)]),
