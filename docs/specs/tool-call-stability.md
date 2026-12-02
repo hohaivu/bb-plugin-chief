@@ -41,7 +41,34 @@ The SDK cuts instructions at 32,768 characters. The order puts the rules that mu
 
 Managed roles get this order: identity, compaction line, tool line, role rules, `chief.md`, lessons. The cut drops lessons and `chief.md` first. Reason: the role rules must always arrive.
 
-A non-Coordinator Chief gets this order: identity, tool-schema line, roster, wait, planner, research, `# Chief core rules`, `# Chief procedure`, project rules, Chief lessons. `CHIEF_PROCEDURE` in `src/core/roleRules.ts` holds the procedure. The cut drops lessons and the `chief.md` tail first. Core rules and procedure always arrive. Reason: the Chief skill reached Chief in 2 of 414 sessions.
+A non-Coordinator Chief gets this order: identity, tool-schema line, roster, wait, planner, research, `# Chief core rules`, `# Chief procedure`, project rules, Chief lessons. `chiefProcedure` in `src/core/roleRules.ts` fills the procedure from `src/prompts/chief/procedure.md`. The cut drops lessons and the `chief.md` tail first. Core rules and procedure always arrive. Reason: the Chief skill reached Chief in 2 of 414 sessions.
+
+### Prompt File Loading
+
+`src/prompts.ts` reads the Markdown prompt files under `src/prompts/`. A placeholder is a name in double braces, such as `{{project}}`. Code fills each placeholder with a value.
+
+The loader searches two roots, in this order:
+
+1. `./prompts/<name>` beside the loaded module. This is `dist/prompts/` in the bundle and `src/prompts/` in a source run.
+2. `../src/prompts/<name>`. This is the source folder beside a dist bundle.
+
+The loader has two read kinds:
+
+- **Required file**: `template()` and `prompt()` throw when neither root reads it. Code reads each required file once, at module load. A missing required file stops the plugin from loading.
+- **Optional file**: `readPrompt()` returns `undefined` when neither root reads it. Code reads each optional file at call time. The optional files are `epic-rules.md` and the lens rules files.
+
+The managed and Chief headers come from these files:
+
+- The managed header is `roles/header.md`. `bb.agents.configure` fills it with the role and the Chief thread id on each call.
+- The Chief identity is `chief/identity-chief.md` or `chief/identity-coordinator.md`. `bb.agents.configure` fills it with the project name on each call.
+- Static Chief files, such as `chief/roster.md`, are read once at load with `prompt()`.
+- The built-in rules are `chief/built-in-rules.md`. `src/runtime/prompts.ts` reads the file once at load with `prompt()`, as `BUILT_IN_RULES`. The project rules fall back to `BUILT_IN_RULES` when the project has no `chief.md` or the file is empty (`src/runtime/settings.ts`). Managed threads and Coordinators omit `BUILT_IN_RULES`, and get only a project's `chief.md`. Reason: the built-in rules tell a non-Coordinator Chief to continue and complete managed work.
+
+Load and reload timing:
+
+- A required file change takes effect after the plugin loads again (`bb plugin reload chief`). Reason: the module reads the file once.
+- A bundle with a `dist/prompts/` copy needs `npm run build` before the reload. Reason: the copy is the first root, so a stale copy wins over the source.
+- An optional file change takes effect on the next call in a source run. Reason: the optional files are read per call.
 
 ### Spawn metadata
 
@@ -108,6 +135,22 @@ A non-Coordinator Chief gets this order: identity, tool-schema line, roster, wai
 - `delegateParams` refuses input that combines `unplannedReason` and `planThreadId`. Reason: planned tasks do not use unplanned justification reasons.
 - `chief_forge_init` retains a required `title` parameter without default logic. Reason: pull requests and tracking issues require explicit forge titles.
 - `planParams` and `consultParams` accept an optional `branch`, with no default. The schema trims it and allows 1 to 300 characters. Reason: the thread reads the project default unless the caller names a branch.
+
+### Prompt Files
+
+- `fill` replaces each placeholder with its value, once. Reason: a value that contains `{{name}}` or `$&` reaches the agent as written.
+- `fill` throws when a placeholder has no value of its own. Reason: a missing value would reach the agent as literal braces.
+- An inherited name, such as `constructor`, counts as no value. Reason: an inherited function would insert its source text.
+- `fill` throws when a value has no placeholder in the file. Reason: an unused value means a renamed or removed placeholder.
+- An empty value on a line of its own removes that line and one newline beside it. The newline before the line goes. On the first line, the newline after it goes. Reason: an optional block leaves no blank line.
+- Other blank lines stay. Reason: the layout of each file survives the fill.
+- An empty value inside a line leaves the rest of the line. Example: `a {{x}} b` with an empty `x` gives `a  b`. Reason: only a whole-line placeholder is optional.
+- `template()` drops the file's final newline. Reason: the text joins into a prompt that adds its own separators.
+- `prompt()` throws for a static file that holds a placeholder with no value, and the message names the file. Reason: a stray `{{typo}}` must fail at load, not reach the agent.
+- A required file that neither root reads throws at load. The message names `dist/prompts/<name>` and `src/prompts/<name>`. Reason: the owner must find the missing file and rebuild or reinstall.
+- `npm run build` copies the whole `src/prompts/` folder to `dist/prompts/` with `cp -R`. Reason: a new prompt file needs no build edit, and a `dist/` folder works without `src/`.
+- `bb plugin build` alone copies no prompt files. A bundle beside its source checkout still loads, because `readPrompt` falls back to `../src/prompts/`. A standalone dist artifact, with no `src/` beside it, needs `npm run build` to populate `dist/prompts/`. Reason: the copy is a separate build step.
+- Import fails only when neither root reads a required file. Reason: either the source folder or a full dist copy is enough to load.
 
 ## Invariants
 

@@ -14,7 +14,7 @@
   },
   "type": "module",
   "scripts": {
-    "build": "bb plugin build && cp src/architect/epic-rules.md dist/epic-rules.md && mkdir -p dist/lenses && cp src/review/lenses/*.md dist/lenses/",
+    "build": "bb plugin build && mkdir -p dist/prompts && cp -R src/prompts/. dist/prompts/",
     "test": "vitest run"
   },
   "engines": {

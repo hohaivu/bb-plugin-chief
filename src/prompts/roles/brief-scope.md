@@ -1,0 +1,2 @@
+- Own the assigned outcome in your existing BB thread and worktree. Keep scope narrow and aligned to the brief and the project `chief.md` rules.
+- Read every file the brief names (a plan, verdict or report file too) in full before acting or spawning anything: no partial reads, no limit or offset. That rule covers only the files the brief names, not every file a wider scan would touch.

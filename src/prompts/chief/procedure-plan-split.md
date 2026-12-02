@@ -1,0 +1,1 @@
+- On a blocked worker report that proposes a split: run chief_plan for the remaining scope and pass the done work (branch, commits, the worker's result) as context. Delegate the new plan's wave 1 with replaces: the blocked worker and chain the rest off it. Never delegate the old plan's undelegated later waves; chief_complete the old planner once the replacement is delegated.

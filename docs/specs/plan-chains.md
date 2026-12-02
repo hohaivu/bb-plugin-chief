@@ -327,7 +327,7 @@ Only a Spec Writer changes `docs/`. This covers every file under `docs/`, includ
 
 A brief of a worker-kind thread or a planner thread keeps dynamic values and mode text only. No brief orders a skill load. The static rules live in the instructions of each role.
 
-- `roleRules` in `src/core/roleRules.ts` builds the static rules of each managed role from fragments: `BRIEF_SCOPE`, `READY_CONTENT`, `NO_ASK`, `NO_PR`, `VERIFY`, `HEAVY`, `NO_TESTS_*`, `FAILS` and `DEVIATIONS`. A scope table decides which role gets which fragment.
+- `roleRules` in `src/core/roleRules.ts` builds the static rules of each managed role from the fragment files in `src/prompts/roles/`: `brief-scope.md`, `ready-content.md`, `no-ask.md`, `no-pr.md`, `verify.md`, `heavy.md`, `worker-tests.md`, `designer-no-tests.md`, `fails.md` and `deviations.md`. A scope table decides which role gets which fragment.
 - `bb.agents.configure` in `src/runtime/host.ts` sends these rules in the instructions on every turn. Reason: a rule that the agent must load by choice may never bind it.
 - Each role reads each rule once. A brief states only an exception or a mode. Reason: a repeated rule adds length and can drift.
 - The brief keeps these dynamic values: the branch in the sync and push commands, the `Local sync` or `Base commit` record name, the prior thread line, the issue and pull request URLs, the fold target branch of a side lane, `MAX_WAVES` and the Deviations line when a plan is linked. Reason: the instructions cannot know them.

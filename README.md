@@ -29,7 +29,7 @@ The pipeline as a sequence chart, with its roles and support tools, is in [docs/
 
 Put `chief.md` at the project root. Chief reads it through BB's project file API and periodically refreshes its cache. Missing, empty, or unreadable files use conservative built-in rules. Chief's core rules (`CHIEF_CORE_RULES` in server.ts) are always appended to Chief's rules, so `chief.md` cannot drop them.
 
-No thread loads a skill. Every managed thread gets its role's rules in the instructions the plugin builds in code (`src/core/roleRules.ts`, by role, worker kind and evidence-only flag); the reviewer's review rules are in its prompt (`reviewerPrompt` in `src/review/reviewStart.ts`); Chief's procedure is in Chief's instructions.
+No thread loads a skill. Every managed thread gets its role's rules in the instructions the plugin builds from Markdown files under `src/prompts/` (`roles/`, by role, worker kind and evidence-only flag), which code loads and fills; the reviewer's review rules are in its prompt, from `src/prompts/review/`; Chief's procedure is in Chief's instructions, from `src/prompts/chief/`.
 
 On Claude Code, Chief and every managed thread keep Claude Code's tool search: deferred tools are listed by name and load on demand, which saves about 18k+ tokens per request. Each thread's instructions carry an exact `select:` preload line that loads its `chief_*` tools with one ToolSearch call. Chief contributes no provider env for any thread, so tool search stays on unless another plugin or the user's settings turn it off.
 
@@ -87,7 +87,7 @@ of Chief's instructions (`CHIEF_PROCEDURE` in `src/core/`).
 
 **After completion.** The human owns the pull request. A change the user asks for in chat while it is unmerged is a chat fix run: `chief_delegate (replaces: <last completed row>, kind: worker)`. It reuses that row's worktree, gets no old findings and no review, and completes on its own ready report with a clean docs/ history. Once the pull request is merged and cleaned up, it is refused. Forge comments are records, never input.
 
-**Review helpers.** The first review of a gate can use up to four lens helpers: UX, Code Simplicity, Edge Cases and Security. Before the reviewer starts, Chief writes one `review-helper-<lens>.md` prompt file per lens to the attempt folder; the rules of each lens are in `src/review/lenses/<lens>.md`. The reviewer reads the diff, picks 0 to 4 lenses by the rules in its prompt, and starts one plain child thread "Review helper: <Lens>" per picked lens on its own model. It does its own general review while the helpers run, uses valid helper findings as given, and sends one `chief_report` whose result starts with `Lenses:` (`Lenses: none` when it picks no lens). When no lens is offered (no lens file is readable or every helper write fails), the reviewer gets no helper section and uses the plain result format with no `Lenses:` line. After Chief accepts the report, the reviewer archives the helpers. A missing lens file or a failed write removes only that lens. The advisory re-review and branch reviews use no helpers.
+**Review helpers.** The first review of a gate can use up to four lens helpers: UX, Code Simplicity, Edge Cases and Security. Before the reviewer starts, Chief writes one `review-helper-<lens>.md` prompt file per lens to the attempt folder; the rules of each lens are in `src/prompts/lenses/<lens>.md`. The reviewer reads the diff, picks 0 to 4 lenses by the rules in its prompt, and starts one plain child thread "Review helper: <Lens>" per picked lens on its own model. It does its own general review while the helpers run, uses valid helper findings as given, and sends one `chief_report` whose result starts with `Lenses:` (`Lenses: none` when it picks no lens). When no lens is offered (no lens file is readable or every helper write fails), the reviewer gets no helper section and uses the plain result format with no `Lenses:` line. After Chief accepts the report, the reviewer archives the helpers. A missing lens file or a failed write removes only that lens. The advisory re-review and branch reviews use no helpers.
 
 ### Planning
 
@@ -289,7 +289,7 @@ npm install
 bb plugin types --check
 npx tsc --noEmit
 npm test
-bb plugin build
+npm run build
 ```
 
 The plugin adds a project-aware **Start Chief** launcher (with a project picker on the projectless screen) to BB's New Thread screen a role badge to managed thread headers (Crown + Chief on Chief threads, Crown + Researcher on researcher threads, and the role name — Planner, Worker, Designer, Spec Writer, Reviewer, Advisor — on other managed threads), and a **New Chief** button (Crown + plus) to every thread header outside the personal project that creates an additional, independent Chief for the thread's project without replacing the active one. It has no standalone Chief workspace, custom sidebar replacement, or task-management UI.

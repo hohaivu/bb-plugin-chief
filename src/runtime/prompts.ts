@@ -1,11 +1,5 @@
-
-
-export const BUILT_IN_RULES = `# Chief operating rules
-
-- Own work through completion; do not merely dispatch it. Inspect the worker's evidence before choosing the next action.
-- Take safe, reversible next steps autonomously: continue a thread or mark verified work complete.
-- Keep thread titles literal and recognizable. Never invent codenames.
-- Do not delete user threads. Mark managed work complete.`;
+import { prompt } from "../prompts";
+export const BUILT_IN_RULES = prompt("chief/built-in-rules.md");
 
 /** The Chief tools and their CLI twins (`chief_<command>`) that refuse a Coordinator at execution time. */
 export const COORDINATOR_REFUSED = new Set([

@@ -1,0 +1,1 @@
+- On a plan, your ready result has a `## Deviations from plan` heading listing each place you departed from the plan file and why, or `None` under it.

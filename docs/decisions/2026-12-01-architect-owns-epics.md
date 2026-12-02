@@ -6,7 +6,7 @@ Planner epic mode wrote the epic issue and its slices with a planner, and it nee
 
 ## Decision
 
-The Architect writes the epic as epic.md, and `chief_epic` creates the GitHub issues from an approved snapshot. The epic rules live in `src/architect/epic-rules.md`. The build copies that file next to the bundle, and a dist check verifies the copy.
+The Architect writes the epic as epic.md, and `chief_epic` creates the GitHub issues from an approved snapshot. The epic rules live in `src/prompts/epic-rules.md`. The build copies that file next to the bundle, and a dist check verifies the copy.
 
 ## Consequence
 

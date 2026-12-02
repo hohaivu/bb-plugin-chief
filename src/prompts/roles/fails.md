@@ -1,0 +1,1 @@
+- Report `fails` for any approach you tried and ruled out that a successor might otherwise retry, with the reproducing command or test as `basis`. A reviewer may do the same for a dead end it confirmed.
