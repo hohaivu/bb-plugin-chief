@@ -41,14 +41,15 @@ The work list is the one place where a Chief reads what is pending: the Pending 
 - `publishedPending` lives in memory. A plugin reload clears it, so one extra signal can follow.
 - `publishPending()` runs in the store's `onReload` hook and after a sweep that completed at least one row.
 
-### Tab pin (`pinPendingTab`, `spawnChief`)
+### Startup unpin (`unpinPendingTab`)
 
-- `spawnChief` calls `pinPendingTab(thread.id)` without awaiting it, after it inserts the Chief row.
-- `pinPendingTab` reads the tabs of the thread with `ctx.host.extras.tabs.get`. The BB adapter calls `bb.sdk.threads.tabs.get`.
-  If a `plugin-panel` tab of this plugin with `actionId` `pending` exists, it does nothing.
-  Otherwise it appends that tab with `tabs.update` and `expectedRevision`.
-- The tab id must equal the id that the host builds, so that opening the action finds the tab.
-- It tries at most two times. It logs a warning after the second failure and never throws.
+- `spawnChief` neither reads nor writes thread tabs.
+- Right after the plugin sets `pendingReady`, it calls `unpinPendingTab(threadId)` for each active Chief, without awaiting it. Reason: a tab that an earlier version pinned points to an action that no longer exists.
+- `unpinPendingTab` reads the tabs and their revision with `threads.tabs.get`. It skips the step when the host has no `extras`. Contingent on #323: at the #324 head, `src/runtime/chiefs.ts` calls `bb.sdk.threads.tabs.get` directly.
+- It removes only a `plugin-panel` tab of this plugin with `actionId` `pending`. The other tabs keep their order and content.
+- If no such tab exists, it makes no `tabs.update` call.
+- It calls `tabs.update` with the revision it read, as `expectedRevision`. Reason: not stated in the code.
+- It tries once more on any error, not only a revision conflict. After the second failure it logs a warning. It never throws.
 
 ### Sweep gate (`pendingReady`, `sweep`, `completeAbsorbed`)
 

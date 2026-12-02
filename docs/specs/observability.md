@@ -178,7 +178,7 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 | Adapter | Source | Report content |
 | --- | --- | --- |
 | `chiefEvents` | The ledger rows in the window. | One item for each group of rows. |
-| `bbThreads` | `ctx.host.threads.events` for each thread with `updated_at >= since`. It reads the types `provider/error`, `system/error`, `provider/warning`, the watchdog and `thread/compacted`, and tool calls whose status is not `completed`. | Counts and 3 excerpts. At most 300 events for each thread, newest first. |
+| `bbThreads` | `ctx.host.threads.events` for each thread with `updated_at >= since`. Contingent on #323: at the #324 head, `src/observe/sources.ts` calls `bb.sdk.threads.events.list`. It reads the types `provider/error`, `system/error`, `provider/warning`, the watchdog and `thread/compacted`, and tool calls whose status is not `completed`. | Counts and 3 excerpts. At most 300 events for each thread, newest first. |
 | `bbLogs` | `<dataDir>/logs/server*.log` and `host-daemon*.log` (pino JSON), `<dataDir>/logs/cli-errors.jsonl`, and `<dataDir>/plugins/chief/logs/plugin.log*`. | Server and daemon lines with level 50 or higher. Lines with level 40 or higher that hold `[plugin:chief]`. Every cli-errors line. The warn lines of plugin.log. |
 | `claudeCode` | `${CLAUDE_CONFIG_DIR ?? ~/.claude}/projects/<dir>/<providerThreadId>.jsonl` | Error tool results, compactions and token totals. |
 | `pi` | `<dataDir>/pi-bridge-sessions/<providerThreadId>.jsonl` | Tool results with `isError`, and token totals. |
