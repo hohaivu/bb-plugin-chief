@@ -52,8 +52,9 @@ export function createBbHost(bb: BbPluginApi): ChiefHost {
     threads: {
       get: async (threadId) => toThread(await bb.sdk.threads.get({ threadId })),
       spawn: async ({ metadata, ...rest }) => toThread(await bb.sdk.threads.spawn({ ...rest, pluginMetadata: metadata })),
-      send: async (threadId, text, { mode, senderThreadId }) => {
-        await bb.sdk.threads.send({ threadId, ...(senderThreadId !== undefined ? { senderThreadId } : {}), mode, input: [{ type: "text", text, mentions: [] }] });
+      // An own senderThreadId key goes through even when undefined: the SDK payload keeps the caller's key presence.
+      send: async (threadId, text, opts) => {
+        await bb.sdk.threads.send({ threadId, ...(Object.hasOwn(opts, "senderThreadId") ? { senderThreadId: opts.senderThreadId } : {}), mode: opts.mode, input: [{ type: "text", text, mentions: [] }] });
       },
       stop: async (threadId) => { await bb.sdk.threads.stop({ threadId }); },
       archive: async (threadId) => ({ archivedThreadIds: (await bb.sdk.threads.archive({ threadId })).archivedThreadIds }),
