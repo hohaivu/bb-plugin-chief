@@ -38,8 +38,8 @@ The Architect reports through `chief_report`.
 | `chief_architect` | `src/tools/architect.ts` | Registers the tool, its params and its description. |
 | `createArchitect`, `architect` | `src/architect/architect.ts` | Check the caller, check epic rules, write the research call row. |
 | `startArchitect` | `src/architect/architect.ts` | Check the model, cooldown, quota and checkout, then spawn the Architect. |
-| `architectBrief` | `src/architect/architect.ts` | Build the Architect's prompt from `src/prompts/architect/contract.md`. Epic mode appends `architect/epic-mode.md` and the epic rules. |
-| `loadEpicRules` | `src/architect/architect.ts` | Read `src/prompts/epic-rules.md` at call time, through `readPrompt`. |
+| `architectBrief` | `src/architect/architect.ts` | Build the Architect's prompt from `src/prompts/architect/contract.md`. Its default-model text comes in unless the execution is pinned. Epic mode appends `architect/epic-mode.md` and the epic rules. |
+| `loadEpicRules` | `src/architect/architect.ts` | Read `epic-rules.md` at call time, through `readPrompt`: `dist/prompts/` first, then `src/prompts/`. |
 | `architectNextLine` | `src/architect/architect.ts` | Give the Next line of an Architect's alert and roster row. |
 | `parseEpic` | `src/architect/epic.ts` | Parse `epic.md` into slices. Return the errors when it fails. |
 | `isEpicArchitect` | `src/architect/epic.ts` | Tell whether a row is an epic Architect. |
@@ -62,7 +62,7 @@ The Architect reports through `chief_report`.
 
 1. Chief calls `chief_architect` with `question`, optionally `branch`, and optionally `mode: "epic"`.
 2. `createArchitect` checks the caller and the research switch.
-3. In epic mode, `createArchitect` refuses when `epic-rules.md` cannot be read.
+3. In epic mode, `createArchitect` refuses when `epic-rules.md` cannot be read. The refusal names `dist/prompts/epic-rules.md` and `src/prompts/epic-rules.md`.
 4. `startArchitect` reads Chief's environment and the host of that environment.
 5. `managedSpawn.prepare` resolves the Architect's execution: the usable pick, else the BB default.
 6. `startArchitect` refuses when the target model cools down or the preflight check blocks it.
@@ -252,7 +252,13 @@ The epic rules set the content of the slices. They require vertical thin slices,
 - The epic rules live in `src/prompts/epic-rules.md`. The build copies the `src/prompts/` folder to `dist/prompts/`. Reason: the rules are text the owner reads and edits.
 - `loadEpicRules` reads the file at call time. It tries `dist/prompts/` first, then `src/prompts/`. Reason: the bundle and a source checkout both find the file.
 - Epic mode appends the file text to the brief, after the epic arm. Reason: the Architect needs the rules at its launch.
-- A missing file refuses epic mode. Reason: an epic without its rules would drop the template and the checks.
+- A missing file refuses epic mode. The refusal names `dist/prompts/epic-rules.md` and `src/prompts/epic-rules.md`. Reason: an epic without its rules would drop the template and the checks.
+- `epic-rules.md` is an optional file: the plugin loads without it. The read rules are in [tool-call-stability.md](tool-call-stability.md#prompt-file-loading).
+
+### Architect prompt files
+
+- `architect/contract.md`, `architect/default-model.md` and `architect/epic-mode.md` are required files. The plugin does not load when one is missing. Reason: an Architect without its working contract cannot start.
+- `architectBrief` fills `contract.md` on each call, and `epic-mode.md` only in epic mode. Reason: code picks the text by mode and pin.
 
 ### parseEpic
 

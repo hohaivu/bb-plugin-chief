@@ -49,7 +49,7 @@ Code paths: `reviewerPrompt` and `reviewBrief` in `src/review/reviewBrief.ts`; `
 
 ### Reviewer prompt
 
-`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the reviewer rules, such as the gate rule, the docs-ownership policy and the read-in-full policy. The reviewer loads no skill. The rules are the text of `src/prompts/review/reviewer-rules.md`, which code fills. The per-run `## This review` part stays in code.
+`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the reviewer rules, such as the gate rule, the docs-ownership policy and the read-in-full policy. The reviewer loads no skill. The rules are the text of `src/prompts/review/reviewer-rules.md`, which code fills. Code picks its conditional parts: `native-design.md` when `feature` is true, with its two reshape fragments when `reshape` is true, and `reviewer-context-file.md` when the brief has a context file. The reviewer and helper template files are required: code reads them at import, and a missing one stops plugin load. The per-run `## This review` part stays in code.
 
 CHANGED: the invariant prefix of `reviewerPrompt` holds the gate rule, the docs-ownership policy (the `Chief-Spec-Writer` trailer) and the read-in-full policy for `review-context.md`. The docs-ownership policy applies only when the brief has a `## Docs ownership` section. The read-in-full policy renders only when the brief names a context file. `reviewBrief` carries only the conditional Spec Writer list and the per-run context path or inline context.
 
