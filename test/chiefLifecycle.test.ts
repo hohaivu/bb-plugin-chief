@@ -25,7 +25,7 @@ describe("Chief backend", () => {
   });
 
   test("files planner, worker and reviewer threads as children of their Chief", async () => {
-    const world = await gateWorld({ before: async (state) => { await state.harness.behavior.setSettings({ plannerEnabled: true }); } });
+    const world = await gateWorld();
     const { state, chief } = world;
     const opts = { threadId: chief, projectId: state.live.get(chief)!.projectId };
     expect((await state.harness.behavior.runCli(
@@ -39,7 +39,7 @@ describe("Chief backend", () => {
   });
 
   test.each([false, true])("sets lifecycleOwnerThreadId on child spawns only when cascadeArchive is %s", async (cascadeArchive) => {
-    const world = await gateWorld({ before: async (state) => { await state.harness.behavior.setSettings({ plannerEnabled: true, cascadeArchive }); } });
+    const world = await gateWorld({ before: async (state) => { await state.harness.behavior.setSettings({ cascadeArchive }); } });
     const { state, chief } = world;
     const opts = { threadId: chief, projectId: state.live.get(chief)!.projectId };
     expect((await state.harness.behavior.runCli(
@@ -577,17 +577,6 @@ describe("Chief backend", () => {
     expect(state.spawned).toHaveLength(0);
     await state.supervisorCycle();
     expect(state.spawned).toHaveLength(0);
-  });
-
-  test("auto-spawns Chief on settings change when autoSpawn is enabled", async () => {
-    const state = await setup();
-    await state.harness.behavior.setSettings({ autoSpawn: true });
-    expect(state.spawned).toHaveLength(0);
-    await state.harness.behavior.setSettings({ autoSpawn: true, chiefProject: "proj_1" });
-    // allow async ensureChief triggered by onChange
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(state.spawned).toHaveLength(1);
-    expect(state.spawned[0].title).toContain("Chief · Asha");
   });
 
   test("retries transient get and filing failures without classifying the thread deleted", async () => {

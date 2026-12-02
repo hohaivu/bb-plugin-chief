@@ -40,7 +40,6 @@ describe("role rpc", () => {
 
   test("planner, reviewer, advisor and architect rows answer their own role", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     state.live.set(chief.threadId, { ...state.live.get(chief.threadId)!, providerId: "codex" });

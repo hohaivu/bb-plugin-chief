@@ -3,7 +3,6 @@ import { type PluginAgentConfigurationContext } from "@get-bb/plugin-sdk";
 import { approvePlan, completeWorker, configurationContext, delegate, disposeAll, planTwoWaves, setup, start, status } from "./harness";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
-import { architectLine, type ResearchSettings } from "../src/architect/architect";
 import { CHIEF_HOST_ORDER, toolConfigFixture } from "./toolConfigFixture";
 
 provideSdk(sdkTesting);
@@ -17,7 +16,7 @@ describe("tool-call stability", () => {
   let headFixture: Promise<Fixture> | undefined;
   const head = () => headFixture ??= toolConfigFixture().then((text) => JSON.parse(text) as Fixture);
   const preloadLine = (entry: Entry) => (entry.instructions ?? "").split("\n").filter((line) => line.includes("ToolSearch"));
-  const claudeEntries = (fixture: Fixture) => fixture.entries.filter((entry) => entry.key.includes("| claude-code |"));
+  const claudeEntries = (fixture: Fixture) => fixture.entries.filter((entry) => entry.key.endsWith("| claude-code"));
   const prefix = (name: string) => `mcp__bb-bridge__${name}`;
   type State = Awaited<ReturnType<typeof setup>>;
   const ctxOf = (state: State, chiefThreadId: string) => ({ threadId: chiefThreadId, projectId: state.live.get(chiefThreadId)!.projectId });
@@ -26,9 +25,9 @@ describe("tool-call stability", () => {
     return { ...base, provider: { ...base.provider, id: "claude-code" } };
   };
 
-  test("the claude-code preload line follows configured.tools for every role, planner and research toggle", async () => {
+  test("the claude-code preload line follows configured.tools for every role", async () => {
     const entries = claudeEntries(await head()).filter((entry) => entry.tools.length);
-    expect(entries.length).toBeGreaterThan(40);
+    expect(entries.length).toBeGreaterThan(10);
     for (const entry of entries) {
       const [line] = preloadLine(entry);
       expect(preloadLine(entry), entry.key).toHaveLength(1);
@@ -41,9 +40,6 @@ describe("tool-call stability", () => {
         expect(line, entry.key).not.toMatch(/\+chief|max_results/);
       } else expect(line!.endsWith(`select:${entry.tools.map(prefix).join(",")}`), entry.key).toBe(true);
     }
-    // The toggles reach the tool list, so the comparison above is not vacuous.
-    const chiefTools = entries.filter((entry) => entry.key.startsWith("short rules | chief")).map((entry) => entry.tools.length);
-    expect(new Set(chiefTools).size).toBeGreaterThan(2);
     expect(entries.find((entry) => entry.key.startsWith("short rules | plan worker"))!.tools).toContain("chief_log");
     expect(entries.find((entry) => entry.key.startsWith("short rules | worker"))!.tools).not.toContain("chief_log");
   });
@@ -52,7 +48,6 @@ describe("tool-call stability", () => {
   // first line, before the roster instruction.
   test("the preload line comes before research, project rules and lessons, and before Chief's roster instruction", async () => {
     const entries = claudeEntries(await head()).filter((entry) => entry.key.startsWith("short rules") && entry.tools.length);
-    const counterpart = (key: string, from: string) => entries.find((entry) => entry.key === key.replace(/research (true|false)$/, from))!;
     for (const entry of entries) {
       const lines = entry.instructions!.split("\n");
       const at = lines.findIndex((line) => line.includes("ToolSearch"));
@@ -60,39 +55,28 @@ describe("tool-call stability", () => {
       if (entry.key.includes("| chief |")) {
         expect(at, entry.key).toBe(1);
         expect(at, entry.key).toBeLessThan(after("# Chief core rules (always apply)"));
-        if (entry.key.includes("research true")) {
-          // The dedicated research cue is the lines this render has that the research-off render (same other inputs) lacks, once the
-          // shared lines whose tool lists change (same opening, different text) are set aside. It sits after the preload line, before the core heading.
-          const off = counterpart(entry.key, "research false").instructions!.split("\n");
-          const changed = off.filter((line) => !lines.includes(line)).map((line) => line.slice(0, 12));
-          const cue = lines.flatMap((line, index) => off.includes(line) || changed.includes(line.slice(0, 12)) ? [] : [index]);
-          expect(cue.length, entry.key).toBeGreaterThan(0);
-          // The research module's own line (its text is the module's, not pinned here) is part of the cue.
-          expect(cue.map((index) => lines[index]), entry.key).toContain(architectLine("chief", { enabled: true } as ResearchSettings));
-          for (const index of cue) {
-            expect(lines[index], entry.key).toContain("chief_architect");
-            expect(index, entry.key).toBeGreaterThan(at);
-            expect(index, entry.key).toBeLessThan(after("# Chief core rules (always apply)"));
-          }
-        }
+        // The research cue: every chief_architect line before the core heading sits after the preload line.
+        const cue = lines.flatMap((line, index) => index !== at && index < after("# Chief core rules (always apply)") && line.includes("chief_architect") ? [index] : []);
+        expect(cue.length, entry.key).toBeGreaterThan(0);
+        for (const index of cue) expect(index, entry.key).toBeGreaterThan(at);
         continue;
       }
       expect(at, entry.key).toBe(2);
       expect(after("# Project rules marker"), entry.key).toBeGreaterThan(at);
       expect(after("## Lessons from earlier review rounds"), entry.key).toBeGreaterThan(at);
-      // A planner and a architect have no chief_architect and no research line, whatever the switch says.
+      // A planner and a architect have no chief_architect and no research line.
       if (entry.key.includes("| planner |") || entry.key.includes("| architect |")) expect(entry.instructions, entry.key).not.toContain("chief_architect");
     }
-    // The lines under test exist: Chief with research on shows the cue check above for both planner settings, and a reviewer shows its review lessons.
-    expect(entries.filter((entry) => entry.key.includes("| chief | claude-code |") && entry.key.endsWith("research true"))).toHaveLength(2);
-    expect(entries.some((entry) => entry.key.includes("| planner | claude-code | planner true | research true"))).toBe(true);
+    // The lines under test exist: Chief shows the cue check above, and a reviewer shows its review lessons.
+    expect(entries.filter((entry) => entry.key.includes("| chief | claude-code"))).toHaveLength(1);
+    expect(entries.some((entry) => entry.key.includes("| planner | claude-code"))).toBe(true);
     expect(entries.find((entry) => entry.key.includes("| reviewer |"))!.instructions).toContain("## Review lessons");
   });
 
   // Contract: never emitted for non-Claude providers.
   test("no codex configuration carries a ToolSearch line", async () => {
-    const codex = (await head()).entries.filter((entry) => entry.key.includes("| codex |") && entry.tools.length);
-    expect(codex.length).toBeGreaterThan(40);
+    const codex = (await head()).entries.filter((entry) => entry.key.endsWith("| codex") && entry.tools.length);
+    expect(codex.length).toBeGreaterThan(10);
     for (const entry of codex) expect(entry.instructions, entry.key).not.toContain("ToolSearch");
   });
 
@@ -124,8 +108,6 @@ describe("tool-call stability", () => {
   test.each([[5_000, 4], [32_000, 4], [5_000, 5_000]])("claude-code: a %i-char chief.md and a %i-char project name keep the preload line and Chief's core rules inside the 32768-char cut", async (size, nameLength) => {
     const marker = "# Project rules marker";
     const state = await setup({ rules: `${marker}\n${"- Project rule text.\n".repeat(Math.ceil(size / 21))}`.slice(0, size) });
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
-    await state.harness.behavior.callRpc("setResearchSettings", { enabled: true });
     const chief = await start(state);
     const { instructions, tools } = await state.harness.behavior.resolveAgentConfiguration(claudeContext(chief.threadId, "N".repeat(nameLength)));
     expect(tools.map((tool) => tool.name)).toContain("chief_plan");
@@ -149,7 +131,6 @@ describe("tool-call stability", () => {
   // Regression: a contribution again for a Chief row, a managed row, an unmanaged thread, a thread with no id, a thread still seeded before insertThread, or another provider; or ever forcing `true`.
   test("the plugin contributes no provider environment for any role, unmanaged thread, missing thread id, seeded pre-insertThread thread or provider", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = ctxOf(state, chief.threadId);
     const worker = await delegate(state, chief.threadId);
@@ -203,7 +184,6 @@ describe("tool-call stability", () => {
   describe.each(titleTools)("%s title default", (name, _shape, expected, params) => {
     test.each(titleCases)("%s", async (_label, source, line) => {
       const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       expect(line.length).toBeLessThanOrEqual(160);
       await state.harness.behavior.callAgentTool(name, params(source, undefined, await planFor(state, name, chief.threadId)), ctxOf(state, chief.threadId));
@@ -212,7 +192,6 @@ describe("tool-call stability", () => {
 
     test("an explicit title is kept", async () => {
       const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       await state.harness.behavior.callAgentTool(name, params("The mission line\nmore", "Explicit title", await planFor(state, name, chief.threadId)), ctxOf(state, chief.threadId));
       expect(state.spawned.at(-1).title).toBe(expected("Explicit title"));
@@ -228,7 +207,6 @@ describe("tool-call stability", () => {
     // One state per call: a plan gets its one advisor review, so a second consult on the same plan is refused.
     const attempt = async (title: string[], mission: string, spawnedTitle: string) => {
       const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       const plan = command === "consult" ? ["--plan-thread", (await planTwoWaves(state, chief.threadId)).planner.threadId] : [];
       const run = await state.harness.behavior.runCli([command!, ...title, "--mission", mission, ...(extra as string[]), ...plan, "--json"], ctxOf(state, chief.threadId));
@@ -247,7 +225,6 @@ describe("tool-call stability", () => {
     const mission = name === "chief_spawn" ? "request" : "mission";
     test.each([["an empty title", ""], ["a whitespace-only title", "   "], ["a null title", null], ["a 161-character title", "t".repeat(161)]])("refuses %s", async (_label, title) => {
       const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       const input = params("Fix totals", undefined, await planFor(state, name, chief.threadId));
       const spawned = state.spawned.length;
@@ -257,7 +234,6 @@ describe("tool-call stability", () => {
 
     test("refuses a missing or empty " + mission, async () => {
       const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       const { [mission]: _omitted, ...without } = params("Fix totals", undefined, await planFor(state, name, chief.threadId)) as Record<string, unknown>;
       for (const input of [without, { ...without, [mission]: "   " }, { ...without, title: "Explicit title" }]) {
@@ -274,7 +250,6 @@ describe("tool-call stability", () => {
 
   test("chief_delegate still refuses unplannedReason combined with planThreadId, and chief_forge_init still requires its title", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = ctxOf(state, chief.threadId);
     await expect(state.harness.behavior.callAgentTool("chief_delegate", { mission: "Fix totals", unplannedReason: "Bounded", planThreadId: "thr_plan", wave: 1 }, opts)).rejects.toThrow(/unplannedReason cannot be combined with planThreadId/);

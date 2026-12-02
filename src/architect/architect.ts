@@ -11,9 +11,6 @@ export { modelSelectionSchema, type ModelSelection } from "../types";
 // shortcut: fixed helper cap; make it a setting if users ask
 export const RESEARCH_MAX_HELPERS = 6;
 
-export const researchSettingsSchema = z.object({ enabled: z.boolean() });
-export type ResearchSettings = z.infer<typeof researchSettingsSchema>;
-export const researchSettingsPatchSchema = z.object({ enabled: z.boolean().optional() }).strict();
 /** One flat object: tool parameters must publish as a JSON Schema of type object. */
 export const architectParams = z.object({
   question: z.string().trim().min(1).max(4_000).describe("The ticket: the issue text or the user's request in full. With no ticket, your question is the ticket."),
@@ -27,16 +24,10 @@ export function loadEpicRules(): string | undefined {
   return readPrompt("epic-rules.md");
 }
 
-const ARCHITECT_LINE = prompt("chief/architect-line.md");
 /** Read at load so a missing file stops the plugin from loading; filled per Architect. */
 const CONTRACT = template("architect/contract.md");
 const DEFAULT_MODEL = prompt("architect/default-model.md");
 const EPIC_MODE = template("architect/epic-mode.md");
-
-/** The one chief_architect instruction line: Chief's, while the switch is on. */
-export function architectLine(role: string, settings: ResearchSettings | null) {
-  return role === "chief" && settings?.enabled ? ARCHITECT_LINE : null;
-}
 
 /** An Architect's prompt: ticket-blind helper research (stages 1-2), then its own choice of outcome: a user-approved design.md or an answer. */
 export function architectBrief(input: {
@@ -68,7 +59,7 @@ export function architectBrief(input: {
 }
 
 /** An Architect's next-action line for the alert and chief_roster Pending, or null for the shared fallback. */
-export function architectNextLine(row: ManagedRow, planning: boolean): string | null {
+export function architectNextLine(row: ManagedRow): string | null {
   const id = row.thread_id;
   if (row.waiting_on_user === 1 && row.state === "active") {
     return `Design discussion: Architect ${id} is asking the user its questions in @thread:${id}. If you have not told the user since its last report, tell them in one line that the discussion waits on them there; then end your turn. Do not poll, nudge or stop it: it has no timeout and its stall alerts are muted.`;
@@ -85,9 +76,7 @@ export function architectNextLine(row: ManagedRow, planning: boolean): string | 
   if (row.state !== "ready") return null;
   // nextAction is synchronous: the ready result's Design: line, not a file read, marks the Design outcome.
   if (/^Design:/m.test(row.result ?? "")) {
-    return planning
-      ? `The user approved the design (the Design: line above). Next: chief_plan with architectThreadId: ${id} and a one-line mission; no user plan review.`
-      : "The user approved the design (the Design: line above). Delegate it: chief_delegate with the Design: path and the fact report in context.";
+    return `The user approved the design (the Design: line above). Next: chief_plan with architectThreadId: ${id} and a one-line mission; no user plan review.`;
   }
   return `The Architect answered. Relay the answer and its recommendation to the user, then complete the Architect ${id}.`;
 }
@@ -100,8 +89,6 @@ export interface ResearchDeps {
   managedRow: (threadId: string, callerProjectId: string) => Promise<ManagedRow | undefined>;
   terminal: (state: string) => boolean;
   isActiveChief: (caller: ManagedRow | undefined) => boolean;
-  /** A live settings read, never the cache. */
-  researchSettings: () => Promise<ResearchSettings>;
   environmentHostId: (environmentId: string) => Promise<string | null | undefined>;
   discover: <T>(run: (signal: AbortSignal) => Promise<T>, label: string) => Promise<T>;
   /** The shared start-up recipe (section, rules, model pick with cooldown check, spawn, row, brief). */
@@ -120,7 +107,7 @@ export interface ResearchDeps {
 /** One module owns the chief_architect machinery: who may call it and the Architect thread it starts. */
 export function createArchitect(deps: ResearchDeps) {
   const {
-    db, bb, managedRow, terminal, isActiveChief, researchSettings, environmentHostId, discover, managedSpawn, helperExecution: pickHelperExecution,
+    db, bb, managedRow, terminal, isActiveChief, environmentHostId, discover, managedSpawn, helperExecution: pickHelperExecution,
     freshenCheckout, projectHost, projectHostId, clip, maxResultLength,
   } = deps;
 
@@ -137,9 +124,6 @@ export function createArchitect(deps: ResearchDeps) {
       throw new Error("chief_architect is available only to an active Chief. A planner splits a broad scan across read-only helper threads (your planner rules).");
     }
     if (!isActiveChief(row)) throw new Error("chief_architect requires an active registered Chief thread.");
-    if (!(await researchSettings()).enabled) {
-      throw new Error("chief_architect is off: turn on the Architect switch in Chief's plugin settings.");
-    }
     return row;
   }
 

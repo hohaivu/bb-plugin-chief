@@ -92,7 +92,6 @@ describe("auto-completing absorbed supporting threads", () => {
 
   test("a planner completes only after its final wave and every linked worker is done", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner } = await planTwoWaves(state, chief.threadId);
     await approvePlan(state, chief.threadId, planner.threadId);
@@ -122,7 +121,6 @@ describe("auto-completing absorbed supporting threads", () => {
 
   test("completing an approved final-wave planned worker completes its planner and reviewer and archives nothing", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner } = await planTwoWaves(state, chief.threadId);
     await approvePlan(state, chief.threadId, planner.threadId);
@@ -243,17 +241,17 @@ describe("auto-completing absorbed supporting threads", () => {
     cover.run("thr_rev");
     cover.run("thr_busy");
     await plugin(bb);
-    expect(db.prepare(`SELECT thread_id, state FROM managed_threads WHERE thread_id<>'thr_work' ORDER BY thread_id`).all()).toEqual([
+    // The startup sweep runs after load returns.
+    await vi.waitFor(() => expect(db.prepare(`SELECT thread_id, state FROM managed_threads WHERE thread_id<>'thr_work' ORDER BY thread_id`).all()).toEqual([
       { thread_id: "thr_busy", state: "ready" },
       { thread_id: "thr_plan", state: "complete" },
       { thread_id: "thr_rev", state: "complete" },
       { thread_id: "thr_unknown", state: "ready" },
-    ]);
+    ]));
   });
 
   test("the roster Pending lines list only threads with a next action; supporting and in-progress rows are not listed", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner } = await planTwoWaves(state, chief.threadId);
     await approvePlan(state, chief.threadId, planner.threadId);

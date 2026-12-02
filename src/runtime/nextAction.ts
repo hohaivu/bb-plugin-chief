@@ -262,7 +262,7 @@ export function createNextAction(ctx: Ctx) {
       if (onSpecChain(row)) return `Blocked: ${clip(row.blocker ?? "", 200)} — decide or escalate to the user. ${inPlaceLine(row)} ${specRoutes(row)}`;
     }
     if (row.role === "architect") {
-      const line = architectNextLine(row, ctx.state.plannerActive);
+      const line = architectNextLine(row);
       if (line) return line;
     }
     if (row.state === "blocked") return `${blockedLine(row)}${row.role === "worker" ? ` ${inPlaceLine(row)}` : ""}`;

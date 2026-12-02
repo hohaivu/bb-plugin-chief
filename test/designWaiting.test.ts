@@ -16,7 +16,6 @@ describe("design architect waiting on the user", () => {
   const failureKinds = (state: State, id: string) => (state.db.prepare("SELECT kind FROM chief_failure_events WHERE source_thread_id=? ORDER BY kind").all(id) as { kind: string }[]).map((entry) => entry.kind);
 
   async function chiefWith(state: State, design: boolean) {
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     await state.harness.behavior.callAgentTool("chief_architect", { question: "Who calls this?" }, opts);

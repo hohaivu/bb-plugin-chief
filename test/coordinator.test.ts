@@ -542,7 +542,6 @@ describe("Coordinator", () => {
 
     test("a chat-only escalation (planner with no tracking issue) and one without a threadId each alert once", async () => {
       const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const { coord, child } = await linked(state);
       const planned = await cli(state, ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], child);
       expect(planned.exitCode, planned.stderr).toBe(0);

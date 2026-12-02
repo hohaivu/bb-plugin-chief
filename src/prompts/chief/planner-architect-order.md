@@ -1,1 +1,0 @@
-chief_architect (skipped only with chief_plan undesignedReason: your reason) → when it chose a Design, the user approves it in the Architect thread → chief_plan (architectThreadId; no user plan review)

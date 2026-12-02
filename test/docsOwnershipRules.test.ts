@@ -12,11 +12,9 @@ describe("docs ownership in Chief's configuration", () => {
   /** Budget for the core block, separate from the Chief procedure and project rules. */
   const CORE_RULES_BUDGET = 4096;
 
-  async function chiefConfiguration(planner: boolean, research: boolean) {
+  async function chiefConfiguration() {
     const state = await setup({ rules: `${MARKER}\n- Keep rules small.` });
     const chief = await start(state);
-    await state.harness.behavior.setSettings({ plannerEnabled: planner });
-    await state.harness.behavior.callRpc("setResearchSettings", { enabled: research });
     const configured = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chief.threadId, "proj_1"));
     return configured as { tools: { name: string; description: string; inputSchema: any }[]; instructions: string };
   }
@@ -29,8 +27,8 @@ describe("docs ownership in Chief's configuration", () => {
     return instructions.slice(from, to);
   };
 
-  test.each([[true, true], [true, false], [false, true], [false, false]])("C12: planner %s, research %s: the core rules fit their size budget", async (planner, research) => {
-    const { instructions } = await chiefConfiguration(planner, research);
+  test("C12: the core rules fit their size budget", async () => {
+    const { instructions } = await chiefConfiguration();
     const rules = coreRules(instructions);
     expect(rules.length).toBeLessThanOrEqual(CORE_RULES_BUDGET);
   });

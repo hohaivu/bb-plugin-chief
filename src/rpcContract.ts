@@ -1,6 +1,5 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { researchSettingsPatchSchema, researchSettingsSchema } from "./architect/architect";
 import { modelRoleSchema, roleSchema, workerKindSchema } from "./core/roles";
 import { managedThreadSchema, modelConfigurationSchema, modelSelectionSchema } from "./types";
 
@@ -20,10 +19,6 @@ export const rpcContract = defineRpcContract({
   modelConfiguration: {
     input: z.null(),
     output: modelConfigurationSchema,
-  },
-  setResearchSettings: {
-    input: researchSettingsPatchSchema,
-    output: researchSettingsSchema,
   },
   setRoleModel: {
     input: z.object({

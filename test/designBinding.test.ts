@@ -26,7 +26,6 @@ describe("approved design binding", () => {
   /** A Chief with a design architect that reported ready after the user approved `design.md`. */
   async function approved(options: Parameters<typeof setup>[0] = {}, design = DESIGN) {
     const state = await setup({ heavyFiles: true, ...options });
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     await state.harness.behavior.callAgentTool("chief_architect", { question: "Add sessions" }, opts);
@@ -62,7 +61,6 @@ describe("approved design binding", () => {
   // Regression: facts read from report_path, so a failed report-file write loses the facts.
   test("the facts snapshot holds the full result when the architect has no report file", async () => {
     const state = await setup({ heavyFiles: true });
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.callAgentTool("chief_architect", { question: "Add sessions" }, { threadId: chief.threadId, projectId: "proj_1" });
     const architect = (await status(state)).threads.find((row: { role: string }) => row.role === "architect")!.threadId;
@@ -183,7 +181,6 @@ describe("approved design binding", () => {
 
     test("an Architect without design.md is refused", async () => {
       const state = await setup({ heavyFiles: true });
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       await state.harness.behavior.callAgentTool("chief_architect", { question: "Who calls this?" }, { threadId: chief.threadId, projectId: "proj_1" });
       const architect = (await status(state)).threads.find((row: { role: string }) => row.role === "architect")!.threadId;
@@ -192,22 +189,9 @@ describe("approved design binding", () => {
       expect(plannerSpawns(state)).toHaveLength(0);
     });
 
-    // Contract (plan-chains.md): with research off chief_plan accepts a plan with neither input, and still takes either one. Regression: the gate applied while the design flow is off.
-    test("with research off a plan needs neither input", async () => {
-      const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
-      const chief = await start(state);
-      await state.harness.behavior.callRpc("setResearchSettings", { enabled: false });
-      await tool(state, "chief_plan", { title: "Sessions", mission: "Plan it" }, chief.threadId);
-      expect(plannerRows(state)).toHaveLength(1);
-      expect(plannerRows(state)[0]!.research_thread_id).toBeNull();
-      expect(lastPlannerPrompt(state)).not.toContain("## Approved design");
-    });
-
     // Contract (plan-chains.md): undesignedReason records the skip as one Context line. Regression: the reason dropped, or a design section added for an undesigned plan.
     test("an undesigned plan records the reason in the brief and has no design section", async () => {
       const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       await tool(state, "chief_plan", { title: "Sessions", mission: "Plan it", undesignedReason: "small fix" }, chief.threadId);
       expect(section(lastPlannerPrompt(state), "Context")).toContain("small fix");
@@ -280,7 +264,6 @@ describe("approved design binding", () => {
     // (the literal below was captured from 16bbc52 with the same wave headings and contracts). Regression: a design block, marker or blank line leaking into a design-less body.
     test("an undesigned plan's forge body is byte-identical to the body 16bbc52 produced", async () => {
       const state = await setup({ heavyFiles: true });
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       await state.harness.behavior.callAgentTool("chief_plan", { title: "Sessions", mission: "Plan it", undesignedReason: "small fix" }, { threadId: chief.threadId, projectId: "proj_1" });
       const planner = plannerRows(state).at(-1)!.thread_id;

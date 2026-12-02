@@ -1,15 +1,9 @@
-import { fill, prompt, template } from "../prompts";
+import { prompt } from "../prompts";
 import { ADVISE_ONLY, planOnly, RESEARCH_ONLY, type Role } from "./roles";
 
 /** Chief's operating procedure, sent every turn after the core rules and before the project rules. It holds only the
  * rules that no core rule, tool description or refusal text states, plus the Git workflow and forge-auth sections. */
-const PROCEDURE = template("chief/procedure.md");
-const PLAN_REPLAN = prompt("chief/procedure-plan-replan.md");
-const PLAN_SPLIT = prompt("chief/procedure-plan-split.md");
-const PLAN_CAUSE = prompt("chief/procedure-plan-cause.md");
-export const chiefProcedure = (planning: boolean) => fill(PROCEDURE, {
-  planReplan: planning ? PLAN_REPLAN : "", planSplit: planning ? PLAN_SPLIT : "", planCause: planning ? PLAN_CAUSE : "",
-}, "chief/procedure.md");
+export const CHIEF_PROCEDURE = prompt("chief/procedure.md");
 
 
 // Managed roles: each role's static rules, sent every turn in its configure() instructions. A brief carries only dynamic values and mode text.

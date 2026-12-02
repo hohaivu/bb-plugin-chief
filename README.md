@@ -38,12 +38,11 @@ On Claude Code, Chief and every managed thread keep Claude Code's tool search: d
 ```sh
 bb plugin config chief set chiefProject proj_...
 bb plugin config chief set stallMinutes 15
-bb plugin config chief set autoSpawn false
 ```
 
 `chiefProject` is the default used outside an existing project context — including the project
 preselected in the **Start Chief** picker on the root New thread screen, which bb gives no project of its own. It does not limit Chief to
-one project. `autoSpawn` (default `false`) controls whether Chief should automatically start upon BB launch or settings changes.
+one project.
 `stallMinutes` (default 15) sets the soft stall alert; twice that sends the stop alert.
 `heavySlots` (default 2, 1 to 8) caps how many builds and how many test runs Chief's workers run at once on the computer, each; simulators and emulators always get one slot. The wrapper and its capacity file live in `<BB data dir>/chief/heavy/`; the next delegation applies a changed value.
 
@@ -91,7 +90,7 @@ of Chief's instructions (`CHIEF_PROCEDURE` in `src/core/`).
 
 ### Planning
 
-Settings → **Plan before delegating** (on by default). With it on, Chief gains `chief_plan`: it sends
+Chief always plans with `chief_plan` (there is no setting to turn it off): it sends
 one unit of work to a read-only planner that reads the project's own checkout on a plain prompt, with
 no provider plan mode and no approval prompt, and splits the work into one wave (a string) or an array of 1 to 8 waves (at least one implementation wave; no test waves, since each implementation wave carries its own tests; design-only waves count toward the eight-wave limit but not toward the advisor threshold), each
 a self-contained plan for one worker. It submits those waves through `chief_report`'s
@@ -130,11 +129,11 @@ drops the old plan's undelegated waves, and completes the old planner. A re-plan
 
 The toggle reaches Chief threads that are already running. Turn it off to delegate directly.
 
-With planning on, `chief_delegate` refuses any call that is not tied to a plan wave (`planThreadId`
+`chief_delegate` refuses any call that is not tied to a plan wave (`planThreadId`
 and `wave`). A `replaces:` handoff is exempt — the original delegation already passed the gate — and
 inherits the prior worker's reason when it gave one. The one escape hatch is `unplannedReason`
 (`--unplanned-reason` on the CLI): Chief's reason for skipping the plan, by its own judgment. It is persisted and shown as `unplanned: <reason>` in `chief_roster`
-and `bb chief status`, and `Unplanned: <reason>` in `chief_inspect`. With planning off, nothing changes.
+and `bb chief status`, and `Unplanned: <reason>` in `chief_inspect`.
 
 **Skips.** Chief alone decides, per task, whether to skip the planner (`unplannedReason`) or the review (`chief_complete` `skipReview`), or both, and states each reason. `chief_skip_specs` bypasses the plan's Spec Writer until it was delegated (`specsSkipped`). A side-lane Spec Writer (the plan's Spec Writer) completes like a worker, on a gate pass, `skipReview` or `override`. `chief_complete` completes an implementation-lane Spec Writer (unplanned or legacy) only when its `replaces:` chain reaches a gate target whose gate passed; `override` and `skipReview` never complete it. The reasons show in `chief_roster` / `bb chief status` (`unplanned:`, `review skipped:`), `chief_inspect` and the completion comment on the pull request or issue (`Planning skipped:`, `Review skipped:`). The server judges no task's complexity: `skipReview` is refused only for a non-worker, together with `override`, on a design wave, without a ready report, or while a gate actor of the task is running. A skipReview completion is never cleaned up. Chief never edits code; workers run lint/analyze, build, their tests and any verify command and report each with its exit status, and reviewers only read code.
 

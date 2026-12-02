@@ -303,8 +303,6 @@ export function registerLifecycle(ctx: Ctx) {
         else await ctx.replaceChief(orphaned, abandon);
         if (stopped()) return;
       }
-      if (stopped()) return;
-      if (values.autoSpawn && values.chiefProject) await ctx.ensureChief(values.chiefProject, abandon);
       // Replace terminal Chiefs and retarget their queued alerts before any
       // pending delivery is attempted.
       if (stopped()) return;
@@ -345,12 +343,7 @@ export function registerLifecycle(ctx: Ctx) {
     },
   });
 
-  settings.onChange((next, previous) => {
-    if (next.autoSpawn && next.chiefProject && next.chiefProject !== previous.chiefProject) {
-      void ctx.ensureChief(next.chiefProject).catch((error) => bb.log.warn(`Could not auto-start Chief: ${String(error)}`));
-    }
-    ctx.state.plannerActive = next.plannerEnabled;
+  settings.onChange((next) => {
     ctx.state.cleanupActive = next.cleanupApproved;
-    ctx.state.researchActive = ctx.researchFrom(next);
   });}
 

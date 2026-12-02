@@ -1,6 +1,6 @@
 import { configurationContext, setup, start } from "./harness";
 
-// The tool configuration the host returns for every role, provider, planner and research setting, captured as one JSON text (toolCallStability.test.ts, coordinator.test.ts).
+// The tool configuration the host returns for every role and provider, captured as one JSON text (toolCallStability.test.ts, coordinator.test.ts).
 const marker = "# Project rules marker";
 const toolConfigCases = [
   { label: "short rules", rules: `${marker}\n- Keep rules small.`, name: "Asha", chiefOnly: false },
@@ -34,9 +34,7 @@ export const toolConfigFixture = async () => {
         ["advisor", "thr_seed_advisor", seeded("advisor")],
       ] as [string, string, object][]),
     ];
-    for (const provider of ["codex", "claude-code"]) for (const planner of [true, false]) for (const research of [true, false]) {
-      await state.harness.behavior.setSettings({ plannerEnabled: planner });
-      await state.harness.behavior.callRpc("setResearchSettings", { enabled: research });
+    for (const provider of ["codex", "claude-code"]) {
       for (const [role, id, pluginMetadata] of roles) {
         const base = configurationContext(id, "proj_1", name);
         const configured = await state.harness.behavior.resolveAgentConfiguration({ ...base, provider: { ...base.provider, id: provider }, ...(pluginMetadata ? { pluginMetadata } : {}) });
@@ -45,7 +43,7 @@ export const toolConfigFixture = async () => {
           if (JSON.stringify(catalog[tool.name] ?? definition) !== JSON.stringify(definition)) throw new Error(`${tool.name} differs between configurations`);
           catalog[tool.name] = definition;
         }
-        entries.push({ key: `${label} | ${role} | ${provider} | planner ${planner} | research ${research}`, tools: configured.tools.map((tool: any) => tool.name), skills: configured.skills, instructions: configured.instructions });
+        entries.push({ key: `${label} | ${role} | ${provider}`, tools: configured.tools.map((tool: any) => tool.name), skills: configured.skills, instructions: configured.instructions });
       }
     }
   }

@@ -68,7 +68,6 @@ describe("Chief backend", () => {
 
   test("keeps the delegation policy and project rules out of every spawn prompt", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     await state.harness.behavior.runCli(
@@ -99,7 +98,6 @@ describe("Chief backend", () => {
 
   test("does not repeat the planning instructions in the Chief spawn prompt", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const prompt = state.spawned[0].prompt as string;
     expect(prompt.indexOf("chief_plan")).toBeLessThan(prompt.indexOf("chief_forge_init"));
@@ -144,19 +142,6 @@ describe("Chief backend", () => {
     expect(inspected).toContain("Unplanned: Typo fix");
   });
 
-  test("keeps planning off: plain delegate succeeds with no unplanned line", async () => {
-    const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: false });
-    const chief = await start(state);
-    const result = await state.harness.behavior.runCli([
-      "delegate", "--title", "Fix checkout totals", "--mission", "Correct and verify totals", "--json",
-    ], { threadId: chief.threadId, projectId: "proj_1" });
-    expect(result.exitCode).toBe(0);
-
-    const roster = String(await state.harness.behavior.callAgentTool("chief_roster", {}, { threadId: chief.threadId, projectId: "proj_1" }));
-    expect(roster).not.toContain("unplanned:");
-  });
-
   test("replaces: an unplanned worker with no reason, and the fresh worker inherits it", async () => {
     const state = await setup();
     const chief = await start(state);
@@ -189,43 +174,15 @@ describe("Chief backend", () => {
     } as any, { threadId: chief.threadId, projectId: "proj_1" })).rejects.toThrow(/cannot be combined/);
   });
 
-  test("configure instructions mention the plan-forge-delegate order when planning is on", async () => {
+  test("configure instructions mention the plan-forge-delegate order", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const configured = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chief.threadId));
     expect(inOrder(configured.instructions, ["chief_architect", "chief_plan", "chief_forge_init", "chief_delegate"])).toBe(true);
   });
 
-  test("with research off the planner order line is the one without a design step", async () => {
-    const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
-    await state.harness.behavior.callRpc("setResearchSettings", { enabled: false });
-    const chief = await start(state);
-    const { instructions } = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chief.threadId));
-    expect(inOrder(instructions, ["chief_plan", "chief_forge_init", "chief_delegate"])).toBe(true);
-    expect(instructions).not.toContain("undesignedReason");
-    expect(instructions).not.toContain("chief_architect");
-  });
-
-  test("keeps planning off when the setting is turned off", async () => {
-    const state = await setup();
-    const chief = await start(state);
-    const configuredDefault = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chief.threadId));
-    expect(configuredDefault.tools.map((tool) => tool.name)).toContain("chief_plan");
-
-    await state.harness.behavior.setSettings({ plannerEnabled: false });
-    const configured = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chief.threadId));
-    expect(configured.tools.map((tool) => tool.name)).not.toContain("chief_plan");
-    await expect(state.harness.behavior.callAgentTool("chief_plan", {
-      title: "Rework checkout", mission: "Propose how to fix totals",
-    }, { threadId: chief.threadId, projectId: "proj_1" })).rejects.toThrow(/Planning is off/);
-    expect(state.spawned).toHaveLength(1);
-  });
-
   test("does not double a role prefix Chief already typed", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.callAgentTool("chief_plan", {
       title: "Plan · X", mission: "Propose how to fix totals", undesignedReason: "small fix",
@@ -243,7 +200,6 @@ describe("Chief backend", () => {
 
   test("plans read-only in the project's own checkout and spends no worktree", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const plan = await state.harness.behavior.callAgentTool("chief_plan", {
       title: "Rework checkout", mission: "Propose how to fix totals", undesignedReason: "small fix",
@@ -269,7 +225,6 @@ describe("Chief backend", () => {
 
   test("hands a finished plan back to Chief to delegate, and never auto-reviews it", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -310,7 +265,6 @@ describe("Chief backend", () => {
 
   test("rejects a planner's ready report without plan", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -339,7 +293,6 @@ describe("Chief backend", () => {
 
   test("a multi-wave plan writes one file per wave, persists the schedule, and alerts it without opening any plan file", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -387,7 +340,6 @@ describe("Chief backend", () => {
 
   test("accepts a JSON-encoded wave array as a multi-wave plan", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -425,7 +377,6 @@ describe("Chief backend", () => {
 
   test("rejects a JSON-encoded wave array with an invalid wave", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -442,7 +393,6 @@ describe("Chief backend", () => {
 
   test("every wave line survives the 3,000-char alert clip behind an 8-wave schedule and a near-limit result and recommendation", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -473,7 +423,6 @@ describe("Chief backend", () => {
 
   test("rejects a planner's ready report with more than 8 waves", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -500,7 +449,6 @@ describe("Chief backend", () => {
     ["accepts", "What we are not doing is a markdown heading", [{ body: wave(1, "\n## What we are not doing\n- No extra scope.") }]],
   ])("%s a planner's ready report when %s", async (outcome, _name, plan) => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -530,7 +478,6 @@ describe("Chief backend", () => {
     ["accepts", "Contracts to verify is a ### heading", [{ body: "# Plan\n\n### Contracts to verify\n- x\n\n## What we're NOT doing\n- x" }], undefined],
   ])("%s a planner's ready report when %s", async (outcome, _name, plan, error) => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -554,7 +501,6 @@ describe("Chief backend", () => {
   // Contract (wave 1, flag storage): an array plan stores each wave's feature and reshape as exact booleans (false by default); a raw string plan never reaches storage.
   // Catches: storing both flags false for every wave (a reported feature plan then loses its native-design check), swapping the two flags, or storing keys on a string plan.
   const plannerOf = async (state: Awaited<ReturnType<typeof setup>>, chiefId: string) => {
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], { threadId: chiefId, projectId: "proj_1" });
     return (await status(state)).threads.find((row) => row.role === "planner")!;
   };
@@ -620,7 +566,6 @@ describe("Chief backend", () => {
   test("a single-wave reviewer gets the Contracts to verify list even when the brief is clipped", async () => {
     forgeAnswers();
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);

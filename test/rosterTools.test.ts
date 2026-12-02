@@ -354,7 +354,6 @@ describe("Chief backend", () => {
 
   test("the Pending block tells Chief to delegate a planner's wave 1 until it is delegated", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     const { planner } = await planTwoWaves(state, chief.threadId);
@@ -376,7 +375,6 @@ describe("Chief backend", () => {
 
   test("shows the wave schedule and progress on both the planner and its delegated worker", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     const { planner, path1, path2 } = await planTwoWaves(state, chief.threadId);

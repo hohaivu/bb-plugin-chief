@@ -1,1 +1,0 @@
-- Finding a cause you cannot see in a quick read is the planner's job (chief_plan), not the Architect's.

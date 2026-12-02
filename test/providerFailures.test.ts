@@ -87,7 +87,6 @@ describe("Chief backend", () => {
 
   test("cooldown: a model limit blocks delegate, plan, consult and branch review on that model until it expires", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner } = await planTwoWaves(state, chief.threadId);
     const worker = await delegate(state, chief.threadId);
@@ -169,7 +168,6 @@ describe("Chief backend", () => {
 
   test("cooldown: worker, planner, advisor and branch review on a cooling project-default model are refused", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner } = await planTwoWaves(state, chief.threadId);
     const worker = await delegate(state, chief.threadId);
@@ -252,7 +250,6 @@ describe("Chief backend", () => {
 
     test("chief stats: a parallel plan completes only once every chain's tip is ready", async () => {
       const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       const ctx = { threadId: chief.threadId, projectId: "proj_1" };
       await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], ctx);

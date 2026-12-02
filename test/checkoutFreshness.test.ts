@@ -65,7 +65,6 @@ describe("checkout freshness", () => {
     const r = opts.r ?? await repos();
     const projectPath = opts.projectPath === "clone" ? r.chief : opts.projectPath;
     const state = await setup({ projectPath, system: PRIMARY });
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const cfg = { env: { path: r.chief, defaultBranch: "main" } as Record<string, unknown>, hostId: "host_1", everyEnvironment: opts.env === "all" };
     state.harness.sdk.stub("environments.get", async ({ environmentId }: { environmentId: string }) => ({
       id: environmentId, hostId: cfg.hostId, workspaceProvisionType: environmentId.startsWith("env_worker") ? "managed-worktree" : null,
@@ -471,14 +470,6 @@ describe("checkout freshness", () => {
         w.state.harness.sdk.stub("system.usageLimits", async () => ({ codex: { status: "not_installed" } }));
         return w.research();
       }, /not_installed/],
-      ["research switched off", async (w) => {
-        await w.state.harness.behavior.callRpc("setResearchSettings", { enabled: false });
-        return w.research();
-      }, /chief_architect is off/],
-      ["planning switched off", async (w) => {
-        await w.state.harness.behavior.setSettings({ plannerEnabled: false });
-        return w.plan();
-      }, /./],
       ["a revision of a plan that does not exist", async (w) => w.state.harness.behavior.callAgentTool("chief_plan", { title: "Revise", mission: "Propose again", revises: "thr_missing" }, ctxOf(w)), /./],
     ])("%s", async (_name, act, message) => {
       const w = await world({ projectPath: "clone" });

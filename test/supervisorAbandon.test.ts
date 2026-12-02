@@ -122,16 +122,16 @@ describe("an abandoned supervisor tick", () => {
 
   test("spawns no Chief when a section list parked inside spawnChief returns after abandonment", async () => {
     const state = await setup();
-    // chiefProject first, then autoSpawn: the settings change itself starts no Chief.
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1" });
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1", autoSpawn: true });
+    // An archived Chief with open work: the tick's orphaned-Chief handover spawns its successor.
+    await orphan(state);
+    const spawnedBefore = state.spawned.length;
     const listing = parked();
     state.harness.sdk.stub("threadSections.list", async () => { await listing.hold(); return []; });
     await abandon(state, listing.hit);
     listing.release();
     await pause();
-    expect(state.spawned).toHaveLength(0);
-    expect(state.db.prepare("SELECT COUNT(*) AS n FROM managed_threads WHERE role='chief'").get()).toEqual({ n: 0 });
+    expect(state.spawned).toHaveLength(spawnedBefore);
+    expect(state.db.prepare("SELECT COUNT(*) AS n FROM managed_threads WHERE role='chief'").get()).toEqual({ n: 1 });
   }, STOP_GRACE_MS + 5_000);
 
   test("writes no rules cache when a rules read returns after abandonment", async () => {
@@ -452,6 +452,13 @@ const archive = async (state: S, id: string) => {
   await pause(30);
 };
 const row = (state: S, id: string) => rowOf(state, id);
+/** An archived project Chief that still has an open worker: the supervisor tick's orphaned-Chief handover spawns its successor through ensureChief. */
+const orphan = async (state: S) => {
+  const old = (await start(state)).threadId;
+  await delegate(state, old, "Fix totals");
+  await archive(state, old);
+  return old;
+};
 const pendingMarkers = (state: S) => state.db.prepare("SELECT key, value FROM plugin_meta WHERE key LIKE 'pending_handover:%' ORDER BY key").all();
 /** An undelivered alert and an open todo of `chief`: the work a late spawn must leave alone until the live tick adopts it. */
 const seedTargets = (state: S, chief: string) => {
@@ -470,24 +477,17 @@ const decisionsOf = async (state: S, id: string) => {
 
 describe("an abandoned supervisor tick's Chief spawn", () => {
   /** A harness whose spawns wait on `gate.current` while it is set; make it only after the setup spawns. */
-  const gated = async (autoSpawn = true) => {
+  const gated = async () => {
     const gate: { current: ReturnType<typeof parked> | null } = { current: null };
     const state = await setup({ onSpawn: async () => { await gate.current?.hold(); } });
-    if (autoSpawn) {
-      // chiefProject first, then autoSpawn: the settings change itself starts no Chief.
-      await state.harness.behavior.setSettings({ chiefProject: "proj_1" });
-      await state.harness.behavior.setSettings({ chiefProject: "proj_1", autoSpawn: true });
-    }
     return { state, gate };
   };
 
   test("a late spawn for an archived project Chief records only the row and a pending marker; the next live tick hands over once", async () => {
-    const { state, gate } = await gated(false);
+    const { state, gate } = await gated();
     const old = (await start(state)).threadId;
     const worker = (await delegate(state, old, "Fix totals")).threadId;
     await call(state, "chief_roster", { decision: { text: "carry me" } }, old);
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1" });
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1", autoSpawn: true });
     await archive(state, old);
     seedTargets(state, old);
     const spawnedBefore = state.spawned.length;
@@ -520,7 +520,7 @@ describe("an abandoned supervisor tick's Chief spawn", () => {
   }, STOP_GRACE_MS + 10_000);
 
   test("a late replacement for an orphaned child Chief is adopted by the next live tick, which moves its work and decisions", async () => {
-    const { state, gate } = await gated(false);
+    const { state, gate } = await gated();
     const coord = await makeCoordinator(state);
     const child = await spawnChild(state, coord, { title: "Checkout" });
     const worker = (await delegate(state, child, "Fix totals")).threadId;
@@ -565,15 +565,15 @@ describe("an abandoned supervisor tick's Chief spawn", () => {
     let busy = true;
     state.harness.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) =>
       threadId === "thr_r1" ? { ...base, id: threadId, status: busy ? "active" : "idle", archivedAt: null, deletedAt: null } : state.live.get(threadId));
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1" });
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1", autoSpawn: true });
+    await orphan(state);
+    const spawnedBefore = state.spawned.length;
     gate.current = parked();
     await abandon(state, gate.current.hit);
     const held = gate.current;
     gate.current = null;
     held.release();
     await pause(100);
-    expect(state.spawned).toHaveLength(1); // the late spawn recorded its row through the abandoned tick's own reload
+    expect(state.spawned).toHaveLength(spawnedBefore + 1); // the late spawn recorded its row through the abandoned tick's own reload
 
     busy = false;
     await state.harness.behavior.emitThreadEvent("thread.idle", { thread: base, lastAssistantText: "done" });
@@ -592,8 +592,6 @@ describe("an abandoned supervisor tick's Chief spawn", () => {
     const base = state.live.values().next().value;
     const old = (await start(state)).threadId;
     const worker = (await delegate(state, old, "Fix totals")).threadId;
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1" });
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1", autoSpawn: true });
     await archive(state, old);
     // A retryable alert follows the work to the new Chief: the tick stays parked on its marker probe after the spawn returned.
     state.db.prepare("INSERT INTO alert_outbox (dedupe_key, target_thread_id, source_thread_id, message, created_at, attempts, last_attempt_at) VALUES ('test:retry', ?, ?, 'retried alert', ?, 1, ?)")
@@ -684,8 +682,8 @@ describe("an abandoned supervisor tick's Chief spawn", () => {
 describe("an abandoned supervisor tick's host and notice lookups", () => {
   test("starts no host lookup or spawn when the project read inside projectHostId returns after abandonment", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1" });
-    await state.harness.behavior.setSettings({ chiefProject: "proj_1", autoSpawn: true });
+    await orphan(state);
+    const spawnedBefore = state.spawned.length;
     const reading = parked();
     let projectGets = 0;
     let hostLists = 0;
@@ -699,13 +697,13 @@ describe("an abandoned supervisor tick's host and notice lookups", () => {
     reading.release();
     await pause();
     expect(hostLists).toBe(0);
-    expect(state.spawned).toHaveLength(0);
-    expect(state.db.prepare("SELECT COUNT(*) AS n FROM managed_threads WHERE role='chief'").get()).toEqual({ n: 0 });
+    expect(state.spawned).toHaveLength(spawnedBefore);
+    expect(state.db.prepare("SELECT COUNT(*) AS n FROM managed_threads WHERE role='chief'").get()).toEqual({ n: 1 });
 
     // A caller without a stop signal keeps the default-host fallback.
     await state.supervisorCycle();
     expect(hostLists).toBeGreaterThan(0);
-    expect(state.spawned).toHaveLength(1);
+    expect(state.spawned).toHaveLength(spawnedBefore + 1);
   }, STOP_GRACE_MS + 5_000);
 
   test("a Coordinator-gone notice is neither created nor sent by a sweep pass the abandoned tick owned, and is sent by the next live tick", async () => {

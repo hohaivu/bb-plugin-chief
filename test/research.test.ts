@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { modelSelectionSchema, researchSettingsPatchSchema } from "../src/architect/architect";
+import { modelSelectionSchema } from "../src/architect/architect";
 
 describe("reasoningLevel validation", () => {
   const pick = { providerId: "codex", model: "gpt-6-astra" };
@@ -11,13 +11,5 @@ describe("reasoningLevel validation", () => {
   test("a stored model selection rejects an empty reasoning level", () => {
     expect(modelSelectionSchema.safeParse({ ...pick, reasoningLevel: "" }).success).toBe(false);
     expect(modelSelectionSchema.safeParse({ ...pick, reasoningLevel: "   " }).success).toBe(false);
-  });
-});
-
-describe("research settings patch", () => {
-  test("accepts only enabled; the removed cap and timeouts are rejected", () => {
-    expect(researchSettingsPatchSchema.safeParse({ enabled: false }).success).toBe(true);
-    expect(researchSettingsPatchSchema.safeParse({ maxAgentCalls: 4 }).success).toBe(false);
-    expect(researchSettingsPatchSchema.safeParse({ timeoutMinutes: { survey: 5 } }).success).toBe(false);
   });
 });

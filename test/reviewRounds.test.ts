@@ -126,7 +126,6 @@ describe("Chief backend", () => {
 
   test("sends no idle alert after a delivered planner or blocked-worker report", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],

@@ -971,9 +971,7 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
       const spawned = architect();
       await step("architect call: refused", () => askedAs(spawned?.thread_id, spawned?.project_id, question));
       await step("rpc setRoleModel architect cleared", () => rpc("setRoleModel", { hostId: HOST, role: "architect", selection: null }));
-      // 4. Research off, then on again with the original settings: no research line or tool while it is off.
-      let original: any;
-      await step("rpc setResearchSettings read", async () => (original = await rpc("setResearchSettings", {})));
+      // 4. The research line and tools each role is configured with.
       const researchConfigured = async (id: string | undefined, project: string | undefined) => {
         if (!id || !project) return "no such thread";
         const resolved = await configure(id, project);
@@ -984,11 +982,6 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
         await step("configure the planner", () => researchConfigured(planner?.thread_id, planner?.project_id));
         await step("configure the architect", () => researchConfigured(spawned?.thread_id, spawned?.project_id));
       };
-      await configureAll();
-      await step("rpc setResearchSettings off", () => rpc("setResearchSettings", { enabled: false }));
-      await step("chief_research with research off", () => askedAs(owner?.id, owner?.project, question));
-      await configureAll();
-      await step("rpc setResearchSettings restore", () => rpc("setResearchSettings", { enabled: original.enabled }));
       await configureAll();
       // 5. One chief_research_calls row per call that reached the tool (the empty-question call fails the schema first).
       await step("chief_research_calls rows added by this category", async () => (database.prepare(`SELECT * FROM chief_research_calls WHERE id > ? ORDER BY id`).all(callsBefore) as object[]).map(stable).join("\n"));

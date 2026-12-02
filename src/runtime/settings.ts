@@ -1,4 +1,4 @@
-import { modelSelectionSchema, type ResearchSettings } from "../architect/architect";
+import { modelSelectionSchema } from "../architect/architect";
 import { MODEL_FALLBACK, type ModelRole } from "../core/roles";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { clip } from "../core/text";
@@ -303,22 +303,6 @@ export function createSettingsRuntime(ctx: Ctx) {
     return { chief, projectId };
   }
 
-  /** bb.agents.configure is synchronous and can only read the cached copy, so every
-   * read refreshes it. Spawning a planner gates on this live call, never on the cache. */
-  async function plannerEnabled() {
-    ctx.state.plannerActive = (await settings.get()).plannerEnabled;
-    return ctx.state.plannerActive;
-  }
-
-  function researchFrom(values: Awaited<ReturnType<typeof settings.get>>): ResearchSettings {
-    return { enabled: values.researchEnabled };
-  }
-
-  /** A live read that also refreshes the cache. The chief_architect gate calls this, never the cache. */
-  async function researchSettings() {
-    ctx.state.researchActive = researchFrom(await settings.get());
-    return ctx.state.researchActive;
-  }
-  return { catalogReader, chiefForProject, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hostFallback, lifecycleOwner, owningChief, plannerEnabled, projectHost, projectHostId, projectName, projectPath, readRoleModel, readRules, researchFrom, researchSettings, spawnExecution, storedSectionId, usableSelection, writeRoleModel };
+  return { catalogReader, chiefForProject, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hostFallback, lifecycleOwner, owningChief, projectHost, projectHostId, projectName, projectPath, readRoleModel, readRules, spawnExecution, storedSectionId, usableSelection, writeRoleModel };
 }
 

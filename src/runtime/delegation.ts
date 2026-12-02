@@ -30,15 +30,12 @@ export function createDelegation(ctx: Ctx) {
 
   /** A plan is read-only work in the project-default environment — its own worktree in projects whose default is a worktree, else the project checkout; with a branch, a fresh worktree on it. Nothing is implemented until Chief delegates. */
   async function startPlan(params: z.infer<typeof planParams>, callerThreadId?: string | null) {
-    if (!(await ctx.plannerEnabled())) {
-      throw new Error("Planning is off. Turn on “Plan before delegating” in Chief's settings, or delegate this work directly.");
-    }
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
     const revision = params.revises ? revisionInput(params.revises, chief.thread_id) : undefined;
     // A revision keeps the design its original planner was bound to; every refusal below runs before any freshen or spawn.
     const revised = params.revises ? store.get(params.revises) : undefined;
     const architectThreadId = params.architectThreadId ?? revised?.research_thread_id ?? undefined;
-    if (!architectThreadId && !params.revises && !params.undesignedReason && (await ctx.researchSettings()).enabled) {
+    if (!architectThreadId && !params.revises && !params.undesignedReason) {
       throw new Error("chief_plan needs architectThreadId (an Architect with an approved design) or undesignedReason.");
     }
     let design: { architectThreadId: string; designPath: string; factsPath: string } | undefined;
@@ -361,10 +358,9 @@ export function createDelegation(ctx: Ctx) {
     const planThreadId = fix ? fix.gate?.plan_thread_id ?? undefined : resolved.planThreadId;
     const wave = fix ? undefined : resolved.wave;
     const unplannedReason = fix ? undefined : resolved.unplannedReason;
-    // Planning on means every new delegation starts from a plan wave. replaces: hands off
-    // an already-gated delegation, so it passes; the escape hatch must say why.
-    const plannerOn = await ctx.plannerEnabled();
-    if (planThreadId === undefined && !prior && !params.unplannedReason && plannerOn) {
+    // Every new delegation starts from a plan wave. replaces: hands off an already-gated
+    // delegation, so it passes; the escape hatch must say why.
+    if (planThreadId === undefined && !prior && !params.unplannedReason) {
       throw new Error("Planning is on: call chief_plan first, then delegate its waves with planThreadId and wave. To skip the plan, pass unplannedReason (CLI: --unplanned-reason) with your reason.");
     }
     const { kind, planPath, waveTotal, waveNext, waveIndependent, stackBase, designWave, implementsDesign, contracts, specSources, specDocs, baseline, specWave, lane, sideChain } = fix
@@ -443,7 +439,7 @@ export function createDelegation(ctx: Ctx) {
     }, {
       role: "worker", chiefThreadId: chief.thread_id, brief: reviewerBrief,
       branch, issueUrl, prUrl, planThreadId, planWave: wave, unplannedReason, replacesThreadId: prior?.thread_id ?? null,
-      kind: kind === "worker" ? null : kind, plannerOn, verifyCommand,
+      kind: kind === "worker" ? null : kind, plannerOn: true, verifyCommand,
     }, fix && ((threadId) => store.batch(() => {
       if (fix.run === "gate") store.setGateActor(fix.gate.gate_key, "fixer_thread_id", threadId);
       store.setFixRun(threadId, fix.run);
