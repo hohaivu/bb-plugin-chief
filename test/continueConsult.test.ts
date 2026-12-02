@@ -26,7 +26,6 @@ describe("Chief backend", () => {
 
   test("steers a continuation with the instruction first", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -46,7 +45,6 @@ describe("Chief backend", () => {
     ["advisor", "fresh chief_consult"],
   ])("rejects an over-long %s instruction with a %s reroute", async (role, reroute) => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     if (role === "planner") await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);

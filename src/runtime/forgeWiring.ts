@@ -2,16 +2,12 @@ import { cliAdapters, createForgeComments, sanitizeForge } from "../forge/forgeC
 import { findingLines } from "../report/reportIntake";
 import { type ManagedRow, type ReportFinding } from "../types";
 import { clip } from "../core/text";
-import { trackerProjects } from "../tracker/tracker";
-import { trackerSelector } from "../tracker/trackerBbTasks";
-import { createTrackerSync } from "../tracker/trackerSync";
 import { chainOf } from "../plan/waveSchedule";
-import { forgeEnv, prMerged, serverPath } from "../forge/forge";
-import { execFileAsync } from "./exec";
+import { forgeEnv } from "../forge/forge";
 import type { Ctx } from "./context";
 
 export function createForgeWiring(ctx: Ctx) {
-  const { bb, db, ledger, planWavesFor, progress, settings, store } = ctx;
+  const { bb, db, ledger, planWavesFor, settings, store } = ctx;
   const forgeComments = createForgeComments({
     db, adapters: cliAdapters(forgeEnv), log: bb.log,
     ownerHandle: async () => (await settings.get()).forgeOwnerHandle ?? "",
@@ -20,34 +16,6 @@ export function createForgeWiring(ctx: Ctx) {
       if (!row?.chief_thread_id) { bb.log.error(message); return; }
       await ctx.alertChief(row, alertKey, message);
     },
-  });
-
-  /** The live Chief of the thread: its own, else the project's active one. */
-  function liveChiefId(threadId: string) {
-    const source = store.get(threadId);
-    const own = source?.chief_thread_id ? store.get(source.chief_thread_id) : undefined;
-    return { source, chiefId: ctx.isActiveChief(own) ? own.thread_id : source ? ctx.chiefForProject(source.project_id)?.thread_id : undefined };
-  }
-  const selectTracker = trackerSelector({ execFileAsync, serverPath });
-  const trackerSync = createTrackerSync({
-    db, log: bb.log,
-    config: () => settings.get().then((value) => {
-      const tracker = selectTracker(value.tracker);
-      return tracker ? { tracker, projects: trackerProjects(value.trackerProjects) } : null;
-    }).catch((error) => { bb.log.warn(`Tracker setting not read; the tracker is off: ${String(error)}`); return null; }),
-    get: store.get, all: store.all, taskChain: ledger.taskChain,
-    reviewTargets: (reviewerId) => ledger.targets(reviewerId).map((target) => target.worker_thread_id),
-    planDone: (planner) => !!planner.plan_waves && progress.plannerAbsorbed(planner),
-    prMerged: async (url, projectId) => (await prMerged(url, await ctx.projectPath(projectId)))?.merged ?? null,
-    answerAlert: (threadId, key, message) => {
-      const { source, chiefId } = liveChiefId(threadId);
-      return source && chiefId ? ctx.writeAlert({ ...source, chief_thread_id: chiefId }, key, message) : null;
-    },
-    recordAnswer: (threadId, text, why) => {
-      const { chiefId } = liveChiefId(threadId);
-      if (chiefId) void ctx.recordDecision(chiefId, { kind: "owner-answer", text, why, threadId });
-    },
-    deliver: ctx.deliverAlert,
   });
 
   /** Which attempt at a task this is: the worker's position in its replaces: chain. */
@@ -122,6 +90,6 @@ export function createForgeWiring(ctx: Ctx) {
       },
     });
   }
-  return { enqueueBlockedComment, enqueueCompletionComment, enqueueVerdictComments, forgeComments, forgeText, trackerSync };
+  return { enqueueBlockedComment, enqueueCompletionComment, enqueueVerdictComments, forgeComments, forgeText };
 }
 

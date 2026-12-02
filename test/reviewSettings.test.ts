@@ -74,13 +74,5 @@ describe("worker flows", () => {
       expect(stale.names.length).toBeGreaterThan(0);
       expect(stale).toEqual(clean);
     });
-
-    // Contract: Tracker projects stays a string setting (same stored format) edited as a multiline field, one mapping per line.
-    test("the tracker settings keep their stored formats: tracker is a select, trackerProjects a multiline string", async () => {
-      const { state } = await review({});
-      const descriptors = (state.harness.registrations.settingsDescriptors as any);
-      expect(descriptors.tracker).toMatchObject({ type: "select", options: ["none", "bb-tasks"], default: "none" });
-      expect(descriptors.trackerProjects).toMatchObject({ type: "string", experimental_multiline: true, default: "" });
-    });
   });
 });

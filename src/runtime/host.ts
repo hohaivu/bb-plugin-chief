@@ -1,33 +1,24 @@
-import { architectLine } from "../architect/architect";
 import { type ModelRole, modelRoleSchema, workerKindSchema } from "../core/roles";
 import { rpcContract } from "../rpcContract";
 import { clip } from "../core/text";
 import { fill, prompt, template } from "../prompts";
 import { spawnMetadataSchema } from "../tools/shapes";
 import { BUILT_IN_RULES } from "./prompts";
-import { chiefProcedure, roleRules } from "../core/roleRules";
+import { CHIEF_PROCEDURE, roleRules } from "../core/roleRules";
 import type { Ctx } from "./context";
 
 /** Sent to Chief on every turn, in the order identity, tool line, roster, wait, planner, research, core rules, Chief procedure, project rules (chief.md or BUILT_IN_RULES), lessons, so an override cannot push them past the SDK's 32768-char cut (PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS). The single statement of each rule; other prompts point here. */
 /** Chief prompt files, read once at load: a static block or fragment with prompt() so a stray placeholder fails, a template filled at call time with template(). */
 const chief = (name: string) => prompt(`chief/${name}.md`);
 const chiefTemplate = (name: string) => template(`chief/${name}.md`);
-const CORE_RULES = chiefTemplate("core-rules");
-const DESIGN_SKIP = chief("core-rules-design-skip");
-const chiefCoreRules = (child: string, research: boolean) => fill(CORE_RULES, { child, designSkip: research ? DESIGN_SKIP : "" }, "chief/core-rules.md");
+const CORE_RULES = chief("core-rules");
 
-/** Planning is on by default: the plugin persists the planner's wave schedule and
- * names the exact next call, so Chief relays it without reading the plan itself. */
-const PLANNER = chiefTemplate("planner");
-const ARCHITECT_ORDER = chief("planner-architect-order");
-const PLANNER_CHIEF_INSTRUCTIONS = (research: boolean) => fill(PLANNER, { order: research ? ARCHITECT_ORDER : "chief_plan" }, "chief/planner.md");
+/** The plugin persists the planner's wave schedule and names the exact next call, so Chief relays it without reading the plan itself. */
+const PLANNER_CHIEF_INSTRUCTIONS = chief("planner");
 
-/** Chief-only cue for when to reach for chief_architect; sent while research is on. */
-const RESEARCH = chiefTemplate("research");
-const PARTIAL_PLANNING = chief("research-partial-planning");
-const PARTIAL_NO_PLANNING = chief("research-partial-no-planning");
-const researchChiefInstructions = (planning: boolean) =>
-  fill(RESEARCH, { next: planning ? "chief_plan" : "chief_delegate", onPartial: planning ? PARTIAL_PLANNING : PARTIAL_NO_PLANNING }, "chief/research.md");
+/** Chief-only line and cue for when to reach for chief_architect. */
+const ARCHITECT_LINE = chief("architect-line");
+const RESEARCH_CHIEF_INSTRUCTIONS = chief("research");
 
 /** chief_roster's Pending block is the canonical work list; keep Chief calling it
  * at each turn start and after compaction instead of relying on memory. */
@@ -52,7 +43,7 @@ const TOOL_SCHEMA = chiefTemplate("tool-schema");
 const toolSchemaLine = (tools: string[]) => fill(TOOL_SCHEMA, { tools: tools.map((name) => `mcp__bb-bridge__${name}`).join(",") }, "chief/tool-schema.md");
 
 export function registerHost(ctx: Ctx) {
-  const { bb, db, settings, store } = ctx;
+  const { bb, db, store } = ctx;
   bb.agents.configure((context) => {
     const row = store.get(context.thread.id);
     if (row && ["complete", "archived", "deleted"].includes(row.state)) return { tools: [], skills: [] };
@@ -71,7 +62,6 @@ export function registerHost(ctx: Ctx) {
     const role = row?.role ?? (seeded?.success ? seeded.data.role : undefined);
     if (!role) return { tools: [], skills: [] };
     const rules = ctx.state.rulesCache.get(context.project.id) ?? BUILT_IN_RULES;
-    const research = architectLine(role, ctx.state.researchActive);
     const claudeCode = context.provider.id === "claude-code";
     // The newest 10 accepted lessons, shown oldest first; proposed and retired ones reach no prompt. better-sqlite3 is synchronous, so configure stays so.
     const newestLessons = (roleClause: string) => (db.prepare(`SELECT text FROM chief_lessons WHERE project_id=? AND status='accepted' AND ${roleClause} ORDER BY at DESC, id DESC LIMIT 10`).all(context.project.id) as { text: string }[]).reverse();
@@ -81,10 +71,9 @@ export function registerHost(ctx: Ctx) {
       const child = ctx.isLinkedChild(row);
       const liveCoordinator = ctx.liveCoordinatorId(row);
       const tools = coordinator ? COORDINATOR_TOOLS : [
-        ...(ctx.state.plannerActive ? ["chief_plan"] : []),
-        "chief_consult", "chief_spawn",
+        "chief_plan", "chief_consult", "chief_spawn",
         "chief_forge_init", "chief_delegate", "chief_roster", "chief_inspect", "chief_continue", "chief_stop", "chief_review", "chief_complete", "chief_owner_approval", "chief_skip_specs", "chief_escalate", "chief_sync",
-        ...(research ? ["chief_architect", "chief_epic"] : []),
+        "chief_architect", "chief_epic",
         // A child Chief is already supervised: it may not upgrade itself. chief_attach is listed here too because BB applies tools only when a session is built: a Chief upgraded by chief_coordinate could not attach until a restart. Its handler refuses a non-Coordinator.
         ...(child ? [] : ["chief_coordinate", "chief_attach"]),
       ];
@@ -102,12 +91,15 @@ export function registerHost(ctx: Ctx) {
           ...(coordinator ? [COORDINATOR_INSTRUCTIONS, ...(rules === BUILT_IN_RULES ? [] : ["", rules])] : [
             ROSTER_CHIEF_INSTRUCTIONS,
             WAIT_CHIEF_INSTRUCTIONS,
-            ...(ctx.state.plannerActive ? ["", PLANNER_CHIEF_INSTRUCTIONS(Boolean(research))] : []),
-            ...(research ? ["", research, researchChiefInstructions(ctx.state.plannerActive)] : []),
             "",
-            chiefCoreRules(`${ctx.state.plannerActive ? "chief_plan, " : ""}chief_review${research ? ", chief_architect" : ""}`, Boolean(research)),
+            PLANNER_CHIEF_INSTRUCTIONS,
             "",
-            chiefProcedure(ctx.state.plannerActive),
+            ARCHITECT_LINE,
+            RESEARCH_CHIEF_INSTRUCTIONS,
+            "",
+            CORE_RULES,
+            "",
+            CHIEF_PROCEDURE,
             "",
             rules,
             // After the rules: the SDK's cut then drops lessons before rules.
@@ -190,12 +182,6 @@ export function registerHost(ctx: Ctx) {
         };
       })),
     }),
-    setResearchSettings: async (patch) => {
-      const values: Record<string, boolean> = {};
-      if (patch.enabled !== undefined) values.researchEnabled = patch.enabled;
-      ctx.state.researchActive = ctx.researchFrom(await settings.experimental_set(values));
-      return ctx.state.researchActive;
-    },
     setRoleModel: ({ hostId, role, selection }) => {
       ctx.writeRoleModel(hostId, role, selection);
       return { ok: true as const };

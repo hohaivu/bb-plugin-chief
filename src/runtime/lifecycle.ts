@@ -57,7 +57,6 @@ export function createLifecycle(ctx: Ctx) {
     db, store, ledger, planReview: ctx.planReview, lookupRow, writePlan: ctx.writePlan, writeArtifact: ctx.writeArtifact, writeAlert: ctx.writeAlert, alertChief: ctx.alertChief, enqueueVerdictComments: ctx.enqueueVerdictComments, enqueueBlockedComment: ctx.enqueueBlockedComment,
     appendPlanLog: ctx.appendPlanLog, recordedCommands: (...a) => ctx.recordedCommands(...a), reportStamp: ctx.reportStamp,
     readEpic: (threadId) => ctx.readStorageFile(threadId, "epic.md"),
-    trackFiles: (row, files) => void ctx.trackerSync.attachFiles(row, files),
     actionLine: (current) => ctx.nextAction(current, true) ?? ctx.waveWaitLine(current)
       ?? (current.role === "architect" ? "Research is advisory: use its findings, check anything doubtful against the code, and note any failures or partial answers it reports. Nothing to review or complete." : null)
       ?? "Inspect live evidence with chief_inspect and choose: continue, review, complete, or escalate to the user.",
@@ -304,8 +303,6 @@ export function registerLifecycle(ctx: Ctx) {
         else await ctx.replaceChief(orphaned, abandon);
         if (stopped()) return;
       }
-      if (stopped()) return;
-      if (values.autoSpawn && values.chiefProject) await ctx.ensureChief(values.chiefProject, abandon);
       // Replace terminal Chiefs and retarget their queued alerts before any
       // pending delivery is attempted.
       if (stopped()) return;
@@ -314,7 +311,6 @@ export function registerLifecycle(ctx: Ctx) {
       await ctx.observeCleanup(abandon);
       if (stopped()) return;
       void ctx.forgeComments.drain();
-      void ctx.trackerSync.sync();
     } catch (error) {
       bb.log.warn(`Supervisor reconciliation failed: ${String(error)}`);
     }
@@ -347,12 +343,7 @@ export function registerLifecycle(ctx: Ctx) {
     },
   });
 
-  settings.onChange((next, previous) => {
-    if (next.autoSpawn && next.chiefProject && next.chiefProject !== previous.chiefProject) {
-      void ctx.ensureChief(next.chiefProject).catch((error) => bb.log.warn(`Could not auto-start Chief: ${String(error)}`));
-    }
-    ctx.state.plannerActive = next.plannerEnabled;
+  settings.onChange((next) => {
     ctx.state.cleanupActive = next.cleanupApproved;
-    ctx.state.researchActive = ctx.researchFrom(next);
   });}
 

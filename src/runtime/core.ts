@@ -37,24 +37,6 @@ export function createCore(ctx: Ctx) {
       description: "How many builds and how many test runs Chief's workers may run at once on this computer, each (1 to 8, default 2). Simulators and emulators always get one slot. Takes effect at the next delegation.",
       default: "2",
     },
-    plannerEnabled: {
-      type: "boolean",
-      label: "Plan before delegating",
-      description: "Lets Chief send work to a read-only planner first, read the plan, and delegate it.",
-      default: true,
-    },
-    researchEnabled: {
-      type: "boolean",
-      label: "Architect",
-      description: "Lets Chief start read-only architect threads (chief_architect). An architect may spawn read-only helper threads.",
-      default: true,
-    },
-    autoSpawn: {
-      type: "boolean",
-      label: "Auto-spawn Chief",
-      description: "Automatically start a Chief supervisor when BB opens, the default project changes, or an active project Chief is missing.",
-      default: false,
-    },
     forgeOwnerHandle: {
       type: "string",
       label: "Forge handle to @-mention on escalations",
@@ -72,20 +54,6 @@ export function createCore(ctx: Ctx) {
       label: "Clean up approved work",
       description: "After Chief completes a worker with an approving review (or a design wave with the owner's approval), a background cleanup worker archives its task's threads when nothing else would be archived with them, deletes their bb/ worktree branches after bb removes the worktree and only when origin holds every commit, and clears their thread storage unless Chief's evidence is stored there. Override and skipped-review (skipReview) completions are never cleaned up.",
       default: true,
-    },
-    tracker: {
-      type: "select",
-      options: ["none", "bb-tasks"],
-      label: "Task tracker",
-      description: "none (default) or bb-tasks: mirror Chief work to bb Tasks. Off deletes nothing.",
-      default: "none",
-    },
-    trackerProjects: {
-      type: "string",
-      label: "Tracker projects",
-      experimental_multiline: true,
-      description: "One Chief project = tracker project per line, e.g. proj_abc=ABC",
-      default: "",
     },
   });
 

@@ -53,7 +53,7 @@ The Architect reports through `chief_report`.
 | `approvedDesign` | `src/runtime/delegation.ts` | Reads the exact bound snapshot pair for revision and `chief_forge_init`. It never creates snapshots or reads live `design.md`. |
 | `reserveReport`, `syncLive` | `src/db/threadStore.ts` | Store `waiting_on_user` with each report and with each live state. |
 | `modelConfiguration`, `setRoleModel` | `src/runtime/host.ts` | Read and write the Architect pick. |
-| `researchChiefInstructions`, `bb.agents.configure` | `src/runtime/host.ts` | Give Chief the Architect tools and their instruction. |
+| `bb.agents.configure` | `src/runtime/host.ts` | Give Chief the Architect tools and their instruction. |
 | `chief_models_v9`, `chief_models_v11` | `src/db/migrations.ts` | Store the role of the Architect pick. |
 
 ## Flows and States
@@ -61,7 +61,7 @@ The Architect reports through `chief_report`.
 ### Start an Architect
 
 1. Chief calls `chief_architect` with `question`, optionally `branch`, and optionally `mode: "epic"`.
-2. `createArchitect` checks the caller and the research switch.
+2. `createArchitect` checks the caller.
 3. In epic mode, `createArchitect` refuses when `epic-rules.md` cannot be read. The refusal names `dist/prompts/epic-rules.md` and `src/prompts/epic-rules.md`.
 4. `startArchitect` reads Chief's environment and the host of that environment.
 5. `managedSpawn.prepare` resolves the Architect's execution: the usable pick, else the BB default.
@@ -77,10 +77,9 @@ The first failing check decides the refusal.
 
 | Caller | Outcome |
 | --- | --- |
-| Active registered Chief, research on | Allowed. |
+| Active registered Chief | Allowed. |
 | Finished Chief (state `complete`, `archived` or `deleted`) | Refused: `chief_architect is available only to an active Chief.` |
 | Planner, Architect, worker, reviewer, advisor or unmanaged thread | Refused with the same text. |
-| Research switched off (`researchEnabled` is off) | Refused: the research switch is off. |
 | Epic mode, epic rules unreadable | Refused, and the message names the missing file. |
 
 ### Architect model
@@ -274,15 +273,13 @@ Reason: each rule stops a broken epic from reaching GitHub.
 
 ### Tool exposure
 
-- `chief_architect` and `chief_epic` are offered to Chief only when research is enabled. Reason: Chief starts an Architect only when research is on.
+- `chief_architect` and `chief_epic` are offered to Chief. Reason: the Architect is always available to an active Chief. See [Planning and the Architect are always on](../decisions/2026-12-02-planning-and-architect-always-on.md).
 - Coordinators refuse `chief_architect` and `chief_epic`. Reason: a coordinator does not start research.
 - A planner and an Architect get no Architect instruction line. Reason: the Architect's brief covers its own work.
 - Chief's instruction says to start an epic with `chief_architect` and `mode: "epic"`.
 
 ### Settings
 
-- The research settings hold one field, `enabled`. A patch with other keys is refused by the strict schema. Reason: the cap and timeouts belonged to the workflow path.
-- The settings key `researchEnabled` keeps its name. Its label in the settings is "Architect". Reason: the stored key is in use.
 - The RPC contract has no `setResearchModel`. Reason: the Architect pick uses `setRoleModel`.
 
 ### Helper threads
@@ -321,8 +318,7 @@ After the user approves a Design, `chief_plan` binds that design to the planner.
 - `architectThreadId` (CLI `--architect-thread thr_id`) names the Architect that produced the Design. Chief passes it with a one-line mission. Reason: the design comes from that Architect's thread.
 - `undesignedReason` (CLI `--undesigned-reason "…"`) names why the work needs no design, in 1 to 300 characters. Reason: a small fix may skip the design, and the skip stays on record.
 - Neither input may appear with the other, and neither may appear with `revises`. The CLI flags follow the same rule. Reason: one plan has one design source, and a revision inherits it.
-- With research on, a plan with no `architectThreadId` and no `revises` needs `undesignedReason`. Reason: each plan records its design or its skip.
-- With research off, neither input is required. When `undesignedReason` is given, the server accepts it and renders it in the brief. Reason: the design flow is off, but the skip still stays on record.
+- A plan with no `architectThreadId` and no `revises` needs `undesignedReason`. Reason: each plan records its design or its skip.
 - `chief_plan` has no `epic` param. Reason: epic planning moved to the Architect.
 
 ### Refusals

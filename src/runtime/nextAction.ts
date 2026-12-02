@@ -262,7 +262,7 @@ export function createNextAction(ctx: Ctx) {
       if (onSpecChain(row)) return `Blocked: ${clip(row.blocker ?? "", 200)} — decide or escalate to the user. ${inPlaceLine(row)} ${specRoutes(row)}`;
     }
     if (row.role === "architect") {
-      const line = architectNextLine(row, ctx.state.plannerActive);
+      const line = architectNextLine(row);
       if (line) return line;
     }
     if (row.state === "blocked") return `${blockedLine(row)}${row.role === "worker" ? ` ${inPlaceLine(row)}` : ""}`;
@@ -274,15 +274,18 @@ export function createNextAction(ctx: Ctx) {
     if (row.role === "worker") return workerReadyNextStep(row, forAlert);
     if (row.role === "advisor") {
       const advised = row.worker_thread_id ? store.get(row.worker_thread_id) : undefined;
-      return `The advisor changed nothing. Decide the next step yourself: hand its advice to a fresh worker with ${advised ? ctx.replacesCall(advised) : row.worker_thread_id ? `chief_delegate (replaces: ${row.worker_thread_id})` : "chief_delegate (through chief_plan first when planning is on)"} with the advice in its context, or escalate to the user if it names a genuine decision.`;
+      return `The advisor changed nothing. Decide the next step yourself: hand its advice to a fresh worker with ${advised ? ctx.replacesCall(advised) : row.worker_thread_id ? `chief_delegate (replaces: ${row.worker_thread_id})` : `${planCall()} with the advice, then chief_delegate its waves with planThreadId and wave (or chief_delegate with unplannedReason)`} with the advice in its context, or escalate to the user if it names a genuine decision.`;
     }
     // A reviewer outside any gate: a branch review, or a legacy worker review whose targets now go through the gate.
     if (row.role !== "reviewer" || !row.verdict) return null;
     if (row.worker_thread_id) return `Reviewer ${row.thread_id} predates the review gate. ${gateStartLine(row.worker_thread_id)}`;
     return row.verdict === "approve"
       ? `The reviewer approves. chief_complete (threadId: ${row.thread_id}), then mark the pull request ready yourself (no worker owns it). Nits listed with an approve are optional.`
-      : `The reviewer requires changes, and no managed worker owns branch ${row.branch}.${row.regression ? " The reviewer reports this change introduced a new problem; make the fix's brief name it." : ""} Hand the fix to a fresh worker with chief_delegate (branch: ${row.branch}${row.pr_url ? `, prUrl: ${row.pr_url}` : ""}; through chief_plan first when planning is on) with the findings in its context, then chief_complete this review. Escalate if the disagreement is a genuine decision.`;
+      : `The reviewer requires changes, and no managed worker owns branch ${row.branch}.${row.regression ? " The reviewer reports this change introduced a new problem; make the fix's brief name it." : ""} Hand the fix to a fresh worker with the findings in its context: chief_delegate (branch: ${row.branch}${row.pr_url ? `, prUrl: ${row.pr_url}` : ""}, unplannedReason: <why no plan is needed>), or first ${planCall(row.branch)} with the findings, then chief_delegate its waves with planThreadId and wave. Then chief_complete this review. Escalate if the disagreement is a genuine decision.`;
   }
+
+  /** A fresh chief_plan needs a design input: an approved Architect design or a stated reason. */
+  const planCall = (branch?: string | null) => `chief_plan (${branch ? `branch: ${branch}, ` : ""}undesignedReason: <why no design is needed>) (or architectThreadId: <the Architect whose design the user approved> in place of undesignedReason)`;
 
   /** Live status of a worker. When its row is already ready, waits up to REVIEW_IDLE_WAIT_MS
    * for its turn to end: the ready alert is sent from inside the worker's chief_report call,

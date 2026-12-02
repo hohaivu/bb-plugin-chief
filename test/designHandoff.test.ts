@@ -118,14 +118,10 @@ describe("waitingOnUser report", () => {
 });
 
 describe("design architect alerts", () => {
-  test.each([
-    [true, (id: string) => ["chief_plan", `architectThreadId: ${id}`]],
-    [false, () => ["chief_delegate"]],
-  ])("a ready design architect's alert with planning %s names the next call", async (planning, expected) => {
+  test("a ready design architect's alert names chief_plan with its id", async () => {
     const { state, chief } = await newState();
-    await state.harness.behavior.setSettings({ plannerEnabled: planning });
     const id = await approvedArchitect(state, chief);
-    for (const part of expected(id)) expect(alertsTo(state, chief).at(-1)).toContain(part);
+    for (const part of ["chief_plan", `architectThreadId: ${id}`]) expect(alertsTo(state, chief).at(-1)).toContain(part);
   });
 
   test("a architect blocked with waitingOnUser sends Chief to chief_escalate and never to answer for the user", async () => {
@@ -158,19 +154,11 @@ describe("design architect alerts", () => {
 });
 
 describe("chief_plan design inputs", () => {
-  test("with research on, a new plan needs architectThreadId or undesignedReason, and nothing starts without one", async () => {
+  test("a new plan needs architectThreadId or undesignedReason, and nothing starts without one", async () => {
     const { state, chief } = await newState();
     await expect(plan(state, chief, {}))
       .rejects.toThrow(/chief_plan needs architectThreadId .* or undesignedReason/);
     expect(spawnedPlanners(state)).toEqual([]);
-  });
-
-  test("with research off, a plan needs neither input", async () => {
-    const { state, chief } = await newState();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
-    await state.harness.behavior.callRpc("setResearchSettings", { enabled: false } as never);
-    await plan(state, chief, {});
-    expect(spawnedPlanners(state)).toHaveLength(1);
   });
 
   test("undesignedReason lands in the planner brief as a Context line and no Approved design section", async () => {

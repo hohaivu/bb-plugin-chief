@@ -254,7 +254,6 @@ describe("Chief backend", () => {
 
   test("a wave delegation takes its plan file from the schedule, and stores the link", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner, path1 } = await planTwoWaves(state, chief.threadId);
     await approvePlan(state, chief.threadId, planner.threadId);
@@ -294,7 +293,6 @@ describe("Chief backend", () => {
 
   test("a planner report whose waves still carry tier is accepted without persisting it", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -312,7 +310,6 @@ describe("Chief backend", () => {
 
   test("rejects an out-of-range wave", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner } = await planTwoWaves(state, chief.threadId);
     await approvePlan(state, chief.threadId, planner.threadId);
@@ -325,7 +322,6 @@ describe("Chief backend", () => {
 
   test("rejects delegating from another Chief's planner", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner } = await planTwoWaves(state, chief.threadId);
     const otherChief = await state.harness.behavior.callRpc("create", { projectId: "proj_1" }) as { threadId: string };
@@ -338,7 +334,6 @@ describe("Chief backend", () => {
 
   test("replaces: with no explicit wave inherits the prior worker's plan link", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner, path1 } = await planTwoWaves(state, chief.threadId);
     await approvePlan(state, chief.threadId, planner.threadId);
@@ -365,7 +360,6 @@ describe("Chief backend", () => {
 
   test("rejects replaces: with unplannedReason when the inherited plan link is not overridden", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const { planner } = await planTwoWaves(state, chief.threadId);
     await approvePlan(state, chief.threadId, planner.threadId);
@@ -390,7 +384,6 @@ describe("Chief backend", () => {
 
   test("a 3-wave run delegates wave to wave with no review, then names the review gate once wave 3 is ready", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -455,7 +448,6 @@ describe("Chief backend", () => {
 
   test("persists dependsOn and lists every independent head wave for parallel delegation", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -482,7 +474,6 @@ describe("Chief backend", () => {
     ["a fork", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [1] }], /both build on wave 1/],
   ])("rejects dependsOn that is %s before writing or sending anything", async (_label, plan, error) => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -499,7 +490,6 @@ describe("Chief backend", () => {
 
   const stackedPlanner = async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     await state.harness.behavior.runCli(
       ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
@@ -540,7 +530,6 @@ describe("Chief backend", () => {
 
   test("parallel independent waves review once per branch only after every wave is ready", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);
@@ -583,7 +572,6 @@ describe("Chief backend", () => {
 
   test("a replaced head wave holds the other tip's review until its new worker is ready", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);
@@ -612,7 +600,6 @@ describe("Chief backend", () => {
     ["explicit dependsOn", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [1] }]],
   ])("a single-chain %s plan holds the one whole-plan review while wave 1 is still active", async (_label, plan) => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);
@@ -629,7 +616,6 @@ describe("Chief backend", () => {
 
   test("walks a 3-wave run to its last ready wave, updating the wave line at each stage", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     await state.harness.behavior.runCli(
@@ -806,7 +792,6 @@ describe("Chief backend", () => {
     /** A Chief and a plan with two implementation waves, started on `branch` when given; ready, so it owes its one review. */
     async function branchPlan(branch?: string) {
       const state = await setup();
-      await state.harness.behavior.setSettings({ plannerEnabled: true });
       const chief = await start(state);
       await tool(state, "chief_plan", { undesignedReason: "small fix", title: "Rework checkout", mission: "Propose how to fix totals", ...(branch ? { branch } : {}) }, chief.threadId);
       const planner = await lastPlanner(state);

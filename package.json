@@ -14,7 +14,7 @@
   },
   "type": "module",
   "scripts": {
-    "build": "bb plugin build && mkdir -p dist/prompts && cp -R src/prompts/. dist/prompts/",
+    "build": "bb plugin build && rm -rf dist/prompts && mkdir -p dist/prompts && cp -R src/prompts/. dist/prompts/",
     "test": "vitest run"
   },
   "engines": {

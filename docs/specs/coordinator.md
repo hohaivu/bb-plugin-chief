@@ -55,6 +55,7 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 - `latestChiefForProject` selects the newest Chief row of the project in any state.
 - `owningChief` returns the caller when the caller is a Chief. Otherwise it returns the active Chief of the caller's project. It throws when no Chief exists or the Chief is complete.
 - `ensureChief` returns the active Chief of a project after it reconciles that Chief. When none lives, it calls `spawnChief` with the latest Chief as `previous`.
+- `ensureChief` has three callers: `bb chief start` (`src/runtime/cli.ts`), the RPC `start` (`src/runtime/host.ts`) and the orphaned-Chief handover in the supervisor (`src/runtime/lifecycle.ts`). No load or settings change calls it. Reason: a Chief starts only when the owner or a handover asks for one.
 - `ensureChief` runs once at a time for each project (`chiefStarts`).
 
 ### Spawn and handover (`spawnChief`, `handoffSection`, `createChief`, `handOver`)
@@ -78,12 +79,11 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 
 ### `chief_escalate` (execute)
 
-- The input is `threadId`, `request` and optional `merge`.
+- The input is `threadId` and `request`.
 - The tool requires an active Chief caller. It checks the target through `controlledTarget`.
-- Without `merge`, it starts the tracker decision in the background.
 - Without a pull request or issue URL, it returns the chat-only line.
 - Otherwise it queues one forge comment. The key holds `threadId` and a hash of `request`. The same request queues nothing new.
-- The tool posts no alert to any Chief. `tracker.md` and `forge-comments.md` describe the forge parts.
+- The tool posts no alert to any Chief. `forge-comments.md` describes the forge parts.
 
 ### `bb chief adopt`
 
@@ -110,7 +110,6 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 - Any other `threads.get` error is transient. It writes nothing, and the next tick retries the read. Reason: the thread may still exist.
 - The `plugin` load in `server.ts` does not await reconciliation, the sweep, per-thread reads or host reads. Reason: the host is not connected at bb startup, and the `chief.md` reads pushed load past BB's 30 s load timeout.
 - Load starts work without waiting for it. `store.reload()` starts an unawaited `sweep()`. That sweep runs because `pendingReady` is set before the reload.
-- When auto-start is configured, `plugin` calls `ensureChief` without awaiting it. Its work can run while load is in progress.
 - The supervisor's first tick runs `reconcile()` and then `sweep()` after load returns, and repeats every 30 s. Reason: a read that fails at startup is retried on the next tick.
 - An unchanged row causes no write and no reload. A changed row writes through `store.syncLive`, which reloads the store and starts the sweep.
 - Each sweep pass has its own owner. A store write that the supervisor tick makes passes the tick's signal to the sweep its reload starts.
@@ -132,8 +131,8 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 
 - A row in state `complete`, `archived` or `deleted` gets no tools.
 - The base list is `chief_consult`, `chief_spawn`, `chief_forge_init`, `chief_delegate`, `chief_roster`, `chief_inspect`, `chief_continue`, `chief_stop`, `chief_review`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate` and `chief_sync`.
-- The list adds `chief_plan` when planning is on, and `chief_architect` when research is on.
-- A plain Chief also gets `chief_coordinate` and `chief_attach`. A plain Chief has 18 tools with planning and research on. A child Chief has 16. A Coordinator has 3.
+- The list always adds `chief_plan`, `chief_architect` and `chief_epic`.
+- A plain Chief also gets `chief_coordinate` and `chief_attach`. A plain Chief has 19 tools. A child Chief has 17. A Coordinator has 3.
 - The skills are `[]`. Reason: the Chief procedure arrives in the instructions.
 - The instructions hold the greeting, then the preload line for `claude-code`, then the Chief rules. The project rules come last. Reason: the SDK cuts instructions at 32,768 characters.
 - The preload line is `select:` followed by the exact `mcp__bb-bridge__` names of the row's tools, in the host's selected order.
@@ -220,7 +219,7 @@ Each contract has an identifier. Tests and reviews cite it.
 - Every call by a child Chief alerts its Coordinator, on the forge path, the chat-only path and the path without `threadId`.
 - The alert precedes every early return.
 - With a `threadId`, the tool validates the target before sending the alert.
-- Without a `threadId`, the tool posts nothing on the forge and starts no tracker decision. It returns the chat-only line.
+- Without a `threadId`, the tool posts nothing on the forge. It returns the chat-only line.
 - The dedupe key is `<child>:coordinator-need-you:<sha1(request)[:12]>:<child.active_cycle>`. Reason: a repeated question in a new turn delivers a new alert after the owner answers.
 - Rows written before this format (`<child>:coordinator-need-you:<sha12>`) remain deliverable while the child stays linked to that live Coordinator.
 - The alert message names the child, its project, and the request clipped to 600 characters. It appends `PR: <url>` when the concerned thread has a URL. It states that the owner answers in the child thread or in the Coordinator thread.
@@ -262,8 +261,8 @@ Each contract has an identifier. Tests and reviews cite it.
 | Row | Tools | Preload names |
 | --- | --- | --- |
 | Coordinator | `chief_roster`, `chief_spawn`, `chief_attach` | 3 |
-| Plain Chief | The base list plus `chief_coordinate` and `chief_attach` | Tool count (18 with planning and research on) |
-| Child Chief | The base list | Tool count (16 with planning and research on) |
+| Plain Chief | The base list plus `chief_plan`, `chief_architect`, `chief_epic`, `chief_coordinate` and `chief_attach` | Tool count (19) |
+| Child Chief | The base list plus `chief_plan`, `chief_architect` and `chief_epic` | Tool count (17) |
 
 Every row gets `skills: []`. The `coordinator` skill no longer exists. The `chief_coordinate` description in `src/tools/coordinate.ts` holds the upgrade steps: pass the goal verbatim, on a refusal tell the owner and do not retry, and on success call `chief_roster` then ask which Chiefs to attach.
 
@@ -293,7 +292,7 @@ Every row gets `skills: []`. The `coordinator` skill no longer exists. The `chie
 
 ### COORD-10 Migrations
 
-- Two `ALTER TABLE managed_threads ADD COLUMN` statements follow the last existing migration (`...TRACKER_TABLES`).
+- Two `ALTER TABLE managed_threads ADD COLUMN` statements follow the last existing migration (the two inlined tracker table statements).
   1. `coordinator INTEGER`: 1 for a Coordinator, null or 0 for a plain Chief.
   2. `coordinator_thread_id TEXT`: on a child row, the id of its Coordinator.
 - No existing migration changes or moves. Reason: the host hashes each statement by its index.

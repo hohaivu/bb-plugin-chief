@@ -24,7 +24,7 @@ sequenceDiagram
   participant Reviewer
   participant Forge as Forge / GitHub
 
-  Owner->>Chief: request (or tracker task)
+  Owner->>Chief: request
   opt research needed
     Chief->>Architect: chief_architect
     Owner->>Architect: design discussion in the Architect thread, when it needs a Design
@@ -103,7 +103,6 @@ Support tools run beside the pipeline. This chart shows who reaches Chief and wh
 ```mermaid
 flowchart LR
   Roster["chief_roster Pending block, lifecycle alerts, stall alerts"] --> Chief
-  Tracker["Tracker (optional): mirrors work to tasks"] <--> Chief
   Chief --> Escalate["chief_escalate: Need you on the PR or issue"]
   Coordinator["Coordinator: chief_coordinate, chief_attach, chief_spawn"] --> Child["Child Chiefs, any project"]
   Child -- "Need you or done" --> Coordinator
@@ -122,7 +121,6 @@ flowchart LR
 | `chief_escalate` | Posts a **Need you** request on the pull request or issue with an @mention of the owner. Chief also writes it in chat. |
 | `chief_stop` | Interrupts a stuck thread. It keeps the worktree, branch and history. |
 | `chief_coordinate` | Upgrades a Chief to a Coordinator. It wakes only on a child's Need you or done. |
-| Tracker | Mirrors each plan or unplanned worker to a task. The owner's answer on the task reaches Chief once, as an alert. |
 | Event ledger | Records each failure, review outcome and nudge once in `chief_events`. A daily report at 08:00 summarizes failures from the ledger, the logs and the provider files. |
 | Completion evidence | Stores the PR, the final diff and the exact brief of each worker when it completes, before cleanup can clear them. |
 | Lessons | A reviewer or an advisor can propose a lesson. Only a lesson that Chief accepts with `bb chief lesson accept <id> --reason` reaches a prompt. |
@@ -131,7 +129,7 @@ flowchart LR
 
 | Step | Rule |
 | --- | --- |
-| Plan | With planning on, `chief_delegate` refuses a call without `planThreadId` and `wave`, unless it carries `unplannedReason`. A plan has 1 to 8 implementation waves. A `test` key is refused. |
+| Plan | `chief_delegate` refuses new work without `planThreadId` and `wave`. Two exceptions pass: a `replaces` handoff of a prior worker, and an explicit `unplannedReason`. A plan has 1 to 8 implementation waves. A `test` key is refused. |
 | Plan review | No required review. When Chief starts a plan advisor (`chief_consult planThreadId`), the plan review becomes `required` after the launch, and `chief_forge_init`/`chief_delegate` refuse the plan only while that advisor runs. A stopped advisor no longer blocks. Approve → delegate. `request_changes` or blocked → `chief_plan revises`, no second review. |
 | Forge | Chief owns the forge. `chief_forge_init` runs on a chain head with no worker yet. A worker never touches the pull request. |
 | Review | `chief_review` opens the one gate of the plan. The plan's readiness rules refuse it, for example for a design wave or a pending Spec Writer. Later steps follow `gateDecision`. One advisory re-review may run after a green fix run, and it never blocks pass. `skipReview` on `chief_complete` needs a reason. |
@@ -160,6 +158,5 @@ A fresh worker takes every follow-up through `replaces:`. A worker that already 
 - [Review engine](specs/review-engine.md)
 - [Work list](specs/work-list.md)
 - [Coordinator](specs/coordinator.md)
-- [Tracker](specs/tracker.md)
 - [Forge comments](specs/forge-comments.md)
 - [Observability](specs/observability.md)

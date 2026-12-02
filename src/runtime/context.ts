@@ -1,5 +1,4 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import type { ResearchSettings } from "../architect/architect";
 import type { createCore } from "./core";
 import type { createSweep } from "./sweep";
 import type { createSettingsRuntime } from "./settings";
@@ -24,11 +23,8 @@ import type { createCompletionSnapshot } from "../observe/completionSnapshot";
 /** Mutable state the plugin closure kept in `let`s and Maps. One object per plugin invocation: read and write it as ctx.state.x, never through a copy. */
 export interface State {
   pendingReady: boolean; // set once the state the sweep reads is initialised
-  plannerActive: boolean;
   // The cleanupApproved setting, cached so chief_complete never reads settings: false until the first read, which fails closed.
   cleanupActive: boolean;
-  // ponytail: cached for wave 2's synchronous configure(); the chief_architect gate reads live settings.
-  researchActive: ResearchSettings | null;
   rulesCache: Map<string, string>;
   alertDeliveries: Map<string, Promise<boolean>>;
   sweeping: Promise<void> | null;
@@ -47,9 +43,7 @@ export interface State {
 
 export const createState = (): State => ({
   pendingReady: false,
-  plannerActive: false,
   cleanupActive: false,
-  researchActive: null,
   rulesCache: new Map(),
   alertDeliveries: new Map(),
   sweeping: null,
@@ -120,15 +114,12 @@ export interface Ctx {
   hostFallback: ReturnType<typeof createSettingsRuntime>["hostFallback"];
   lifecycleOwner: ReturnType<typeof createSettingsRuntime>["lifecycleOwner"];
   owningChief: ReturnType<typeof createSettingsRuntime>["owningChief"];
-  plannerEnabled: ReturnType<typeof createSettingsRuntime>["plannerEnabled"];
   projectHost: ReturnType<typeof createSettingsRuntime>["projectHost"];
   projectHostId: ReturnType<typeof createSettingsRuntime>["projectHostId"];
   projectName: ReturnType<typeof createSettingsRuntime>["projectName"];
   projectPath: ReturnType<typeof createSettingsRuntime>["projectPath"];
   readRoleModel: ReturnType<typeof createSettingsRuntime>["readRoleModel"];
   readRules: ReturnType<typeof createSettingsRuntime>["readRules"];
-  researchFrom: ReturnType<typeof createSettingsRuntime>["researchFrom"];
-  researchSettings: ReturnType<typeof createSettingsRuntime>["researchSettings"];
   spawnExecution: ReturnType<typeof createSettingsRuntime>["spawnExecution"];
   storedSectionId: ReturnType<typeof createSettingsRuntime>["storedSectionId"];
   usableSelection: ReturnType<typeof createSettingsRuntime>["usableSelection"];
@@ -188,7 +179,6 @@ export interface Ctx {
   enqueueVerdictComments: ReturnType<typeof createForgeWiring>["enqueueVerdictComments"];
   forgeComments: ReturnType<typeof createForgeWiring>["forgeComments"];
   forgeText: ReturnType<typeof createForgeWiring>["forgeText"];
-  trackerSync: ReturnType<typeof createForgeWiring>["trackerSync"];
   readArtifact: ReturnType<typeof createArtifacts>["readArtifact"];
   readArtifactIfPresent: ReturnType<typeof createArtifacts>["readArtifactIfPresent"];
   persistBrief: ReturnType<typeof createArtifacts>["persistBrief"];

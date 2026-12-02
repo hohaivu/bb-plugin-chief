@@ -22,7 +22,6 @@ describe("chief_architect", () => {
 
   /** A Chief (or a thread of another role under it) in the first project. Chief's own model is codex/gpt-6-astra, to prove the architect never inherits it. */
   async function roleThread(state: State, role: string) {
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     state.live.set(chief.threadId, { ...state.live.get(chief.threadId)!, providerId: "codex" });
@@ -313,47 +312,19 @@ describe("chief_architect", () => {
     });
   });
 
-  describe("switch and settings", () => {
-    test("the switch gates a Chief live, through settings and setResearchSettings, and answers only { enabled }", async () => {
-      const state = await setup();
-      const chief = await roleThread(state, "chief");
-      const off = "chief_architect is off: turn on the Architect switch in Chief's plugin settings.";
-      await state.harness.behavior.setSettings({ plannerEnabled: true, researchEnabled: false });
-      await expect(call(state, chief, ask())).rejects.toThrow(off);
-      await state.harness.behavior.setSettings({ plannerEnabled: true, researchEnabled: true });
-      await expect(call(state, chief, ask())).resolves.toContain("Started Architect thread");
-      expect(await state.harness.behavior.callRpc("setResearchSettings", { enabled: false })).toEqual({ enabled: false });
-      await expect(call(state, chief, ask())).rejects.toThrow(off);
-      expect(await state.harness.behavior.callRpc("setResearchSettings", { enabled: true })).toEqual({ enabled: true });
-      expect(callRows(state).map((row) => row.outcome)).toEqual(["error", "spawned", "error"]);
-    });
-
-    test("is on by default with no stored values, and the retired cap and timeout patches are rejected", async () => {
-      const state = await setup();
-      expect(await state.harness.behavior.callRpc("setResearchSettings", {})).toEqual({ enabled: true });
-      await expect(state.harness.behavior.callRpc("setResearchSettings", { maxAgentCalls: 100 } as never)).rejects.toThrow();
-      await expect(state.harness.behavior.callRpc("setResearchSettings", { timeoutMinutes: { survey: 5 } } as never)).rejects.toThrow();
-      await expect(state.harness.behavior.callRpc("setResearchSettings", { planner: { enabled: false } } as never)).rejects.toThrow();
-    });
-
-    test("the rpc contract has no setResearchModel", async () => {
+  describe("rpc contract", () => {
+    test("the rpc contract has no setResearchModel or setResearchSettings", async () => {
       const state = await setup();
       await expect(state.harness.behavior.callRpc("setResearchModel" as never, { hostId: "host_1", mode: "survey", selection: PICK } as never)).rejects.toThrow();
+      await expect(state.harness.behavior.callRpc("setResearchSettings" as never, { enabled: false } as never)).rejects.toThrow();
     });
   });
 
   describe("configure", () => {
-    test("Chief gets the tool, its line and the optional-research cue only while the switch is on", async () => {
+    test("Chief always gets the chief_architect tool", async () => {
       const state = await setup();
       const threadId = await roleThread(state, "chief");
       const configured = () => state.harness.behavior.resolveAgentConfiguration(configurationContext(threadId));
-      let config = await configured();
-      expect(config.tools.map((tool) => tool.name)).toContain("chief_architect");
-      await state.harness.behavior.callRpc("setResearchSettings", { enabled: false });
-      config = await configured();
-      expect(config.tools.map((tool) => tool.name)).not.toContain("chief_architect");
-      expect(config.instructions).not.toContain("chief_architect");
-      await state.harness.behavior.callRpc("setResearchSettings", { enabled: true });
       expect((await configured()).tools.map((tool) => tool.name)).toContain("chief_architect");
     });
 
@@ -455,7 +426,6 @@ describe("chief_architect", () => {
   test.each([[5_000, 4], [32_000, 4], [5_000, 5_000]])("a %i-char chief.md and a %i-char project name only trim project rules: Chief's own instructions stay inside the 32768-char cut", async (size, nameLength) => {
     const marker = "# Project rules marker";
     const state = await setup({ rules: `${marker}\n${"- Project rule text.\n".repeat(Math.ceil(size / 21))}`.slice(0, size) });
-    await state.harness.behavior.setSettings({ plannerEnabled: true });
     const threadId = await roleThread(state, "chief");
     const { instructions } = await state.harness.behavior.resolveAgentConfiguration(configurationContext(threadId, "proj_1", "N".repeat(nameLength)));
     // Only the 32,000-char chief.md reaches the SDK cap, so it still exercises the cut; the 5,000-char cases fit uncut.

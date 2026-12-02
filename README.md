@@ -38,12 +38,11 @@ On Claude Code, Chief and every managed thread keep Claude Code's tool search: d
 ```sh
 bb plugin config chief set chiefProject proj_...
 bb plugin config chief set stallMinutes 15
-bb plugin config chief set autoSpawn false
 ```
 
 `chiefProject` is the default used outside an existing project context — including the project
 preselected in the **Start Chief** picker on the root New thread screen, which bb gives no project of its own. It does not limit Chief to
-one project. `autoSpawn` (default `false`) controls whether Chief should automatically start upon BB launch or settings changes.
+one project.
 `stallMinutes` (default 15) sets the soft stall alert; twice that sends the stop alert.
 `heavySlots` (default 2, 1 to 8) caps how many builds and how many test runs Chief's workers run at once on the computer, each; simulators and emulators always get one slot. The wrapper and its capacity file live in `<BB data dir>/chief/heavy/`; the next delegation applies a changed value.
 
@@ -91,7 +90,7 @@ of Chief's instructions (`CHIEF_PROCEDURE` in `src/core/`).
 
 ### Planning
 
-Settings → **Plan before delegating** (on by default). With it on, Chief gains `chief_plan`: it sends
+Chief always plans with `chief_plan` (there is no setting to turn it off): it sends
 one unit of work to a read-only planner that reads the project's own checkout on a plain prompt, with
 no provider plan mode and no approval prompt, and splits the work into one wave (a string) or an array of 1 to 8 waves (at least one implementation wave; no test waves, since each implementation wave carries its own tests; design-only waves count toward the eight-wave limit but not toward the advisor threshold), each
 a self-contained plan for one worker. It submits those waves through `chief_report`'s
@@ -128,13 +127,11 @@ drops the old plan's undelegated waves, and completes the old planner. A re-plan
 `replaces:` continues the prior branch, and a re-plan that qualifies for plan review gets it first; any re-plan wave left `dependsOn: []` and delegated without
 `replaces:` starts a new branch from the default base, without the done work.
 
-The toggle reaches Chief threads that are already running. Turn it off to delegate directly.
-
-With planning on, `chief_delegate` refuses any call that is not tied to a plan wave (`planThreadId`
+`chief_delegate` refuses any call that is not tied to a plan wave (`planThreadId`
 and `wave`). A `replaces:` handoff is exempt — the original delegation already passed the gate — and
 inherits the prior worker's reason when it gave one. The one escape hatch is `unplannedReason`
 (`--unplanned-reason` on the CLI): Chief's reason for skipping the plan, by its own judgment. It is persisted and shown as `unplanned: <reason>` in `chief_roster`
-and `bb chief status`, and `Unplanned: <reason>` in `chief_inspect`. With planning off, nothing changes.
+and `bb chief status`, and `Unplanned: <reason>` in `chief_inspect`.
 
 **Skips.** Chief alone decides, per task, whether to skip the planner (`unplannedReason`) or the review (`chief_complete` `skipReview`), or both, and states each reason. `chief_skip_specs` bypasses the plan's Spec Writer until it was delegated (`specsSkipped`). A side-lane Spec Writer (the plan's Spec Writer) completes like a worker, on a gate pass, `skipReview` or `override`. `chief_complete` completes an implementation-lane Spec Writer (unplanned or legacy) only when its `replaces:` chain reaches a gate target whose gate passed; `override` and `skipReview` never complete it. The reasons show in `chief_roster` / `bb chief status` (`unplanned:`, `review skipped:`), `chief_inspect` and the completion comment on the pull request or issue (`Planning skipped:`, `Review skipped:`). The server judges no task's complexity: `skipReview` is refused only for a non-worker, together with `override`, on a design wave, without a ready report, or while a gate actor of the task is running. A skipReview completion is never cleaned up. Chief never edits code; workers run lint/analyze, build, their tests and any verify command and report each with its exit status, and reviewers only read code.
 
@@ -163,19 +160,17 @@ The Architect decides the outcome. For a feature it runs a design discussion: it
 open questions in its own thread (AskUserQuestion, through Claude Code or bb's ask-user-question
 plugin), writes a `design.md` the user approved and puts a `Design:` line in its ready report. For an
 evidence check it reports an answer with a `## Recommendation` and no `Design:` line, and Chief
-relays it to the user. With planning on, Chief plans a design with `chief_plan` and
+relays it to the user. Chief plans a design with `chief_plan` and
 `architectThreadId` (`bb chief plan --architect-thread thr_id`): Chief binds write-once snapshots of
 the design and the fact report, the planner gets them as its brief, and `chief_forge_init` puts the
 full design in the pull request body. A ready Architect with no `design.md` is refused.
-There is no user review of the plan. While research is on, a plan without a design passes
-`undesignedReason` (`--undesigned-reason "…"`).
+There is no user review of the plan. A new plan without a design passes
+`undesignedReason` (`--undesigned-reason "…"`); a revision passes `revises` instead. A new plan with neither is refused.
 
 Planners do not get `chief_architect`; their planner rules tell them how to spawn their
 own read-only helper threads. Reviewers, workers and advisors never get it. The server refuses a
-call from any of them. Settings has one **Architect** switch, on by default; while it is off,
-Chief gets neither the tool nor the line about it. `researchChiefInstructions` in
-src/runtime/host.ts owns when Chief uses research and what it does after a failed or partial
-report (it does not rerun).
+call from any of them. Chief always has the tool. Its Chief rules say when it uses research and
+what it does after a failed or partial report (it does not rerun).
 
 The architect thread reuses Chief's own environment and permission mode, so it reads Chief's
 checkout. If that checkout cannot be shared, the call fails with a clear error; it never falls back
@@ -187,8 +182,7 @@ is supervised like every other managed thread, by the stall alert and `chief_sto
 
 The architect's model is the **Architect** row in Settings → Chief models by machine, picked like
 the Worker row. A architect without a pick, or whose pick the machine can no longer serve, runs
-on BB's default model for the project. The **Research helper** row sets a separate (for example cheaper) model for the helper threads and the architect keeps its own pick. With no Research helper pick, the helpers run on exactly what the architect runs on, BB's default included. The **Architect** switch sits with
-the other Chief switches in the plugin settings.
+on BB's default model for the project. The **Research helper** row sets a separate (for example cheaper) model for the helper threads and the architect keeps its own pick. With no Research helper pick, the helpers run on exactly what the architect runs on, BB's default included.
 
 Before the architect starts, Chief fast-forwards its checkout to `origin/<default branch>` (`git fetch` + `git merge --ff-only`). It skips this, appending one `Did not fast-forward…` line to the tool result and still starting the architect, when a architect or planner of this Chief is running, tracked files have uncommitted changes, the branch has local commits, git or a lookup fails or times out, or the checkout is on another host. Every architect report alert says `Read at <sha>` (the commit it read) and, when the default branch has moved since, that the answer may be stale.
 
@@ -232,16 +226,6 @@ owned by another live Chief works but starts with a warning. When a Chief is sup
 orphan sweep, `bb chief adopt`) its todos move to the successor.
 Open todos with an `after:` condition show in Pending as one count line; `chief_roster includeWaiting: true` lists them.
 
-### Tracker
-
-Chief can mirror its work to a task tracker. It is off by default.
-
-- Settings: `tracker` (`none` or `bb-tasks`) selects the adapter. `trackerProjects` maps each Chief project to a tracker project, one `proj_abc=ABC` entry per line. A project with no entry is not mirrored.
-- Mirrored: each new plan or undelegated worker becomes one task. Its planners and workers are attached to the task, and a replaced worker is detached after its successor is attached. Pull request links, the plan files and the reviewer verdict files are added. The task status follows the work: planning, working, review (a pull request is open), done (every pull request is merged, or there is none). `chief_escalate` posts one decision comment (`Decision #N`) and sets a `needs-decision` flag until the owner answers.
-- Not mirrored: milestone, plan, verdict or completion comments, subtasks, work started before the tracker was on, and architect or consult-only threads. Merge-only requests (`chief_escalate` with `merge: true`) post no decision.
-- Answers: the plugin polls the task. One owner comment answers one decision (start it with `#N` when several are open) and reaches Chief once, as a lifecycle alert, through the plugin only. The tracker's own notify setting plays no part, and Chief never runs tracker commands.
-- Switching `tracker` off deletes nothing and stops every tracker call. Switching it back on resumes pending work.
-
 ## Command guard
 
 Chief workers, designers and spec-writers must run every command in the foreground and without `| tail` or `| head`, so you see progress in the thread. A guard refuses a Bash call that pipes into `tail` or `head`, runs in the background (`run_in_background`, `&`, `nohup`, `disown`, `setsid`), and tells the worker to rerun it. Text in quotes, heredoc bodies and comments are ignored. Your own threads and the other Chief roles are never affected.
@@ -267,7 +251,7 @@ bb chief stats [--project proj_...] [--chief thr_...] [--json]   # tasks, repair
 bb chief start [--project proj_...] [--json]
 bb chief create [--project proj_...] [--json]
 bb chief adopt --thread thr_... [--json]
-bb chief plan [--title "Fix checkout totals"] --mission "..." [--context "..."] [--revises thr_...] [--json]
+bb chief plan [--title "Fix checkout totals"] --mission "..." [--context "..."] (--architect-thread thr_... | --undesigned-reason "..." | --revises thr_...) [--json]
 bb chief consult [--title "Fix checkout totals"] --mission "..." --plan-thread thr_... [--context "..."] [--json]
 bb chief delegate [--title "Fix checkout totals"] --mission "..." --criteria "..." [--branch feature/...] [--issue-url ...] [--pr-url ...] [--unplanned-reason "..."] [--kind worker|designer|spec-writer] [--json]
 bb chief inspect thr_...
@@ -278,7 +262,7 @@ bb chief complete thr_... [--result "..."] [--json]
 
 `bb chief review` is retired for every caller, because the CLI cannot prove who is calling. Only the active Chief starts reviews, through its `chief_review` tool; the review rule is in its core rules (`CHIEF_CORE_RULES` in server.ts).
 
-Agent tools expose the lifecycle: `chief_plan` (when planning is on; `revises` for a reviewed plan), `chief_consult` (`planThreadId` for a plan's one review), `chief_spawn` (hands one task to a new Chief), `chief_forge_init`, `chief_delegate`, project-scoped `chief_roster` (with an optional `todo` field), `chief_inspect`, `chief_continue`, `chief_stop`, `chief_review`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate`, `chief_sync` (fast-forwards Chief's own checkout before it reads code), and worker/reviewer/advisor `chief_report`.
+Agent tools expose the lifecycle: `chief_plan` (`architectThreadId` or `undesignedReason` for a new plan; `revises` for a reviewed plan), `chief_consult` (`planThreadId` for a plan's one review), `chief_spawn` (hands one task to a new Chief), `chief_forge_init`, `chief_delegate`, project-scoped `chief_roster` (with an optional `todo` field), `chief_inspect`, `chief_continue`, `chief_stop`, `chief_review`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate`, `chief_sync` (fast-forwards Chief's own checkout before it reads code), and worker/reviewer/advisor `chief_report`.
 
 `chief_spawn` starts a second Chief for the project with the task's request and context as its first message, with no link back. It moves at most one of the caller's open todos, and a task moves only when none of the source Chief's unfinished workers holds it: `chief_stop` and a ready report do not release a worker, only `chief_complete` does.
 

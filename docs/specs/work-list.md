@@ -74,7 +74,7 @@ The work list is the one place where a Chief reads what is pending: the Pending 
 - The `pending` RPC, `todoItemSchema`, `TodoItem`, `todoItems()`, `pendingSnapshot()` and `MAX_DONE_ITEMS`.
 - The realtime channel `pending`. `publishPending()` and `publishedPending` go away. No code publishes the channel.
 - The tab pin on new Chiefs. `spawnChief` neither reads nor writes thread tabs.
-- Reason: the owner decided it. The Pending block is the one work list, whether or not a tracker is on.
+- Reason: the owner decided it. The Pending block is the one work list.
 
 ### Added: startup unpin
 
