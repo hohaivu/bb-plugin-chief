@@ -32,19 +32,14 @@ describe("host commands", () => {
   });
 
   test("every builder rendered with another vocabulary keeps none of the bb one", () => {
-    const { roleRules, chiefProcedure } = createRoleRules(x);
+    const { roleRules, CHIEF_PROCEDURE } = createRoleRules(x);
     for (const role of ["planner", "advisor", "architect", "reviewer"] as const) clean(role, roleRules(role, null));
     for (const kind of ["worker", "designer", "spec-writer"]) clean(kind, roleRules("worker", kind));
-    for (const planning of [false, true]) clean(`procedure ${planning}`, chiefProcedure(planning));
+    clean("procedure", CHIEF_PROCEDURE);
 
     const c = chiefInstructions(x);
-    for (const on of [false, true]) {
-      clean("planner", c.PLANNER_CHIEF_INSTRUCTIONS(on));
-      clean("research", c.researchChiefInstructions(on));
-      clean("core", c.chiefCoreRules("chief_review", on));
-      clean("identity", c.identity(on, "P"));
-    }
-    for (const text of [c.ROSTER_CHIEF_INSTRUCTIONS, c.WAIT_CHIEF_INSTRUCTIONS, c.COORDINATOR_INSTRUCTIONS, c.coordinatorSupervises("thr_c"), c.managedHeader("worker", "thr_c"), c.toolSchemaLine(["chief_report"])]) clean("chief", text);
+    for (const on of [false, true]) clean("identity", c.identity(on, "P"));
+    for (const text of [c.PLANNER_CHIEF_INSTRUCTIONS, c.ARCHITECT_LINE, c.RESEARCH_CHIEF_INSTRUCTIONS, c.CORE_RULES, c.ROSTER_CHIEF_INSTRUCTIONS, c.WAIT_CHIEF_INSTRUCTIONS, c.COORDINATOR_INSTRUCTIONS, c.coordinatorSupervises("thr_c"), c.managedHeader("worker", "thr_c"), c.toolSchemaLine(["chief_report"])]) clean("chief", text);
 
     for (const epicRules of [undefined, loadEpicRules()]) for (const helperExecution of [{}, { providerId: "p", model: "m" }]) {
       clean("architect", architectBrief({ chiefThreadId: "c", question: "q", helperExecution, maxResultLength: 9, epicRules, commands: x }));
