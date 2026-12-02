@@ -291,11 +291,11 @@ export function createNextAction(ctx: Ctx) {
    * for its turn to end: the ready alert is sent from inside the worker's chief_report call,
    * so that turn is still ending when Chief acts on it. A worker that has not reported is not waited on. */
   async function waitIdleAfterReport(worker: ManagedRow) {
-    let live = await bb.sdk.threads.get({ threadId: worker.thread_id });
+    let live = await ctx.host.threads.get(worker.thread_id);
     // ponytail: polls; defer the alert to thread.idle if a minute is not enough.
     for (const deadline = Date.now() + REVIEW_IDLE_WAIT_MS; worker.state === "ready" && BUSY_STATUSES.has(live.status) && Date.now() < deadline;) {
       await new Promise((resolve) => setTimeout(resolve, REVIEW_IDLE_POLL_MS));
-      live = await bb.sdk.threads.get({ threadId: worker.thread_id });
+      live = await ctx.host.threads.get(worker.thread_id);
     }
     return live;
   }
@@ -318,7 +318,7 @@ export function createNextAction(ctx: Ctx) {
         const gated = gateOf(store.get(repairTarget(gate).threadId)!)!;
         return gateLine(gated.gate, gated.decision);
       },
-      reviewerBusy: async (threadId) => BUSY_STATUSES.has((await bb.sdk.threads.get({ threadId })).status),
+      reviewerBusy: async (threadId) => BUSY_STATUSES.has((await ctx.host.threads.get(threadId)).status),
     },
     host: {
       settledLive: async (worker) => {
@@ -331,8 +331,8 @@ export function createNextAction(ctx: Ctx) {
       environmentHost: ctx.environmentHostId,
       localPath: async (environmentId) => {
         try {
-          const environment = await bounded(() => bb.sdk.environments.get({ environmentId }), ctx.CLEANUP_READ_MS);
-          const local = environment.hostId === (await bounded(() => bb.sdk.system.config(), ctx.CLEANUP_READ_MS)).primaryHostId;
+          const environment = await bounded(() => ctx.host.environments.get(environmentId), ctx.CLEANUP_READ_MS);
+          const local = environment.hostId === (await bounded(() => ctx.host.machines.primaryId(), ctx.CLEANUP_READ_MS));
           return local && environment.path ? environment.path : null;
         } catch (error) {
           bb.log.warn(`Could not read environment ${environmentId}: ${String(error)}`);

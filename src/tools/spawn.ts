@@ -28,7 +28,7 @@ export function registerSpawnTool(ctx: Ctx) {
       const coordinator = ctx.isCoordinator(caller);
       if (params.projectId !== undefined && !coordinator) throw new Error("projectId is for a Coordinator only: a Chief starts new Chiefs in its own project.");
       const target = params.projectId ?? caller.project_id;
-      if (params.projectId !== undefined) await bb.sdk.projects.get({ projectId: target }).catch(() => { throw new Error(`No project ${target}.`); });
+      if (params.projectId !== undefined) await ctx.host.projects.get(target).catch(() => { throw new Error(`No project ${target}.`); });
       if (params.todoId !== undefined && target !== caller.project_id) throw new Error("todoId is for a Chief in your own project: todos belong to one project.");
       const todo = params.todoId === undefined ? undefined : todoById.get(params.todoId, caller.project_id) as TodoRow | undefined;
       if (params.todoId !== undefined && (!todo || todo.state !== "open" || todo.chief_thread_id !== caller.thread_id)) {

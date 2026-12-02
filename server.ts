@@ -2,6 +2,7 @@ import { type BbPluginApi } from "@get-bb/plugin-sdk";
 import { createState, type Ctx } from "./src/runtime/context";
 import { createCore } from "./src/runtime/core";
 import { createObserve } from "./src/observe/events";
+import { createBbHost } from "./src/host/bb";
 import { createCompletionSnapshot } from "./src/observe/completionSnapshot";
 import { runDailyReport } from "./src/observe/report";
 import { createSweep } from "./src/runtime/sweep";
@@ -56,6 +57,7 @@ export default async function plugin(bb: BbPluginApi) {
   const ctx = { bb, state: createState() } as Ctx;
   Object.assign(ctx, createCore(ctx));
   Object.assign(ctx, createObserve(ctx));
+  ctx.host = createBbHost(ctx.bb);
   Object.assign(ctx, createSweep(ctx));
   Object.assign(ctx, createSettingsRuntime(ctx));
   Object.assign(ctx, createChiefs(ctx));

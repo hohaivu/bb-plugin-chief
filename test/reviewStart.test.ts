@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { deferred, disposals, headOf, pr, SHA_A, SHA_B, world, type Options } from "./reviewWorld";
 import { nativeLines } from "./harness";
 import { helperPrompt, loadLenses } from "../src/review/lenses";
-import { modelFlags } from "../src/research/managedSpawn";
+import { modelFlags } from "../src/host/bb";
 import type { PinnedHead } from "../src/review/reviewBrief";
 import type { PlanWave } from "../src/plan/waveSchedule";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";

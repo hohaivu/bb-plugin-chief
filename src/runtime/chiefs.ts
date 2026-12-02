@@ -35,7 +35,7 @@ export function createChiefs(ctx: Ctx) {
     ].join("\n");
     // The new Chief runs in the spawning thread's permission mode; unknown (no caller, lookup fails) keeps the project default.
     const permissionMode = handoff
-      ? (await bb.sdk.threads.defaultExecutionOptions({ threadId: handoff.fromChiefThreadId }).catch(() => null))?.permissionMode
+      ? (await ctx.host.threads.defaults(handoff.fromChiefThreadId).catch(() => null))?.permissionMode
       : undefined;
     abandoned();
     const hostId = await ctx.projectHostId(target, stopped);

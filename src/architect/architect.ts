@@ -1,6 +1,8 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { modelFlags, worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
+import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
+import { modelFlags } from "../host/bb";
+import type { ChiefHost } from "../host/port";
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
@@ -85,6 +87,7 @@ export function architectNextLine(row: ManagedRow): string | null {
 export interface ResearchDeps {
   db: ReturnType<BbPluginApi["storage"]["database"]>;
   bb: BbPluginApi;
+  host: ChiefHost;
   /** The caller's managed row, recovering a spawn-seeded one. */
   managedRow: (threadId: string, callerProjectId: string) => Promise<ManagedRow | undefined>;
   terminal: (state: string) => boolean;
@@ -107,7 +110,7 @@ export interface ResearchDeps {
 /** One module owns the chief_architect machinery: who may call it and the Architect thread it starts. */
 export function createArchitect(deps: ResearchDeps) {
   const {
-    db, bb, managedRow, terminal, isActiveChief, environmentHostId, discover, managedSpawn, helperExecution: pickHelperExecution,
+    db, bb, host, managedRow, terminal, isActiveChief, environmentHostId, discover, managedSpawn, helperExecution: pickHelperExecution,
     freshenCheckout, projectHost, projectHostId, clip, maxResultLength,
   } = deps;
 
@@ -142,7 +145,7 @@ export function createArchitect(deps: ResearchDeps) {
 
   /** The project's default provider, or undefined when BB reports none. */
   async function projectDefaultProvider(projectId: string) {
-    return (await bb.sdk.projects.defaultExecutionOptions({ projectId }).catch(() => null))?.providerId;
+    return (await host.projects.defaults(projectId).catch(() => null))?.providerId;
   }
 
   /** Whether the provider explicitly declares the permission mode. Fails closed: an unresolved host or provider, failed discovery or an undeclared capability omits the mode. */
@@ -181,9 +184,9 @@ export function createArchitect(deps: ResearchDeps) {
     if (params.mode === "epic" && epicRules === undefined) {
       throw new Error("chief_architect did not start: epic mode needs the plugin's epic rules file epic-rules.md (dist/prompts/epic-rules.md or src/prompts/epic-rules.md), which is missing. Reinstall or rebuild the plugin.");
     }
-    const live = await bb.sdk.threads.get({ threadId: chief.thread_id }).catch(() => null);
+    const live = await host.threads.get(chief.thread_id).catch(() => null);
     const environmentId = live?.environmentId ?? null;
-    const chiefMode = (await bb.sdk.threads.defaultExecutionOptions({ threadId: chief.thread_id }).catch(() => null))?.permissionMode ?? null;
+    const chiefMode = (await host.threads.defaults(chief.thread_id).catch(() => null))?.permissionMode ?? null;
     const hostId = (environmentId ? await environmentHostId(environmentId) : null) ?? (await projectHostId(chief.project_id)) ?? null;
     // The shared role path: the Architect pick if usable, else BB's default; throws while the target cools down.
     const managed = await managedSpawn.prepare(chief.project_id, { role: "architect", hostId });

@@ -6,7 +6,7 @@ export function createInspect(ctx: Ctx) {
   const { bb, planWavesFor, store, upsertCooldown } = ctx;
   async function lastOutput(threadId: string) {
     try {
-      return (await bb.sdk.threads.output({ threadId })).output;
+      return await ctx.host.threads.output(threadId);
     } catch (error) {
       bb.log.warn(`Could not inspect output for ${threadId}: ${String(error)}`);
       return null;
@@ -59,7 +59,7 @@ export function createInspect(ctx: Ctx) {
     // The thread carries its provider; its execution options carry the model.
     let options: { providerId?: string; model?: string } | null = null;
     try {
-      const [live, execution] = await Promise.all([bb.sdk.threads.get({ threadId }), bb.sdk.threads.defaultExecutionOptions({ threadId })]);
+      const [live, execution] = await Promise.all([ctx.host.threads.get(threadId), ctx.host.threads.defaults(threadId)]);
       options = { providerId: live?.providerId, model: execution?.model };
     } catch (error) {
       bb.log.warn(`Could not read the provider of ${threadId}: ${String(error)}`);
@@ -82,7 +82,7 @@ export function createInspect(ctx: Ctx) {
     if (!row || row.project_id !== projectId) throw new Error(`No managed thread ${threadId} for this Chief project.`);
     let liveStatus = row.status;
     try {
-      const live = await bb.sdk.threads.get({ threadId });
+      const live = await ctx.host.threads.get(threadId);
       liveStatus = live.deletedAt !== null ? "deleted" : live.archivedAt !== null ? "archived" : live.status;
     } catch (error) {
       bb.log.warn(`Could not inspect live status for ${threadId}: ${String(error)}`);

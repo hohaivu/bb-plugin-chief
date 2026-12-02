@@ -1,5 +1,5 @@
 import { fill, prompt, readPrompt, template } from "../prompts";
-import { modelFlags } from "../research/managedSpawn";
+import { modelFlags } from "../host/bb";
 import { FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../reportLimits";
 import type { ModelSelection } from "../types";
 

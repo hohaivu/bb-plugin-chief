@@ -28,7 +28,7 @@ export function createSweep(ctx: Ctx) {
     let completed = 0;
     for (const id of store.all().filter(absorbed).map((row) => row.thread_id)) {
       if (signal?.aborted) break;
-      const live = await bb.sdk.threads.get({ threadId: id }).catch(() => null);
+      const live = await ctx.host.threads.get(id).catch(() => null);
       if (signal?.aborted) break;
       if (!live || BUSY_STATUSES.has(live.status) || live.deletedAt !== null || live.archivedAt !== null) continue;
       const row = store.get(id);

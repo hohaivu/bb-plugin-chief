@@ -77,7 +77,7 @@ export function createLifecycle(ctx: Ctx) {
     const stopped = () => !!signal?.aborted;
     let thread;
     try {
-      thread = await bb.sdk.threads.get({ threadId: row.thread_id });
+      thread = await ctx.host.threads.get(row.thread_id);
     } catch (error) {
       // shortcut: the message is the only 404 signal; upgrade when the SDK exposes a status.
       if (/^HTTP 404\b/.test(error instanceof Error ? error.message : String(error))) {

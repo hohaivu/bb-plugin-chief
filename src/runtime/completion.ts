@@ -70,7 +70,7 @@ export function createCompletion(ctx: Ctx) {
   async function markComplete(threadId: string, result?: string, override?: string, skipReview?: string) {
     const row = store.get(threadId);
     if (!row || row.role === "chief") throw new Error(`No managed worker or reviewer ${threadId}.`);
-    const live = await bb.sdk.threads.get({ threadId });
+    const live = await ctx.host.threads.get(threadId);
     if (BUSY_STATUSES.has(live.status)) throw new Error(`Cannot complete ${threadId} while it is ${live.status}.`);
     if (live.deletedAt !== null || live.archivedAt !== null) throw new Error(`Cannot complete ${threadId} because it is not a live thread.`);
     let overrideNote: string | null = null;
@@ -149,7 +149,7 @@ export function createCompletion(ctx: Ctx) {
   async function recordOwnerApproval(row: ManagedRow, approval: string) {
     if (!isDesignWave(row)) throw new Error(`${row.thread_id} is not a worker on a design-only plan wave: chief_owner_approval records only the owner's approval of a design wave.`);
     if (terminal(row.state)) throw new Error(`${row.thread_id} is ${row.state}.`);
-    const live = await bb.sdk.threads.get({ threadId: row.thread_id });
+    const live = await ctx.host.threads.get(row.thread_id);
     if (BUSY_STATUSES.has(live.status)) ctx.busyRejection(row, live.status, "recording the owner's approval");
     if (live.deletedAt !== null || live.archivedAt !== null) throw new Error(`${row.thread_id} is not a live thread.`);
     if (row.last_report_state !== "ready") throw new Error(`${row.thread_id}'s latest report is ${row.last_report_state ?? "missing"}, not ready: wait for its ready report before asking the owner.`);
@@ -184,7 +184,7 @@ export function createCompletion(ctx: Ctx) {
   async function stopThread(threadId: string, reason?: string) {
     const row = store.get(threadId);
     if (!row || row.role === "chief") throw new Error(`No managed thread ${threadId} to stop.`);
-    const live = await bb.sdk.threads.get({ threadId });
+    const live = await ctx.host.threads.get(threadId);
     if (live.deletedAt !== null || live.archivedAt !== null) throw new Error(`Cannot stop ${threadId} because it is not a live thread.`);
     if (!BUSY_STATUSES.has(live.status)) {
       throw new Error(`${threadId} is ${live.status}; nothing to stop.${row.role === "worker" ? ` Replace it with ${ctx.replacesCall(row)}.` : ""}`);
