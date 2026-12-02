@@ -11,9 +11,8 @@ export function registerEscalateTool(ctx: Ctx) {
     parameters: z.object({
       threadId: z.string().optional(),
       request: z.string().trim().min(1).max(12_000).describe("The full request, as you will write it in chat under Need you."),
-      merge: z.boolean().optional().describe("true when the request only asks permission to merge: no tracker decision is posted"),
     }),
-    async execute({ threadId, request, merge }, context) {
+    async execute({ threadId, request }, context) {
       const caller = context.threadId ? store.get(context.threadId) : undefined;
       if (!ctx.isActiveChief(caller)) throw new Error(threadId === undefined ? "chief_escalate requires an active registered Chief thread." : `No managed thread ${threadId} for this Chief.`);
       const concerned = threadId === undefined ? undefined : await ctx.controlledTarget(threadId, caller);
@@ -24,7 +23,6 @@ export function registerEscalateTool(ctx: Ctx) {
         ?? (concerned.role === "planner" ? concerned.plan_issue_url : undefined));
       ctx.alertCoordinator(caller, { kind: "need-you", request, concerned, url: url ?? undefined });
       if (!concerned) return chatOnly;
-      if (!merge) void ctx.trackerSync.decide(concerned, request);
       if (!url) return chatOnly;
       const id = `escalate:${threadId}:${createHash("sha1").update(request).digest("hex").slice(0, 12)}`;
       const queued = ctx.forgeComments.enqueue({

@@ -79,7 +79,6 @@ export function createDelegation(ctx: Ctx) {
           if (earlier.thread_id !== newId && !BUSY_STATUSES.has(earlier.state) && !terminal(earlier.state)) store.completeSuperseded(earlier.thread_id, now);
         }
       } : undefined);
-    void (params.revises ? ctx.trackerSync.join(store.get(thread.id)!) : ctx.trackerSync.start(store.get(thread.id)!, params.mission));
     return { threadId: thread.id, title, projectId, ...(warning ? { warning } : {}) };
   }
 
@@ -468,7 +467,6 @@ export function createDelegation(ctx: Ctx) {
     // A gate's first target stays live: it completes with the gate. A replaced gate fix run is superseded like any other.
     const keepsTarget = (fix?.run === "gate" ? fix.gate : docsRepair)?.targets.some((target) => target.threadId === prior?.thread_id);
     if (prior && !keepsTarget) store.completeSuperseded(prior.thread_id, Date.now());
-    void (!prior && !planThreadId ? ctx.trackerSync.start(store.get(thread.id)!, params.mission) : ctx.trackerSync.join(store.get(thread.id)!));
     return { threadId: thread.id, title: params.title, projectId };
   }
 

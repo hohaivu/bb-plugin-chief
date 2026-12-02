@@ -188,7 +188,6 @@ export interface Ctx {
   enqueueVerdictComments: ReturnType<typeof createForgeWiring>["enqueueVerdictComments"];
   forgeComments: ReturnType<typeof createForgeWiring>["forgeComments"];
   forgeText: ReturnType<typeof createForgeWiring>["forgeText"];
-  trackerSync: ReturnType<typeof createForgeWiring>["trackerSync"];
   readArtifact: ReturnType<typeof createArtifacts>["readArtifact"];
   readArtifactIfPresent: ReturnType<typeof createArtifacts>["readArtifactIfPresent"];
   persistBrief: ReturnType<typeof createArtifacts>["persistBrief"];

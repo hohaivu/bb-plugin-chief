@@ -1,5 +1,4 @@
 import { FORGE_COMMENTS_TABLE } from "../forge/forgeComments";
-import { TRACKER_TABLES } from "../tracker/trackerSync";
 
 /** Append-only: the host records each statement's hash by index and rejects a changed
  * or reordered one. Exported so the upgrade path can be tested on a real database. */
@@ -407,7 +406,17 @@ export const MIGRATIONS = [
     `ALTER TABLE chief_models_v8 RENAME TO chief_models`,
     // One owner per shared worktree and cleanup action: the first cleanup job to reach the decisive teardown observation claims it; other jobs on that environment skip it.
     `CREATE TABLE IF NOT EXISTS cleanup_environment_claims (environment_id TEXT NOT NULL, action TEXT NOT NULL CHECK (action IN ('branch','trouble','stuck')), thread_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (environment_id, action))`,
-    ...TRACKER_TABLES,
+    // The removed tracker's tables; kept verbatim so recorded migration hashes match, dropped at the end.
+    `CREATE TABLE IF NOT EXISTS tracker_units (
+    root_thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, tracker_project TEXT NOT NULL,
+    title TEXT NOT NULL, description TEXT NOT NULL, marker TEXT NOT NULL,
+    task_id TEXT, create_state TEXT CHECK (create_state IN ('sent','failed')), create_attempts INTEGER NOT NULL DEFAULT 0,
+    status TEXT, flagged INTEGER NOT NULL DEFAULT 0, merge_checked_at INTEGER, last_error TEXT, created_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS tracker_receipts (
+    root_thread_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('thread','unthread','pr','file','decision','answer')),
+    ref TEXT NOT NULL, payload TEXT, state TEXT CHECK (state IN ('sent','failed')), attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT, result TEXT, answered_at INTEGER, created_at INTEGER NOT NULL,
+    PRIMARY KEY (root_thread_id, kind, ref))`,
     // A Coordinator is a Chief row with coordinator=1; a child Chief names its Coordinator here. chief_thread_id keeps meaning "managed work".
     `ALTER TABLE managed_threads ADD COLUMN coordinator INTEGER`,
     `ALTER TABLE managed_threads ADD COLUMN coordinator_thread_id TEXT`,
@@ -560,4 +569,7 @@ export const MIGRATIONS = [
     `UPDATE chief_research_calls SET role='architect' WHERE role='researcher'`,
     // An Architect's mode: null, or 'epic' (chief_architect mode: "epic").
     `ALTER TABLE managed_threads ADD COLUMN architect_mode TEXT`,
+    // The task tracker is removed; its tables go with it.
+    `DROP TABLE IF EXISTS tracker_receipts`,
+    `DROP TABLE IF EXISTS tracker_units`,
 ];

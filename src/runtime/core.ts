@@ -73,20 +73,6 @@ export function createCore(ctx: Ctx) {
       description: "After Chief completes a worker with an approving review (or a design wave with the owner's approval), a background cleanup worker archives its task's threads when nothing else would be archived with them, deletes their bb/ worktree branches after bb removes the worktree and only when origin holds every commit, and clears their thread storage unless Chief's evidence is stored there. Override and skipped-review (skipReview) completions are never cleaned up.",
       default: true,
     },
-    tracker: {
-      type: "select",
-      options: ["none", "bb-tasks"],
-      label: "Task tracker",
-      description: "none (default) or bb-tasks: mirror Chief work to bb Tasks. Off deletes nothing.",
-      default: "none",
-    },
-    trackerProjects: {
-      type: "string",
-      label: "Tracker projects",
-      experimental_multiline: true,
-      description: "One Chief project = tracker project per line, e.g. proj_abc=ABC",
-      default: "",
-    },
   });
 
   const db = bb.storage.database();

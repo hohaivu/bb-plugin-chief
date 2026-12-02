@@ -38,8 +38,6 @@ export interface ReportIntakeAdapters {
   reportStamp(threadId: string): Promise<string | null>;
   /** An epic Architect's live epic.md, or null when it is missing or unreadable. */
   readEpic(threadId: string): Promise<string | null>;
-  /** Hands the files an accepted report wrote to the tracker sync. Called after the commit and before the alert; never awaited, never throws. */
-  trackFiles(row: ManagedRow, files: { name: string; content: string }[]): void;
   warn(message: string): void;
   /** One chief_events row, in the caller's transaction (observe.event); unset, nothing is ledgered. */
   event?(kind: string, row: Partial<ManagedRow>, detail?: string | null): void;
@@ -443,7 +441,7 @@ export function reportFileBody(input: {
 
 /** The one owner of chief_report acceptance and publication: required state commits first, then the optional files and the alert. */
 export function createReportIntake(adapters: ReportIntakeAdapters): { report(threadId: string, params: ReportParams, callerProjectId: string): Promise<boolean> } {
-  const { db, store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, readEpic, trackFiles, warn, event } = adapters;
+  const { db, store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, readEpic, warn, event } = adapters;
   async function report(threadId: string, params: ReportParams, callerProjectId: string) {
     const found = await lookupRow(threadId, callerProjectId);
     // A row recovered from spawn metadata is only a candidate until the report validates: a rejection writes nothing.
@@ -648,11 +646,6 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     // newer report, nor to a result chief_complete replaced meanwhile (even with identical text). Always runs, so a
     // report without a verdict still clears the previous verdict_path as the main UPDATE used to.
     store.attachReportFiles(threadId, seq, resultRev, verdictPath, reportPath);
-    const files = [
-      ...(planWaves && planInput ? planWaves.map((wave, index) => ({ name: basename(wave.path), content: `${typeof planInput === "string" ? planInput : planInput[index]!.body}\n` })) : []),
-      ...(verdictPath && verdictBody !== null ? [{ name: verdictName, content: verdictBody }] : []),
-    ];
-    if (files.length) trackFiles(current, files);
     const contentKey = createHash("sha1").update(alert).digest("hex").slice(0, 16);
     return alertChief(store.get(threadId) ?? current, `report:${current.active_cycle}:${contentKey}`, alert);
     } finally { if (guarded) planAdmissions.delete(threadId); }
