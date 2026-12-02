@@ -13,9 +13,9 @@ const COORDINATOR_TOOLS = ["chief_roster", "chief_spawn", "chief_attach"];
 
 /** Sent to Chief on every turn, in the order identity, tool line, roster, wait, planner, research, core rules, Chief procedure, project rules (chief.md or BUILT_IN_RULES), lessons, so an override cannot push them past the SDK's 32768-char cut (PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS). The single statement of each rule; other prompts point here. */
 /** Chief prompt files, read once per plugin load from the host's commands: a static block or fragment with prompt() so a stray placeholder fails, a template filled at call time with template(). */
-function chiefInstructions(cmd: HostCommands) {
+export function chiefInstructions(cmd: HostCommands) {
   const offered = commandValues(cmd);
-  const chief = (name: string) => prompt(`chief/${name}.md`, {}, cmd);
+  const chief = (name: string, values: Record<string, string> = {}) => prompt(`chief/${name}.md`, values, cmd);
   const chiefTemplate = (name: string) => template(`chief/${name}.md`);
   const CORE_RULES = chief("core-rules");
 
@@ -34,7 +34,7 @@ function chiefInstructions(cmd: HostCommands) {
   const WAIT_CHIEF_INSTRUCTIONS = chief("wait");
 
   /** A Coordinator's whole rule set, in place of the Chief rules: those tell a Chief to continue and complete managed work. */
-  const COORDINATOR_INSTRUCTIONS = chief("coordinator");
+  const COORDINATOR_INSTRUCTIONS = chief("coordinator", { tellChild: cmd.tell("<child id>") });
 
   const IDENTITY_CHIEF = chiefTemplate("identity-chief");
   const IDENTITY_COORDINATOR = chiefTemplate("identity-coordinator");

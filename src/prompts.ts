@@ -30,13 +30,14 @@ export function fill(text: string, values: Record<string, string>, name: string,
   const re = /\{\{([A-Za-z0-9_]+)\}\}/g;
   const used = new Set(Array.from(text.matchAll(re), (m) => m[1]));
   for (const key of Object.keys(values)) if (!used.has(key)) throw new Error(`Chief prompt file ${name} does not use the value ${key}.`);
-  const all: Record<string, string> = {};
+  // A Map, not an object: a key like __proto__ must store its string, not hit Object.prototype's setter.
+  const all = new Map<string, string>();
   for (const key of used) {
     const value = Object.hasOwn(values, key) ? values[key] : Object.hasOwn(offered, key) ? offered[key] : undefined;
     if (value === undefined) throw new Error(`Chief prompt file ${name} uses {{${key}}} but no value was given.`);
-    all[key] = value;
+    all.set(key, value);
   }
   // Drop whole-line empty placeholders before substituting, so substituted text is never matched.
-  text = text.split("\n").filter((line) => !/^\{\{([A-Za-z0-9_]+)\}\}$/.test(line) || all[line.slice(2, -2)] !== "").join("\n");
-  return text.replace(re, (_, key: string) => all[key]!);
+  text = text.split("\n").filter((line) => !/^\{\{([A-Za-z0-9_]+)\}\}$/.test(line) || all.get(line.slice(2, -2)) !== "").join("\n");
+  return text.replace(re, (_, key: string) => all.get(key)!);
 }

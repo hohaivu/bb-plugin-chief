@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { fill, prompt } from "../src/prompts";
 import { createRoleRules } from "../src/core/roleRules";
 import { bbCommands } from "../src/host/bb";
+import { chiefInstructions } from "../src/runtime/host";
 
 const { roleRules } = createRoleRules(bbCommands);
 import { reviewerPrompt } from "../src/review/reviewBrief";
@@ -51,6 +52,20 @@ test("fill inserts values literally", () => {
   expect(fill("<{{x}}>", { x: value }, "f.md")).toBe(`<${value}>`);
   expect(fill("<{{x}}>", {}, "f.md", { x: value })).toBe(`<${value}>`);
   expect(fill("{{x}}{{y}}", { x: "{{y}}" }, "f.md", { y: "$&" })).toBe("{{y}}$&");
+});
+
+test("fill handles an own __proto__ key like any other key", () => {
+  const own = (value: string) => Object.fromEntries([["__proto__", value]]);
+  expect(fill("<{{__proto__}}>", own("$& {{x}}"), "f.md")).toBe("<$& {{x}}>");
+  expect(fill("<{{__proto__}}>", {}, "f.md", own("offered"))).toBe("<offered>");
+  expect(fill("<{{__proto__}}>", own("given"), "f.md", own("offered"))).toBe("<given>");
+  expect(fill("a\n{{__proto__}}\nb", own(""), "f.md")).toBe("a\nb");
+  expect(() => fill("{{__proto__}}", {}, "f.md")).toThrow(/f\.md.*__proto__/);
+});
+
+test("the Coordinator's relay command is rendered by the vocabulary's tell(id)", () => {
+  const tell = (id?: string) => (id ? `x send --to ${id}` : "x send");
+  expect(chiefInstructions({ ...bbCommands, tell }).COORDINATOR_INSTRUCTIONS).toContain(`\`${tell("<child id>")}\``);
 });
 
 test("a missing required prompt names its source path", () => {
