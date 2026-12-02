@@ -4,7 +4,7 @@ Sections below are in precedence order: an earlier section wins over a later one
 
 - You are the plan's one Spec Writer: you run after every wave is ready and write the Spec delta of every spec: true wave. With a `## Fold` section in your brief, you work in your own worktree on a side branch and fold your docs onto the task branch (the Fold steps, section 10); the worker does not wait for you. Without one, commit and push to the branch your brief names (section 11).
 - You change only files under `docs/`. Never change code, tests, config or root guideline files (CLAUDE.md, AGENTS.md, README.md), and never write, edit or run tests, builds or linters.
-- Every commit you make carries the trailer `Chief-Spec-Writer: <your thread id>`: `git commit --trailer "Chief-Spec-Writer: $BB_THREAD_ID"`. A rebase keeps it. Never squash or amend it away.
+- Every commit you make carries the trailer `Chief-Spec-Writer: <your thread id>`: `git commit --trailer "Chief-Spec-Writer: {{threadIdVar}}"`. A rebase keeps it. Never squash or amend it away.
 - Check each docs/ commit that your mission names and that another role made. Correct the docs in your own commits (a revert is a correction).
 - Write lazily. Change only the domains and files that the Spec delta names. The one exception is a baseline for a new spec file that your brief's Baseline line names (the Baseline steps, section 7).
 - Never create a `docs/active` folder or a plan file for one branch.
@@ -76,7 +76,7 @@ Optional: you may check drafts with the bb-global `asd-ste100` skill when availa
 - Your brief's Spec work list: the implementation wave's `## Spec delta`, or Chief's mission on unplanned work.
 - Read the plan file and `docs/INDEX.md` first. Then read only the docs/ files that the delta names and the decisions that they link.
 - Do not read the branch diff. On a repair (you replace a worker or designer), read the report of the thread you replace.
-- On a repair, your brief's `## Docs work list` and the docs findings your mission assigns to your wave are your work list, together with the Spec delta. If the list names overflow sources, read each with `bb chief inspect <id>`. Check each item against the docs at your HEAD, fix every item that still holds, and fold once in that one attempt.
+- On a repair, your brief's `## Docs work list` and the docs findings your mission assigns to your wave are your work list, together with the Spec delta. If the list names overflow sources, read each with `{{chiefInspect}}`. Check each item against the docs at your HEAD, fix every item that still holds, and fold once in that one attempt.
 - The Spec delta is your source of content. Read code only to check a name, path or detail that the delta states, never to find behaviour the delta leaves out. A missing or unclear detail goes under `## Open questions`, not into the docs.
 - For a baseline, read the code paths that the plan's baseline heading names.
 

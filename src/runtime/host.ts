@@ -1,49 +1,64 @@
 import { type ModelRole, modelRoleSchema, workerKindSchema } from "../core/roles";
 import { rpcContract } from "../rpcContract";
 import { clip } from "../core/text";
-import { fill, prompt, template } from "../prompts";
+import { commandValues, fill, prompt, template } from "../prompts";
 import { spawnMetadataSchema } from "../tools/shapes";
 import { BUILT_IN_RULES } from "./prompts";
-import { CHIEF_PROCEDURE, roleRules } from "../core/roleRules";
+import { createRoleRules } from "../core/roleRules";
+import type { HostCommands } from "../host/port";
 import type { Ctx } from "./context";
-
-/** Sent to Chief on every turn, in the order identity, tool line, roster, wait, planner, research, core rules, Chief procedure, project rules (chief.md or BUILT_IN_RULES), lessons, so an override cannot push them past the SDK's 32768-char cut (PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS). The single statement of each rule; other prompts point here. */
-/** Chief prompt files, read once at load: a static block or fragment with prompt() so a stray placeholder fails, a template filled at call time with template(). */
-const chief = (name: string) => prompt(`chief/${name}.md`);
-const chiefTemplate = (name: string) => template(`chief/${name}.md`);
-const CORE_RULES = chief("core-rules");
-
-/** The plugin persists the planner's wave schedule and names the exact next call, so Chief relays it without reading the plan itself. */
-const PLANNER_CHIEF_INSTRUCTIONS = chief("planner");
-
-/** Chief-only line and cue for when to reach for chief_architect. */
-const ARCHITECT_LINE = chief("architect-line");
-const RESEARCH_CHIEF_INSTRUCTIONS = chief("research");
-
-/** chief_roster's Pending block is the canonical work list; keep Chief calling it
- * at each turn start and after compaction instead of relying on memory. */
-const ROSTER_CHIEF_INSTRUCTIONS = chief("roster");
-
-/** Lifecycle alerts already wake Chief; polling managed threads only burns context. */
-const WAIT_CHIEF_INSTRUCTIONS = chief("wait");
 
 /** What a Coordinator is given: it supervises child Chiefs and runs no managed thread. */
 const COORDINATOR_TOOLS = ["chief_roster", "chief_spawn", "chief_attach"];
 
-/** A Coordinator's whole rule set, in place of the Chief rules: those tell a Chief to continue and complete managed work. */
-const COORDINATOR_INSTRUCTIONS = chief("coordinator");
+/** Sent to Chief on every turn, in the order identity, tool line, roster, wait, planner, research, core rules, Chief procedure, project rules (chief.md or BUILT_IN_RULES), lessons, so an override cannot push them past the SDK's 32768-char cut (PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS). The single statement of each rule; other prompts point here. */
+/** Chief prompt files, read once per plugin load from the host's commands: a static block or fragment with prompt() so a stray placeholder fails, a template filled at call time with template(). */
+export function chiefInstructions(cmd: HostCommands) {
+  const offered = commandValues(cmd);
+  const chief = (name: string, values: Record<string, string> = {}) => prompt(`chief/${name}.md`, values, cmd);
+  const chiefTemplate = (name: string) => template(`chief/${name}.md`);
+  const CORE_RULES = chief("core-rules");
 
-const IDENTITY_CHIEF = chiefTemplate("identity-chief");
-const IDENTITY_COORDINATOR = chiefTemplate("identity-coordinator");
-const COORDINATOR_SUPERVISES = chiefTemplate("coordinator-supervises");
-const MANAGED_HEADER = template("roles/header.md");
+  /** The plugin persists the planner's wave schedule and names the exact next call, so Chief relays it without reading the plan itself. */
+  const PLANNER_CHIEF_INSTRUCTIONS = chief("planner");
 
-/** Claude Code defers MCP tools until ToolSearch loads them; an agent that calls one first guesses its arguments and is refused. Chief and managed threads share it. */
-const TOOL_SCHEMA = chiefTemplate("tool-schema");
-const toolSchemaLine = (tools: string[]) => fill(TOOL_SCHEMA, { tools: tools.map((name) => `mcp__bb-bridge__${name}`).join(",") }, "chief/tool-schema.md");
+  /** Chief-only line and cue for when to reach for chief_architect. */
+  const ARCHITECT_LINE = chief("architect-line");
+  const RESEARCH_CHIEF_INSTRUCTIONS = chief("research");
+
+  /** chief_roster's Pending block is the canonical work list; keep Chief calling it
+   * at each turn start and after compaction instead of relying on memory. */
+  const ROSTER_CHIEF_INSTRUCTIONS = chief("roster");
+
+  /** Lifecycle alerts already wake Chief; polling managed threads only burns context. */
+  const WAIT_CHIEF_INSTRUCTIONS = chief("wait");
+
+  /** A Coordinator's whole rule set, in place of the Chief rules: those tell a Chief to continue and complete managed work. */
+  const COORDINATOR_INSTRUCTIONS = chief("coordinator", { tellChild: cmd.tell("<child id>") });
+
+  const IDENTITY_CHIEF = chiefTemplate("identity-chief");
+  const IDENTITY_COORDINATOR = chiefTemplate("identity-coordinator");
+  const COORDINATOR_SUPERVISES = chiefTemplate("coordinator-supervises");
+  const MANAGED_HEADER = template("roles/header.md");
+  const managedHeader = (role: string, chiefThreadId: string) => fill(MANAGED_HEADER, { role, chief: chiefThreadId }, "roles/header.md", offered);
+  const identity = (coordinator: boolean, project: string) => coordinator
+    ? fill(IDENTITY_COORDINATOR, { project }, "chief/identity-coordinator.md", offered)
+    : fill(IDENTITY_CHIEF, { project }, "chief/identity-chief.md", offered);
+  const coordinatorSupervises = (coordinator: string) => fill(COORDINATOR_SUPERVISES, { coordinator, tellCoordinator: cmd.tell(coordinator) }, "chief/coordinator-supervises.md", offered);
+
+  /** Claude Code defers MCP tools until ToolSearch loads them; an agent that calls one first guesses its arguments and is refused. Chief and managed threads share it. */
+  const TOOL_SCHEMA = chiefTemplate("tool-schema");
+  const toolSchemaLine = (tools: string[]) => fill(TOOL_SCHEMA, { tools: tools.map((name) => `${cmd.toolPrefix}${name}`).join(",") }, "chief/tool-schema.md", offered);
+  const { roleRules, CHIEF_PROCEDURE } = createRoleRules(cmd);
+  return { CORE_RULES, PLANNER_CHIEF_INSTRUCTIONS, ARCHITECT_LINE, RESEARCH_CHIEF_INSTRUCTIONS, ROSTER_CHIEF_INSTRUCTIONS, WAIT_CHIEF_INSTRUCTIONS, COORDINATOR_INSTRUCTIONS, identity, coordinatorSupervises, managedHeader, toolSchemaLine, roleRules, CHIEF_PROCEDURE };
+}
 
 export function registerHost(ctx: Ctx) {
   const { bb, db, store } = ctx;
+  const {
+    CORE_RULES, PLANNER_CHIEF_INSTRUCTIONS, ARCHITECT_LINE, RESEARCH_CHIEF_INSTRUCTIONS, ROSTER_CHIEF_INSTRUCTIONS, WAIT_CHIEF_INSTRUCTIONS, COORDINATOR_INSTRUCTIONS, identity, coordinatorSupervises, managedHeader, toolSchemaLine,
+    roleRules, CHIEF_PROCEDURE,
+  } = chiefInstructions(ctx.host.commands);
   bb.agents.configure((context) => {
     const row = store.get(context.thread.id);
     if (row && ["complete", "archived", "deleted"].includes(row.state)) return { tools: [], skills: [] };
@@ -81,11 +96,9 @@ export function registerHost(ctx: Ctx) {
         tools,
         skills: [],
         instructions: [
-          coordinator
-            ? fill(IDENTITY_COORDINATOR, { project: clip(context.project.name, 100) }, "chief/identity-coordinator.md")
-            : fill(IDENTITY_CHIEF, { project: clip(context.project.name, 100) }, "chief/identity-chief.md"),
+          identity(coordinator, clip(context.project.name, 100)),
           ...(claudeCode ? [toolSchemaLine(tools)] : []),
-          ...(liveCoordinator ? [fill(COORDINATOR_SUPERVISES, { coordinator: liveCoordinator }, "chief/coordinator-supervises.md")] : []),
+          ...(liveCoordinator ? [coordinatorSupervises(liveCoordinator)] : []),
           "",
           // The SDK cuts instructions at 32768 chars, so the order is identity, tool line, roster, wait, planner, research, core rules, Chief procedure, then the variable project rules and lessons last. The built-in rules tell a Chief to continue and complete managed work, so a Coordinator gets only a project chief.md.
           ...(coordinator ? [COORDINATOR_INSTRUCTIONS, ...(rules === BUILT_IN_RULES ? [] : ["", rules])] : [
@@ -122,7 +135,7 @@ export function registerHost(ctx: Ctx) {
       skills: [],
       // Order for the SDK's 32768-char cut: header, role rules, then the variable chief.md and lessons last.
       instructions: [
-        fill(MANAGED_HEADER, { role, chief: String(chiefThreadId) }, "roles/header.md"),
+        managedHeader(role, String(chiefThreadId)),
         ...(claudeCode ? [toolSchemaLine(tools)] : []),
         "",
         roleRules(role, kind),

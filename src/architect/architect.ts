@@ -1,12 +1,11 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
-import { modelFlags } from "../host/bb";
-import type { ChiefHost } from "../host/port";
+import type { ChiefHost, HostCommands } from "../host/port";
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
-import { fill, prompt, readPrompt, template } from "../prompts";
+import { commandValues, fill, prompt, readPrompt, template } from "../prompts";
 
 export { modelSelectionSchema, type ModelSelection } from "../types";
 
@@ -28,24 +27,21 @@ export function loadEpicRules(): string | undefined {
 
 /** Read at load so a missing file stops the plugin from loading; filled per Architect. */
 const CONTRACT = template("architect/contract.md");
-const DEFAULT_MODEL = prompt("architect/default-model.md");
+const DEFAULT_MODEL = template("architect/default-model.md");
 const EPIC_MODE = template("architect/epic-mode.md");
 
 /** An Architect's prompt: ticket-blind helper research (stages 1-2), then its own choice of outcome: a user-approved design.md or an answer. */
 export function architectBrief(input: {
   /** `helperExecution` and `helperPermissionMode` are what the helper spawn command carries: the Research helper pick, else the Architect's resolved execution. */
   chiefThreadId: string; question: string; helperExecution: Partial<ModelSelection>; helperPermissionMode?: string | null; maxResultLength: number;
-  /** Epic mode: the epic-rules.md text, appended verbatim after the epic arm. */
+  /** Epic mode: the raw epic-rules.md text, filled with the command values and appended after the epic arm. */
   epicRules?: string;
+  commands: HostCommands;
 }) {
-  const { chiefThreadId, question, helperExecution: execution, helperPermissionMode: permissionMode, maxResultLength, epicRules } = input;
+  const { chiefThreadId, question, helperExecution: execution, helperPermissionMode: permissionMode, maxResultLength, epicRules, commands } = input;
   const pinned = execution.providerId && execution.model;
-  const spawn = [
-    `bb thread spawn --project "$BB_PROJECT_ID" --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" --environment "$BB_ENVIRONMENT_ID"`,
-    ...modelFlags(execution),
-    ...(permissionMode ? [`--permission-mode ${permissionMode}`] : []),
-    `--title "Research helper: <part>" --prompt-file - --json <<'EOF' … EOF`,
-  ].join(" ");
+  const spawn = commands.spawnHelper({ execution, permissionMode, title: "Research helper: <part>", heredoc: true });
+  const offered = commandValues(commands);
   // The discussion artifact: epic mode discusses epic.md, and the waiting and fallback reports name it.
   const doc = epicRules === undefined ? "design.md" : "epic.md";
   return [
@@ -53,10 +49,11 @@ export function architectBrief(input: {
     "", "## Ticket", "With no separate ticket, this is the ticket.", question,
     "", fill(CONTRACT, {
       maxHelpers: String(RESEARCH_MAX_HELPERS), spawn, readOnly: READ_ONLY,
-      defaultModel: pinned ? "" : DEFAULT_MODEL,
+      defaultModel: pinned ? "" : fill(DEFAULT_MODEL, {}, "architect/default-model.md", offered),
+      waitHelper: commands.wait("<id>", 540), outputHelper: commands.output("<id>"), stopHelper: commands.stop("<id>"),
       docTitle: doc === "epic.md" ? "Epic" : "Design", doc, maxResultLength: String(maxResultLength),
-    }, "architect/contract.md"),
-    ...(epicRules === undefined ? [] : ["", fill(EPIC_MODE, { maxResultLength: String(maxResultLength) }, "architect/epic-mode.md"), "", epicRules.trim()]),
+    }, "architect/contract.md", offered),
+    ...(epicRules === undefined ? [] : ["", fill(EPIC_MODE, { maxResultLength: String(maxResultLength) }, "architect/epic-mode.md", offered), "", fill(epicRules.trim(), {}, "epic-rules.md", offered)]),
   ].join("\n");
 }
 
@@ -206,7 +203,7 @@ export function createArchitect(deps: ResearchDeps) {
       throw new Error("chief_architect did not start: Chief's checkout cannot be shared with an Architect thread (this thread has no reusable environment).");
     }
     const title = `${epicRules !== undefined ? "Epic" : "Architect"} · ${clip(params.question, 60)}`;
-    const prompt = architectBrief({ chiefThreadId: chief.thread_id, question: params.question, helperExecution, helperPermissionMode, maxResultLength, epicRules });
+    const prompt = architectBrief({ chiefThreadId: chief.thread_id, question: params.question, helperExecution, helperPermissionMode, maxResultLength, epicRules, commands: host.commands });
     // After every refusal above: a refused call leaves Chief's checkout as it was.
     const warning = branch ? undefined : await freshenCheckout(chief);
     const thread = await managedSpawn.launch(managed, {

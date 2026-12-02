@@ -3,6 +3,7 @@ import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { helperPrompt, LENSES, lensSection, loadLenses } from "../src/review/lenses";
 import { disposals, headOf, pr, world } from "./reviewWorld";
 import { FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../src/reportLimits";
+import { bbCommands } from "../src/host/bb";
 import { provideSdk } from "./sdk";
 
 provideSdk(sdkTesting);
@@ -46,8 +47,8 @@ test("helperPrompt holds the reviewer prompt and the lens text verbatim, and the
 });
 
 test("lensSection has one spawn line per offered lens and none for no lens", () => {
-  expect(spawnLines(lensSection([LENSES[0], LENSES[3]], "/abs/dir", {}))).toHaveLength(2);
-  expect(spawnLines(lensSection([], "/abs/dir", {}))).toEqual([]);
+  expect(spawnLines(lensSection([LENSES[0], LENSES[3]], "/abs/dir", {}, bbCommands))).toHaveLength(2);
+  expect(spawnLines(lensSection([], "/abs/dir", {}, bbCommands))).toEqual([]);
 });
 
 // Contract: with no lens file readable, a first gate review is the plain reviewer launch: the prompt has no helper section and only review-context.md is written.
@@ -67,7 +68,7 @@ test("no readable lens file: a first gate review writes only review-context.md a
 // Contract: a helper message valid at the intake limit can grow past it when the branch prefix is added, so the final check
 // against the intake's own limit comes after the aggregation (prefix and folding) line, not only at helper validation.
 test("lensSection checks final findings against the intake message limit after aggregation", () => {
-  const lines = lensSection([LENSES[0]], "/abs/dir", {});
+  const lines = lensSection([LENSES[0]], "/abs/dir", {}, bbCommands);
   const limit = String(FINDING_MESSAGE_MAX);
   const atLimit = lines.flatMap((line, index) => (line.includes(`1-${limit}`) ? [index] : []));
   const lastCap = lines.findLastIndex((line) => line.includes(String(MAX_FINDINGS)));

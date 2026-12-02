@@ -329,6 +329,7 @@ export function createNextAction(ctx: Ctx) {
       projectPath: ctx.projectPath,
       projectHost: ctx.projectHost,
       environmentHost: ctx.environmentHostId,
+      commands: ctx.host.commands,
       localPath: async (environmentId) => {
         try {
           const environment = await bounded(() => ctx.host.environments.get(environmentId), ctx.CLEANUP_READ_MS);

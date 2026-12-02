@@ -8,6 +8,7 @@ import type { PinnedHead } from "../src/review/reviewBrief";
 import type { PlanWave } from "../src/plan/waveSchedule";
 import { createWaveSchedule } from "../src/plan/waveSchedule";
 import { createPlanProgress } from "../src/plan/planProgress";
+import { bbCommands } from "../src/host/bb";
 import { createThreadStore } from "../src/db/threadStore";
 
 // A standalone review attempt over real SQLite and the real ThreadStore; only the host, the forge and spawn are doubles.
@@ -65,6 +66,7 @@ export function world({ realPlan = false, projectPath = null, heads = {}, waves 
     heavyPath: vi.fn(async (_hostId: string): Promise<string | null> => null),
     projectHost: vi.fn(async (_projectId: string) => "host_proj"),
     environmentHost: vi.fn(async (_environmentId: string) => "host_env" as string | null),
+    commands: bbCommands,
     reusableEnvironment: vi.fn(async (_threadId: string): Promise<{ environmentId: string; hostId: string } | null> => null),
     checkoutSkip: vi.fn(async (_projectId: string): Promise<string | null> => null),
     recordedCommands: vi.fn(async (_threadId: string) => []),

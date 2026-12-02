@@ -8,6 +8,7 @@ import { MIGRATIONS } from "../src/db/migrations";
 import { managedSkills } from "../src/core/roles";
 import { reviewBrief } from "../src/review/reviewBrief";
 import { sdk } from "./sdk";
+import { bbCommands } from "../src/host/bb";
 import { execFileMock } from "./execMock";
 export { execFileMock };
 
@@ -23,7 +24,7 @@ export const nativeLines = () => {
   const target = { threadId: "thr_a", title: "Task", prUrl: null, branch: "feature/a", reportSeq: 1, hasResult: true, reportPath: "/r/a.md", head: null };
   const render = (feature: boolean, reshape: boolean) => reviewBrief({
     worker: { ...target, kind: null, brief: null, reported: "Done" }, targets: [target], wavePaths: [], chain: [], contractLines: [], recordedLines: [],
-    previous: null, chiefThreadId: "thr_c", contextPath: null, feature, reshape,
+    previous: null, chiefThreadId: "thr_c", contextPath: null, feature, reshape, commands: bbCommands,
   }).prompt.split("\n");
   const none = render(false, false);
   const added = (lines: string[]) => {

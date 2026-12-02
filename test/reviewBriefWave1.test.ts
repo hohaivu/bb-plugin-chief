@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type ReviewBriefInput } from "../src/review/reviewBrief";
 import { checkPlan } from "../src/report/reportIntake";
+import { bbCommands } from "../src/host/bb";
 import { wave } from "./harness";
 
 // Contracts (wave 1, plan-1.md, "Contracts to verify"): reviewBrief renders one target line per pull request or unpinned branch, with header counts that
@@ -39,7 +40,7 @@ const loose = (id: string, branch: string, extra: Partial<BriefTarget> = {}): Br
 const brief = (targets: BriefTarget[], over: Partial<ReviewBriefInput> = {}): ReviewBriefInput => ({
   worker: { ...targets[0]!, kind: null, brief: null, reported: "Done" },
   targets, wavePaths: ["/p/plan-1.md", "/p/plan-2.md"], chain: [1, 2], contractLines: ["Wave 1 of 2:", "- Totals stay non-negative"],
-  recordedLines: ["npm test → exit 0"], previous: null, chiefThreadId: "thr_c", contextPath: "/ctx/review-context.md", ...over,
+  recordedLines: ["npm test → exit 0"], previous: null, chiefThreadId: "thr_c", contextPath: "/ctx/review-context.md", commands: bbCommands, ...over,
 });
 const single = (over: Partial<ReviewBriefInput> = {}) => brief([pinned("thr_a", PR1)], over);
 /** The counts in the plan-review header (the text before its first comma): its numbers, and whether it names pull requests and branches. */
@@ -200,12 +201,12 @@ describe("acceptedGaps", () => {
   });
 
   test("branch review: absent changes nothing, present adds the block after the focus line", () => {
-    const input = { branch: "feature/x", pullRequestRef: PR1, focus: "the discount path", chiefThreadId: "thr_c" };
+    const input = { branch: "feature/x", pullRequestRef: PR1, focus: "the discount path", chiefThreadId: "thr_c", commands: bbCommands };
     const base = branchReviewBrief(input);
     expect(branchReviewBrief({ ...input, acceptedGaps: undefined })).toBe(base);
     expect(base).not.toContain("Accepted gaps");
     expect(base.split("\n")[block(branchReviewBrief({ ...input, acceptedGaps: GAPS }), base).index - 1]).toContain(focusLine);
-    const unpinned = { branch: "feature/x", pullRequestRef: null, chiefThreadId: "thr_c" };
+    const unpinned = { branch: "feature/x", pullRequestRef: null, chiefThreadId: "thr_c", commands: bbCommands };
     expect(count(branchReviewBrief({ ...unpinned, acceptedGaps: GAPS }), HEADING)).toBe(1);
     expect(count(branchReviewBrief({ ...unpinned, acceptedGaps: GAPS }), GAPS)).toBe(1);
   });
@@ -214,7 +215,7 @@ describe("acceptedGaps", () => {
 describe("branchReviewBrief defaults", () => {
   // Contract: a branch review keeps native yes, reshape no, and has no Docs ownership section.
   test("renders the same native line as a feature-only review, and no Docs ownership", () => {
-    const prompt = branchReviewBrief({ branch: "feature/x", pullRequestRef: PR1, chiefThreadId: "thr_c" });
+    const prompt = branchReviewBrief({ branch: "feature/x", pullRequestRef: PR1, chiefThreadId: "thr_c", commands: bbCommands });
     const featureOnly = reviewBrief(single({ feature: true, reshape: false })).prompt;
     const [index] = changedLines(featureOnly, reviewBrief(single({ feature: true, reshape: true })).prompt);
     expect(prompt.split("\n")).toContain(featureOnly.split("\n")[index!]);
@@ -238,7 +239,7 @@ describe("review-context.md: one read line or one inline copy", () => {
   const rules = (prompt: string) => prefixMentions(prompt).filter((line) => !baseline.includes(line));
 
   test("a standalone review has neither a context read nor a prefix rule", () => {
-    const prompt = branchReviewBrief({ branch: "feature/x", pullRequestRef: PR1, chiefThreadId: "thr_c" });
+    const prompt = branchReviewBrief({ branch: "feature/x", pullRequestRef: PR1, chiefThreadId: "thr_c", commands: bbCommands });
     expect(reads(prompt)).toEqual([]);
     expect(rules(prompt)).toEqual([]);
   });

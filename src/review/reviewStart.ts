@@ -8,7 +8,7 @@ import { helperPrompt, lensSection, loadLenses } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
 import { clip, clipMiddle, recordedLines, type RecordedCommand } from "../core/text";
 import { terminal } from "../types";
-import type { HostThread } from "../host/port";
+import type { HostCommands, HostThread } from "../host/port";
 import { repairTarget, type GateTarget, type ReviewGate, type ThreadStore } from "../db/threadStore";
 import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type PinnedHead, type ReviewBriefInput } from "./reviewBrief";
 import { chainOf, isReady, isWriter, type PlanWave } from "../plan/waveSchedule";
@@ -75,6 +75,8 @@ export interface ReviewHost<Row> {
   writeArtifact: (threadId: string, projectId: string, name: string, content: string, hostId?: string) => Promise<string>;
   alertChief: (row: Row, key: string, message: string) => Promise<unknown>;
   logError: (message: string) => void;
+  /** The command lines the reviewer and helper prompts name. */
+  commands: HostCommands;
 }
 
 export interface ReviewStartDeps<Row extends ReviewRow> {
@@ -382,6 +384,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const docs = historyUnknown || covered.some((target) => sliceOf(target)?.docsHistory === true) || changedPaths.some((path) => path.startsWith("docs/"))
         || specChain || writerRows.size > 0 || sideRows.length > 0;
       const briefInput: ReviewBriefInput = {
+        commands: host.commands,
         worker: {
           ...briefTarget(mine), kind: worker.kind,
           brief: worker.brief ? clipMiddle(worker.brief, 4_000) : null,
@@ -426,7 +429,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const thread = await managedSpawn.launch(prepared, {
         projectId: worker.project_id,
         environment: worktreeEnvironment(hostId, repairTarget(gate).branch),
-        title, prompt: written.length ? [prompt, ...lensSection(written, dirname(written[0]!.path), prepared.execution)].join("\n") : prompt,
+        title, prompt: written.length ? [prompt, ...lensSection(written, dirname(written[0]!.path), prepared.execution, host.commands)].join("\n") : prompt,
       }, { role: "reviewer", chiefThreadId: worker.chief_thread_id, workerThreadId, reviewedReportSeq: mine.row.report_seq, reviewedHeadSha: mine.head!.sha },
       (threadId) => {
         ledger.addTargets(threadId, gate.targets.map((target) => ({
@@ -457,7 +460,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const hostId = await host.projectHost(projectId);
       const prepared = await managedSpawn.prepare(projectId, { role: "reviewer", hostId });
       const title = `Review · ${branch}`;
-      const prompt = branchReviewBrief({ branch, pullRequestRef, focus, acceptedGaps, chiefThreadId });
+      const prompt = branchReviewBrief({ branch, pullRequestRef, focus, acceptedGaps, chiefThreadId, commands: host.commands });
       const thread = await managedSpawn.launch(prepared, {
         projectId,
         environment: {

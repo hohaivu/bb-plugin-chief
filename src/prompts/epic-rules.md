@@ -11,7 +11,7 @@
 
 ## epic.md template
 
-Write `$BB_THREAD_STORAGE/epic.md` in exactly this shape:
+Write `{{storageDir}}/epic.md` in exactly this shape:
 
 ```
 # Epic: <title>
