@@ -3,6 +3,7 @@ import { type PluginAgentConfigurationContext } from "@get-bb/plugin-sdk";
 import { approvePlan, completeWorker, configurationContext, delegate, disposeAll, planTwoWaves, setup, start, status } from "./harness";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
+import { prompt } from "../src/prompts";
 import { CHIEF_HOST_ORDER, toolConfigFixture } from "./toolConfigFixture";
 
 provideSdk(sdkTesting);
@@ -55,10 +56,11 @@ describe("tool-call stability", () => {
       if (entry.key.includes("| chief |")) {
         expect(at, entry.key).toBe(1);
         expect(at, entry.key).toBeLessThan(after("# Chief core rules (always apply)"));
-        // The research cue: every chief_architect line before the core heading sits after the preload line.
-        const cue = lines.flatMap((line, index) => index !== at && index < after("# Chief core rules (always apply)") && line.includes("chief_architect") ? [index] : []);
-        expect(cue.length, entry.key).toBeGreaterThan(0);
-        for (const index of cue) expect(index, entry.key).toBeGreaterThan(at);
+        // The dedicated Architect and research blocks, found by their own source text (not by a token the planner or core block shares), sit in order between the preload line and the core rules.
+        const offsets = ["planner", "architect-line", "research", "core-rules"].map((name) => entry.instructions!.indexOf(prompt(`chief/${name}.md`)));
+        expect(offsets.every((offset) => offset > entry.instructions!.indexOf(lines[at]!)), entry.key).toBe(true);
+        expect(offsets, entry.key).toEqual([...offsets].sort((x, y) => x - y));
+        expect(entry.tools, entry.key).toEqual(expect.arrayContaining(["chief_plan", "chief_architect"]));
         continue;
       }
       expect(at, entry.key).toBe(2);
