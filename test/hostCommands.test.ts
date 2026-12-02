@@ -54,12 +54,21 @@ describe("host commands", () => {
     clean("lenses", lensSection([{ id: "a", name: "A" }], "/d", {}, x).join("\n"));
     clean("helper", helperPrompt(reviewer, "ctx", { name: "A", text: "t" }));
 
+    const overflowFile = Array.from({ length: 400 }, (_, i) => ({ id: `thr_${"q".repeat(30)}${i}`, kind: "worker", wave: 1, text: "y".repeat(200) }));
+    const overflowInline = Array.from({ length: 40 }, (_, i) => ({ id: `thr_${i}`, kind: "worker", wave: 1, text: "y".repeat(200) }));
+    let priorWithoutResult = 0;
     for (const [name, input] of briefMatrix()) {
       const brief = { ...input, commands: x };
       clean(name, Object.values(workerBrief(brief)).join("\n"));
-      clean(name, workerBrief({ ...brief, docsWork: Array.from({ length: 400 }, (_, i) => ({ id: `thr_${"q".repeat(30)}${i}`, kind: "worker", wave: 1, text: "y".repeat(200) })) }).prompt);
-      clean(name, workerBrief({ ...brief, docsWork: Array.from({ length: 40 }, (_, i) => ({ id: `thr_${i}`, kind: "worker", wave: 1, text: "y".repeat(200) })) }).prompt);
+      clean(name, workerBrief({ ...brief, docsWork: overflowFile }).prompt);
+      clean(name, workerBrief({ ...brief, docsWork: overflowInline }).prompt);
+      // A branch-backed replacement whose prior report has no result renders the fallback inspect command.
+      if (brief.prior && brief.branch) {
+        priorWithoutResult += 1;
+        clean(`${name} prior without result`, Object.values(workerBrief({ ...brief, prior: { ...brief.prior, result: null } })).join("\n"));
+      }
     }
+    expect(priorWithoutResult).toBeGreaterThan(0);
     clean("advisor", advisorBrief({ commands: x, title: "t", chiefThreadId: "c", mission: "m", plan: { plannerThreadId: "p", paths: ["/a"], summary: null, reportPath: null } }));
     clean("verdict", verdictPreview({ thread_id: "r", verdict: "v", verdict_path: null, summary: null, result: "r" }, x).join("\n"));
 
