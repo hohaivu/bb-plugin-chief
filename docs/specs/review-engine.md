@@ -15,7 +15,7 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 - **Docs repair**: a Spec Writer that replaces a row to fix the docs findings of a gate. See Docs Repair.
 - **Gate decision**: the state that `gateDecision` returns for a gate: start, restart, wait, fix, docsRepair, escalate or pass.
 - **Accepted gap**: a verification gap that Chief accepted before the review and passed in `acceptedGaps`.
-- **Lens**: one review area with a rules file in `src/review/lenses/`. The lenses are UX, Code Simplicity, Edge Cases and Security.
+- **Lens**: one review area with a rules file in `src/prompts/lenses/`. The lenses are UX, Code Simplicity, Edge Cases and Security.
 - **Review helper**: a plain BB child thread named `Review helper: <Lens>`. It reviews one lens for the reviewer. It has no managed row.
 - **Reviewer storage**: `$BB_THREAD_STORAGE` of the reviewer thread.
 - **Attempt folder**: `<BB data dir>/chief/<projectId>/<worker id>/review-<report number>/<attempt id>/`, Chief's data folder for the reviewed worker, on the host the reviewer runs on. The attempt id is a fresh 8-character id for each review start, so a repeat review never reads another attempt's files. The code writes `review-context.md` and the lens helper files here before the reviewer is spawned. The prompt and the lens section name the absolute paths, as that host returned them.
@@ -25,8 +25,8 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 | Entry point | File | Role |
 | --- | --- | --- |
 | `loadLenses()` | `src/review/lenses.ts` | Returns the lenses whose rules file is readable, in fixed order. |
-| `helperPrompt(reviewerPrompt, context, lens)` | `src/review/lenses.ts` | Returns the content of one helper file. |
-| `lensSection(lenses, dir, execution)` | `src/review/lenses.ts` | Returns the prompt lines under `## Review helpers`. |
+| `helperPrompt(reviewerPrompt, context, lens)` | `src/review/lenses.ts` | Returns the content of one helper file. Its header comes from `src/prompts/review/helper-header.md`. |
+| `lensSection(lenses, dir, execution)` | `src/review/lenses.ts` | Returns the prompt lines under `## Review helpers`. Its text comes from `src/prompts/review/helper-rules.md`. Code fills the lens names and the spawn commands. |
 | `modelFlags(execution)` | `src/research/managedSpawn.ts` | Returns the `--provider` and `--model` flags of a model pick. |
 | `reviewContext(input)` | `src/review/reviewStart.ts` | Returns the context text. It is a pure function. |
 | `computeImpactSlice` | `src/review/impactSlice.ts` | Returns the impact slice, the changed paths (`changed`) and the docs history (`docsHistory`). |
@@ -45,11 +45,11 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 
 This section describes the behaviour of the code at commit 6638ef5, before the review helpers. The first gate review keeps it, except for the lens helpers in Review Helpers.
 
-Code paths: `reviewerPrompt`, `reviewBrief`, `startReview`, `startBranchReview` in `src/review/reviewStart.ts`. `REVIEW_ONLY` in `src/core/roles.ts`. The `bb.settings.define` block and the `createReviewStart` call in `server.ts`. `checkReport` in `src/report/reportIntake.ts` and `reportFinding` in `server.ts`, for the finding limits only.
+Code paths: `reviewerPrompt` and `reviewBrief` in `src/review/reviewBrief.ts`; `startReview`, `startBranchReview` in `src/review/reviewStart.ts`. `REVIEW_ONLY` in `src/core/roles.ts`. The `bb.settings.define` block and the `createReviewStart` call in `server.ts`. `checkReport` in `src/report/reportIntake.ts` and `reportFinding` in `server.ts`, for the finding limits only.
 
 ### Reviewer prompt
 
-`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the reviewer rules, such as the gate rule, the docs-ownership policy and the read-in-full policy. The reviewer loads no skill.
+`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the reviewer rules, such as the gate rule, the docs-ownership policy and the read-in-full policy. The reviewer loads no skill. The rules are the text of `src/prompts/review/reviewer-rules.md`, which code fills. The per-run `## This review` part stays in code.
 
 CHANGED: the invariant prefix of `reviewerPrompt` holds the gate rule, the docs-ownership policy (the `Chief-Spec-Writer` trailer) and the read-in-full policy for `review-context.md`. The docs-ownership policy applies only when the brief has a `## Docs ownership` section. The read-in-full policy renders only when the brief names a context file. `reviewBrief` carries only the conditional Spec Writer list and the per-run context path or inline context.
 
@@ -184,7 +184,7 @@ A first gate review may spawn lens helpers. Each helper reviews one lens, and th
 
 The reviewer picks no lens for a docs-only, test-only or config-only change, or for a diff under about 50 changed lines. A picked lens has one helper, so a review has at most four helpers.
 
-Each rules file `src/review/lenses/<id>.md` has three headings: Scope, Check and Do not report. The code reads the files at review start from `dist/lenses/`, then from the source. The build copies them. A lens whose file cannot be read is not offered.
+Each rules file `src/prompts/lenses/<id>.md` has three headings: Scope, Check and Do not report. The code reads the files at review start from `dist/prompts/lenses/`, then from `src/prompts/lenses/`. The build copies the whole `src/prompts/` folder. A lens whose file cannot be read is not offered.
 
 ### Flow
 
@@ -216,7 +216,7 @@ Each rules file `src/review/lenses/<id>.md` has three headings: Scope, Check and
 
 - The code writes one file `review-helper-<id>.md` for each lens that loads. It writes the files to the attempt folder before the launch.
 - A file holds a header, the reviewer prompt byte for byte, the lens rules under `## Lens: <name>`, and the context under `## review-context.md`. The context appears only when `review-context.md` was written.
-- The header tells the helper to review only its lens. It forbids `chief_*` calls, thread spawns, file edits, commits, pushes and git commands that change the shared checkout.
+- The header, from `src/prompts/review/helper-header.md`, tells the helper to review only its lens. It forbids `chief_*` calls, thread spawns, file edits, commits, pushes and git commands that change the shared checkout.
 - The header tells the helper to skip the brief's `git fetch` and `git checkout` steps. The helper reads each target through explicit refs: `git diff <base>...<sha>`, `git show <sha>:<path>` and `git log <sha>`. Reason: the shared checkout holds one pinned head, so other targets are not in its working tree.
 - The helper ends with a fenced `json` block with `verdict`, `findings`, `result` and optional `regression`. A blocked helper ends with a `{"blocked": …}` block instead.
 - Each write uses `writeStorage` with 3 attempts. After 3 failures one Chief alert with key `review-<n>/<attempt>/review-helper-<id>:<worker>` says that the reviewer reviews the lens itself.

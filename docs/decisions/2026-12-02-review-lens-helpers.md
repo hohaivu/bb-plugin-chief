@@ -7,7 +7,7 @@ pr-agent gave no definitive result in 98 reviews from 2026-11-26 on. Most review
 ## Decision
 
 - The gate reviewer picks 0 to 4 lens helpers. A lens is one review area: UX, Code Simplicity, Edge Cases or Security.
-- Each lens rules file is plain Markdown in `src/review/lenses/`, not a SKILL.md. Reason: [Role rules live in instructions](2026-11-19-role-rules-in-instructions.md).
+- Each lens rules file is plain Markdown in `src/prompts/lenses/`, not a SKILL.md. Reason: [Role rules live in instructions](2026-11-19-role-rules-in-instructions.md).
 - A helper uses the reviewer's model pick.
 - The reviewer uses valid helper findings as given. It does not re-check them in the code.
 - pr-agent, the `reviewEngine` setting and the `prAgentDir` setting are removed.

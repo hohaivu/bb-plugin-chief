@@ -20,8 +20,8 @@ The Architect reports through `chief_report`.
 - **Stage**: one step of the Architect's brief. Stage 1 writes neutral questions. Stage 2 gathers facts from helpers. Stage 3 is the design discussion (Design) or the epic writing (epic mode).
 - **Design discussion**: the Stage 3 loop of a Design. The Architect asks the user questions in its own thread with AskUserQuestion.
 - **Epic mode**: an Architect started with `mode: "epic"`. Its stored column `architect_mode` is `epic`. Its title starts with `Epic · `.
-- **epic.md**: the epic record in the Architect's storage. It follows the template in `src/architect/epic-rules.md`.
-- **Epic rules**: the text of `src/architect/epic-rules.md`. The server reads it when the brief is built.
+- **epic.md**: the epic record in the Architect's storage. It follows the template in `src/prompts/epic-rules.md`.
+- **Epic rules**: the text of `src/prompts/epic-rules.md`. The server reads it when the brief is built.
 - **Waiting marker**: the stored flag `waiting_on_user`. It is 1 while an Architect waits for the user's answers.
 - **Approved design**: the `design.md` and the fact report of a ready Design. `chief_plan` binds them as write-once snapshots.
 - **Advisor review**: one read-only review by an advisor thread. An epic gets exactly one advisor review.
@@ -38,8 +38,8 @@ The Architect reports through `chief_report`.
 | `chief_architect` | `src/tools/architect.ts` | Registers the tool, its params and its description. |
 | `createArchitect`, `architect` | `src/architect/architect.ts` | Check the caller, check epic rules, write the research call row. |
 | `startArchitect` | `src/architect/architect.ts` | Check the model, cooldown, quota and checkout, then spawn the Architect. |
-| `architectBrief` | `src/architect/architect.ts` | Build the Architect's prompt. Epic mode appends the epic rules. |
-| `loadEpicRules` | `src/architect/architect.ts` | Read `epic-rules.md` at call time. |
+| `architectBrief` | `src/architect/architect.ts` | Build the Architect's prompt from `src/prompts/architect/contract.md`. Epic mode appends `architect/epic-mode.md` and the epic rules. |
+| `loadEpicRules` | `src/architect/architect.ts` | Read `src/prompts/epic-rules.md` at call time, through `readPrompt`. |
 | `architectNextLine` | `src/architect/architect.ts` | Give the Next line of an Architect's alert and roster row. |
 | `parseEpic` | `src/architect/epic.ts` | Parse `epic.md` into slices. Return the errors when it fails. |
 | `isEpicArchitect` | `src/architect/epic.ts` | Tell whether a row is an epic Architect. |
@@ -249,8 +249,8 @@ The epic rules set the content of the slices. They require vertical thin slices,
 
 ### Epic rules file
 
-- The epic rules live in `src/architect/epic-rules.md`. The build copies the file next to the bundle. Reason: the rules are text the owner reads and edits.
-- `loadEpicRules` reads the file at call time. It tries the copy next to the bundle first, then `src/architect/`. Reason: the bundle and a source checkout both find the file.
+- The epic rules live in `src/prompts/epic-rules.md`. The build copies the `src/prompts/` folder to `dist/prompts/`. Reason: the rules are text the owner reads and edits.
+- `loadEpicRules` reads the file at call time. It tries `dist/prompts/` first, then `src/prompts/`. Reason: the bundle and a source checkout both find the file.
 - Epic mode appends the file text to the brief, after the epic arm. Reason: the Architect needs the rules at its launch.
 - A missing file refuses epic mode. Reason: an epic without its rules would drop the template and the checks.
 

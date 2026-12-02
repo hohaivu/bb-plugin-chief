@@ -41,7 +41,7 @@ The SDK cuts instructions at 32,768 characters. The order puts the rules that mu
 
 Managed roles get this order: identity, compaction line, tool line, role rules, `chief.md`, lessons. The cut drops lessons and `chief.md` first. Reason: the role rules must always arrive.
 
-A non-Coordinator Chief gets this order: identity, tool-schema line, roster, wait, planner, research, `# Chief core rules`, `# Chief procedure`, project rules, Chief lessons. `CHIEF_PROCEDURE` in `src/core/roleRules.ts` holds the procedure. The cut drops lessons and the `chief.md` tail first. Core rules and procedure always arrive. Reason: the Chief skill reached Chief in 2 of 414 sessions.
+A non-Coordinator Chief gets this order: identity, tool-schema line, roster, wait, planner, research, `# Chief core rules`, `# Chief procedure`, project rules, Chief lessons. `chiefProcedure` in `src/core/roleRules.ts` fills the procedure from `src/prompts/chief/procedure.md`. The cut drops lessons and the `chief.md` tail first. Core rules and procedure always arrive. Reason: the Chief skill reached Chief in 2 of 414 sessions.
 
 ### Spawn metadata
 
