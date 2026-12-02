@@ -1,5 +1,7 @@
 # Sentry through a direct envelope, no SDK
 
+Superseded by [Remove the Sentry integration](2026-12-02-remove-sentry.md).
+
 ## Context
 
 Chief runs inside the bb server process. The Sentry SDK `@sentry/node` installs global handlers for uncaught errors. Those handlers would capture errors from bb core and from other plugins.

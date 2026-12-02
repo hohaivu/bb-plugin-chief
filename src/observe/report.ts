@@ -1,7 +1,7 @@
 import { clip } from "../core/text";
 import type { Ctx } from "../runtime/context";
 import { normalize, scrub } from "./scrub";
-import { ACTIVITY_KINDS, ADAPTERS, type Adapter, collectSources, configuredSecrets, type Item, type Section } from "./sources";
+import { ACTIVITY_KINDS, ADAPTERS, type Adapter, collectSources, type Item, type Section } from "./sources";
 
 export const REPORT_MAX_CHARS = 60_000;
 export const LEDGER_RETENTION_MS = 90 * 86_400_000;
@@ -9,7 +9,7 @@ const DAY_MS = 86_400_000;
 const TRIAGE = "Triage: read the report, then plan any fix as normal work (chief_plan).";
 
 interface Block { title: string; lines: string[]; cut: number }
-export interface DailyCounts { newSentry: number; patterns: number; blocked: number; stalls: number; reviewRounds: number; proposedLessons: number }
+export interface DailyCounts { patterns: number; blocked: number; stalls: number; reviewRounds: number; proposedLessons: number }
 
 const pad = (value: number) => String(value).padStart(2, "0");
 /** The server-local date, the one the 08:00 schedule runs on. */
@@ -19,24 +19,15 @@ const line = (item: Item) => `- ${item.count && item.count > 1 ? `${item.count}�
 /** The report as one markdown string, at most 60,000 characters: when over, whole items go from the end of the longest section. */
 export async function buildDailyReport(ctx: Ctx, since: number, until: number, adapters: Record<string, Adapter> = ADAPTERS): Promise<{ markdown: string; counts: DailyCounts; sections: Section[] }> {
   const sections = await collectSources(ctx, since, until, adapters);
-  const secrets = await configuredSecrets(ctx);
   const { db, store } = ctx;
   const itemsOf = (name: string) => sections.find((section) => section.name === name)?.items ?? [];
-  const failureItems = sections.flatMap((section) => section.items).filter((item) => !ACTIVITY_KINDS.has(item.kind) && item.kind !== "compaction" && item.kind !== "new" && item.kind !== "recurring");
+  const failureItems = sections.flatMap((section) => section.items).filter((item) => !ACTIVITY_KINDS.has(item.kind) && item.kind !== "compaction");
 
   const blocks: Block[] = [];
   const block = (title: string, lines: string[]) => { blocks.push({ title, lines, cut: 0 }); return lines; };
 
   block("Sources", ["| Source | Status | Items | Note |", "| --- | --- | --- | --- |",
     ...sections.map((section) => `| ${section.name} | ${section.status} | ${section.items.length} | ${(section.note ?? "").replace(/\|/g, "/")} |`)]);
-
-  const sentry = sections.find((section) => section.name === "sentry");
-  const newIssues = itemsOf("sentry").filter((item) => item.kind === "new");
-  const recurringIssues = itemsOf("sentry").filter((item) => item.kind === "recurring");
-  block("Sentry", sentry && sentry.status !== "ok" ? [`Not available: ${sentry.status}${sentry.note ? ` — ${sentry.note}` : ""}`] : [
-    `New (first seen in the window): ${newIssues.length}`, ...newIssues.map(line),
-    `Recurring (seen before the window): ${recurringIssues.length}`, ...recurringIssues.map(line),
-  ]);
 
   const countsByKind = (from: number, to: number) => new Map((db.prepare(`SELECT kind, COUNT(*) n FROM chief_events WHERE at >= ? AND at < ? GROUP BY kind`).all(from, to) as { kind: string; n: number }[]).map((row) => [row.kind, row.n]));
   const now = countsByKind(since, until), before = countsByKind(since - (until - since), since);
@@ -100,17 +91,17 @@ export async function buildDailyReport(ctx: Ctx, since: number, until: number, a
     ...blocks.flatMap((b) => [`## ${b.title}`, ...(b.lines.length ? b.lines : ["None."]), ...(b.cut ? [`…${b.cut} more cut to fit ${REPORT_MAX_CHARS} characters`] : []), ""]),
     TRIAGE,
   ].join("\n");
-  let markdown = scrub(render(), secrets);
+  let markdown = scrub(render());
   while (markdown.length > REPORT_MAX_CHARS) {
     const longest = blocks.reduce((best, current) => current.lines.join("\n").length > best.lines.join("\n").length ? current : best);
     if (!longest.lines.length) break;
     longest.lines.pop();
     longest.cut += 1;
-    markdown = scrub(render(), secrets);
+    markdown = scrub(render());
   }
   if (markdown.length > REPORT_MAX_CHARS) markdown = markdown.slice(0, REPORT_MAX_CHARS); // unreachable unless the fixed parts alone are too long
 
-  return { markdown, sections, counts: { newSentry: newIssues.length, patterns: recurring.length, blocked, stalls, reviewRounds: twice(rejectionsNow), proposedLessons: proposedCount } };
+  return { markdown, sections, counts: { patterns: recurring.length, blocked, stalls, reviewRounds: twice(rejectionsNow), proposedLessons: proposedCount } };
 }
 
 /** The 08:00 job. Never throws: a failure is logged and the next day runs again. Idempotent per date: one file path, one alert row (daily:<date>). */
@@ -129,7 +120,7 @@ export async function runDailyReport(ctx: Ctx, now = Date.now()): Promise<string
     const { markdown, counts } = await buildDailyReport(ctx, now - DAY_MS, now);
     const path = await ctx.writeStorageFile(chief.thread_id, `reports/daily-${date}.md`, markdown);
     await ctx.alertSelf(chief.thread_id, `daily:${date}`,
-      `Daily Chief report: ${path}\n${counts.newSentry} new Sentry issues, ${counts.patterns} recurring patterns, ${counts.blocked} blocked, ${counts.stalls} stalls, ${counts.reviewRounds} review rounds≥2, ${counts.proposedLessons} proposed lessons awaiting decision.\nTriage it: read the report, then plan any fix as normal work (chief_plan).`);
+      `Daily Chief report: ${path}\n${counts.patterns} recurring patterns, ${counts.blocked} blocked, ${counts.stalls} stalls, ${counts.reviewRounds} review rounds≥2, ${counts.proposedLessons} proposed lessons awaiting decision.\nTriage it: read the report, then plan any fix as normal work (chief_plan).`);
     return path;
   } catch (error) {
     bb.log.warn(`Daily report failed: ${String(error)}`);

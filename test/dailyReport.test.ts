@@ -1,24 +1,20 @@
 import { readFile } from "node:fs/promises";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { join } from "node:path";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { delegate, disposeAll, setup } from "./harness";
-import { dailyWorld, localDay, restoreEnv } from "./dailyFixture";
+import { dailyWorld, jsonl, localDay, putFile, restoreEnv } from "./dailyFixture";
 import { provideSdk } from "./sdk";
 
 provideSdk(sdkTesting);
 vi.mock("node:child_process", async () => (await import("./execMock")).childProcessMock());
-const fetchMock = vi.fn();
-beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal("fetch", fetchMock); });
-afterEach(async () => { vi.unstubAllGlobals(); restoreEnv(); await disposeAll(); });
+afterEach(async () => { restoreEnv(); await disposeAll(); });
 
 // Contracts (docs/specs/observability.md, "Daily report"): one file and one self-alert per local date, no Chief means no report,
-// the ledger keeps 90 days, one adapter's failure never touches another section, Sentry issues split into new and recurring,
+// the ledger keeps 90 days, one adapter's failure never touches another section,
 // and the report stays within 60,000 characters on whole items.
 const DAY = 86_400_000;
 type State = Awaited<ReturnType<typeof setup>>;
-const issue = (n: number, firstSeen: string, title = `Error ${n}`) => ({ shortId: `CHIEF-${n}`, title, count: "7", level: "error", firstSeen, lastSeen: new Date().toISOString(), permalink: `https://sentry.example/${n}` });
-const sentrySettings = { sentryAuthToken: "tok-secret-1", sentryOrg: "acme", sentryProject: "chief" };
-const respond = (issues: unknown[]) => fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => issues });
 const event = (state: State, id: string, at: number) => state.db.prepare(`INSERT INTO chief_events (event_id, at, kind) VALUES (?, ?, 'stall')`).run(id, at);
 const ledger = (state: State) => (state.db.prepare(`SELECT event_id FROM chief_events WHERE event_id LIKE 'old-%' OR event_id LIKE 'new-%' ORDER BY event_id`).all() as { event_id: string }[]).map((row) => row.event_id);
 
@@ -87,48 +83,28 @@ describe("daily report job", () => {
     expect(report).toMatch(/\| bbLogs \| error \| 0 \| .*host gone/);
     expect(report).toMatch(/\| pi \| error \| 0 \|/);
     expect(report).toMatch(/\| chiefEvents \| ok \|/);
-    expect(report).toMatch(/\| sentry \| skipped \|/);
   });
 });
 
-describe("daily report: Sentry", () => {
-  test("issues first seen in the window are new, older ones recurring; the read token is sent as a bearer and never printed", async () => {
-    const state = await setup();
-    await state.harness.behavior.setSettings(sentrySettings);
-    const world = await dailyWorld(state);
-    respond([issue(1, new Date().toISOString()), issue(2, new Date(Date.now() - 5 * DAY).toISOString())]);
-    const report = await readFile((await world.run()).path!, "utf8");
-    expect(report).toMatch(/New \(first seen in the window\): 1\n- error?.*CHIEF-1/s.test(report) ? /./ : /New \(first seen in the window\): 1\n.*CHIEF-1/);
-    expect(report).toMatch(/Recurring \(seen before the window\): 1\n.*CHIEF-2/);
-    const [url, init] = fetchMock.mock.calls[0]!;
-    expect(String(url)).toContain("/api/0/projects/acme/chief/issues/");
-    expect(init.headers.Authorization).toBe("Bearer tok-secret-1");
-    expect(report).not.toContain("tok-secret-1");
-  });
-
-  test("with the token, organization or project unset nothing is fetched and the section says skipped", async () => {
-    const state = await setup();
-    await state.harness.behavior.setSettings({ sentryAuthToken: "tok-secret-1" });
-    const world = await dailyWorld(state);
-    const report = await readFile((await world.run()).path!, "utf8");
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(report).toContain("Not available: skipped");
-  });
-
+describe("daily report: size", () => {
   test("a report over 60,000 characters drops whole items from its longest section and says how many", async () => {
     const state = await setup();
-    await state.harness.behavior.setSettings(sentrySettings);
     const world = await dailyWorld(state);
-    respond(Array.from({ length: 200 }, (_, n) => issue(n + 1, new Date(Date.now() - 5 * DAY).toISOString(), `Failure ${n + 1} ${"x".repeat(280)}`)));
+    // Letters, not digits, tell the lines apart: the adapter groups by normalized text.
+    const word = (n: number) => String.fromCharCode(97 + Math.floor(n / 26), 97 + (n % 26));
+    const ts = new Date(Date.now() - 3_600_000).toISOString(); // fixed, well inside the window
+    const lines = Array.from({ length: 200 }, (_, n) => `Failure${word(n)} ${"x".repeat(280)}`);
+    await putFile(join(world.dataDir, "logs", "cli-errors.jsonl"), jsonl(...lines.map((message) => ({ ts, message }))));
     const report = await readFile((await world.run()).path!, "utf8");
     expect(report.length).toBeLessThanOrEqual(60_000);
     expect(report).toMatch(/…\d+ more cut to fit 60000 characters/);
-    const items = report.split("\n").filter((line) => /^- .*CHIEF-/.test(line));
+    const items = report.split("\n").filter((line) => /^- .*Failure[a-z]{2} /.test(line));
     const cut = Number(/…(\d+) more cut/.exec(report)![1]);
-    expect(items.length).toBeGreaterThan(100);
+    expect(items.length).toBeGreaterThan(0);
+    expect(cut).toBeGreaterThan(0);
     expect(items.length + cut).toBe(200);
-    // Every kept item is a whole line (each is clipped to an excerpt on its own, never cut by the size limit).
-    for (const item of items) expect(item).toMatch(/^- 7× recurring: CHIEF-\d+ \[error\] Failure \d+ x+…?$/);
+    // Each kept item carries its whole fixture line, never one cut by the size limit.
+    for (const item of items) expect(lines.some((line) => item.includes(line))).toBe(true);
   });
 });
 

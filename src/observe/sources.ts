@@ -8,7 +8,6 @@ import { type ManagedRow } from "../types";
 import { bounded } from "../runtime/exec";
 import type { Ctx } from "../runtime/context";
 import { agyDbPath, failedStatus, readAgySteps, RECENT_STEPS } from "./agyHistory";
-import { secretsOf } from "./sentry";
 import { normalize, scrub } from "./scrub";
 
 /** Read-only evidence adapters for the daily report. Nothing here writes, renames or deletes: files are only stat-ed and streamed, SQLite is opened only through readAgySteps (-readonly, mode=ro). */
@@ -16,15 +15,13 @@ import { normalize, scrub } from "./scrub";
 export type SectionStatus = "ok" | "skipped" | "unavailable" | "error";
 export interface Item { at: number; threadId?: string; kind: string; count?: number; text: string }
 export interface Section { name: string; status: SectionStatus; note?: string; items: Item[] }
-export interface SentryIssue { title: string; count: number; level: string; firstSeen: string; lastSeen: string; permalink: string; shortId: string }
 
-/** What one adapter sees. `clean` scrubs with the configured secrets and clips to an excerpt. */
+/** What one adapter sees. `clean` scrubs and clips to an excerpt. */
 export interface Env {
   ctx: Ctx;
   since: number;
   until: number;
   threads: ManagedRow[];
-  secrets: string[];
   clean: (text: string) => string;
   providerId: (threadId: string) => Promise<string | null>;
   dataDir: () => Promise<string | null>;
@@ -305,44 +302,14 @@ const agy = providerAdapter("agy",
     return { raws: [{ at, threadId: thread.thread_id, kind: "steps", count: history.steps.length, text: `agy steps (newest ${RECENT_STEPS}, not time-filtered)`, key: "steps" }, ...excerpts(thread.thread_id, "agy_error", errors)] };
   });
 
-/** Unresolved Sentry issues for a query, or null when the token, org or project setting is unset (then nothing is fetched). */
-async function fetchIssues(ctx: Ctx, query: string): Promise<SentryIssue[] | null> {
-  const values = await ctx.settings.get();
-  const { sentryAuthToken: token, sentryOrg: org, sentryProject: project } = values;
-  if (!token || !org || !project) return null;
-  const base = (values.sentryApiUrl || "https://sentry.io").replace(/\/+$/, "");
-  const url = `${base}/api/0/projects/${encodeURIComponent(org)}/${encodeURIComponent(project)}/issues/?${new URLSearchParams({ query, sort: "date", limit: "50" })}`;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
-  if (!response.ok) throw new Error(`Sentry API HTTP ${response.status}`);
-  const issues = (await response.json()) as Record<string, unknown>[];
-  return issues.map((issue) => ({
-    title: String(issue.title ?? ""), count: Number(issue.count) || 0, level: String(issue.level ?? ""),
-    firstSeen: String(issue.firstSeen ?? ""), lastSeen: String(issue.lastSeen ?? ""), permalink: String(issue.permalink ?? ""), shortId: String(issue.shortId ?? ""),
-  }));
-}
-
-const sentry: Adapter = async (env) => {
-  const issues = await fetchIssues(env.ctx, "is:unresolved lastSeen:-24h");
-  if (!issues) return { status: "skipped", note: "the Sentry token, organization and project settings are not all set", items: [] };
-  const raws = issues.map((issue): Raw => ({
-    at: toMs(issue.lastSeen) ?? env.until, kind: (toMs(issue.firstSeen) ?? 0) >= env.since ? "new" : "recurring", count: issue.count,
-    text: `${issue.shortId} [${issue.level}] ${issue.title} ${issue.permalink}`.trim(), key: issue.shortId || issue.title,
-  }));
-  return { status: "ok", items: finish(env, raws) };
-};
-
-export const ADAPTERS: Record<string, Adapter> = { chiefEvents, bbThreads, bbLogs, claudeCode, pi, agy, sentry };
-
-/** The Sentry DSN, its public key and the read token: what no report line may hold. */
-export const configuredSecrets = async (ctx: Ctx): Promise<string[]> => secretsOf(await ctx.settings.get().catch(() => ({})));
+export const ADAPTERS: Record<string, Adapter> = { chiefEvents, bbThreads, bbLogs, claudeCode, pi, agy };
 
 /** Runs every adapter on its own: a throw (or a 2-minute overrun) makes that one section "error" and never touches the others. */
 export async function collectSources(ctx: Ctx, since: number, until: number, adapters: Record<string, Adapter> = ADAPTERS): Promise<Section[]> {
-  const secrets = await configuredSecrets(ctx);
-  const clean = (text: string) => clip(scrub(text, secrets), EXCERPT_CHARS);
+  const clean = (text: string) => clip(scrub(text), EXCERPT_CHARS);
   const identities = new Map<string, Promise<string | null>>();
   const env: Env = {
-    ctx, since, until, secrets, clean,
+    ctx, since, until, clean,
     threads: ctx.store.all().filter((row) => row.updated_at >= since),
     providerId: (threadId) => {
       if (!identities.has(threadId)) {

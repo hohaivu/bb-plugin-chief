@@ -1,6 +1,6 @@
 # Observability
 
-Observability gives Chief one local ledger for failures, review outcomes and nudges. It can also mirror the failure and review events to Sentry as scrubbed metadata. With no DSN configured, Chief makes no network call and the ledger still records.
+Observability gives Chief one local ledger for failures, review outcomes and nudges. Chief makes no network call for observability.
 
 Observability also keeps durable completion evidence and writes a daily report of failures. Reviewers and advisors can propose lessons. Only a lesson that Chief accepts reaches a prompt.
 
@@ -13,12 +13,7 @@ Observability also keeps durable completion evidence and writes a daily report o
 | Completion snapshot | The row in `chief_completions` and the artifact `completion.diff`. Chief writes both when a worker completes. |
 | Lesson | A rule in `chief_lessons`. Its status is `proposed`, `accepted` or `retired`. |
 | Event | One row with a `kind`, the thread, role and project tags, and an optional short `detail`. |
-| DSN | The Sentry project address, from the setting `sentryDsn`. It holds a public key, a host and a project id. |
-| Envelope | The body of one Sentry POST: a header line, an item line and the event. |
-| Scrub | Replacing each secret in a text with a marker. |
-| Fingerprint | The value Sentry uses to group events into one issue. |
-| Receipt | The `event_id` of a ledger row. A send happens only when this row exists. |
-| Throttle | The rule that one fingerprint sends at most one event in 10 minutes. |
+| Scrub | Replacing each credential-shaped pattern in a text with `[redacted]`. |
 
 ## Baseline: failure records and stats (behaviour at base 277e57f)
 
@@ -64,31 +59,31 @@ Reason for step 5: every tick before the send enters this block again. The prima
 
 ### Ownership and entry points
 
-- `createObserve` in `src/observe/events.ts` owns the ledger. It returns `event`, `toolError` and `warn`, and sits on the context as `ctx.observe`.
+- `createObserve` in `src/observe/events.ts` owns the ledger. It returns only `observe`, with `event(kind, row, detail?)`, and sits on the context as `ctx.observe`. It does not wrap or replace `ctx.bb`.
 - `event(kind, row, detail?)` inserts one row. Callers hand it the thread row for the role, project and plan tags.
 - Every detection point calls `event` next to the code it already has. The point does not change its alert text, its alert key or its `chief_failure_events` row.
 
 ### Kinds and detection points
 
-| Kind | Detection point | Sent to Sentry |
-| --- | --- | --- |
-| `tool_error` | `registerChiefTool` in `src/tools/register.ts` | Yes, except for a failed `chief_report` |
-| `stall`, `hard_stall` | `recordFailure`, when its insert adds a row | Yes |
-| `provider_transient` | `recordFailure` for `provider`, when its insert adds a row | Yes |
-| `thread_failed` | The failed branch, when the alert key `error:<cycle>` is new | Yes |
-| `blocked` | A blocked report in `src/report/reportIntake.ts` | Yes |
-| `request_changes` | A reviewer verdict in `reportIntake.ts`, one row per covered worker | Yes |
-| `plan_review_changes` | An advisor `request_changes` on a plan in `reportIntake.ts` | Yes |
-| `review_skipped`, `override` | `markComplete` in `src/runtime/completion.ts` | Yes |
-| `stopped` | `stopThread` in `completion.ts` | Yes |
-| `specs_skipped` | The waive branch of `src/tools/skipSpecs.ts` | Yes |
-| `nudge` | `chief_continue` in `src/runtime/delegation.ts`, after the send succeeds | No: local only |
+| Kind | Detection point |
+| --- | --- |
+| `tool_error` | `registerChiefTool` in `src/tools/register.ts` |
+| `stall`, `hard_stall` | `recordFailure`, when its insert adds a row |
+| `provider_transient` | `recordFailure` for `provider`, when its insert adds a row |
+| `thread_failed` | The failed branch, when the alert key `error:<cycle>` is new |
+| `blocked` | A blocked report in `src/report/reportIntake.ts` |
+| `request_changes` | A reviewer verdict in `reportIntake.ts`, one row per covered worker |
+| `plan_review_changes` | An advisor `request_changes` on a plan in `reportIntake.ts` |
+| `review_skipped`, `override` | `markComplete` in `src/runtime/completion.ts` |
+| `stopped` | `stopThread` in `completion.ts` |
+| `specs_skipped` | The waive branch of `src/tools/skipSpecs.ts` |
+| `nudge` | `chief_continue` in `src/runtime/delegation.ts`, after the send succeeds |
 
 ### Columns
 
 `chief_events` has these columns: `id`, `event_id`, `at`, `project_id`, `thread_id`, `role`, `plan_thread_id`, `plan_wave`, `kind` and `detail`.
 
-- `event_id` is a random 32-character hex id. It is unique. It is also the Sentry event id and the receipt.
+- `event_id` is a random 32-character hex id. It is unique.
 - `detail` is the scrubbed text, at most 300 characters.
 - A `request_changes` row has no detail. The daily report counts these rows for each thread.
 - A `nudge` row has the detail `chars=N`. N is the length of the instruction.
@@ -100,74 +95,23 @@ Reason for step 5: every tick before the send enters this block again. The prima
 - A transient failure gives one `provider_transient` row for each thread and cycle.
 - Events from the report path run inside the report transaction. A rollback of the report removes their rows.
   Reason: the ledger never shows an event for a report that Chief did not accept.
-- A failed `chief_report` call records its `tool_error` in the ledger only. The error is never sent to Sentry.
-  Reason: the failed call rolled back its report, and a rolled-back report sends nothing on any later macrotask.
+- A failed `chief_report` call records its `tool_error` row. The row survives the report's rollback.
 - The migration is append only. No earlier entry of `MIGRATIONS` changes.
 - A reviewer `approve` writes no `request_changes` row.
 
-## Sentry mirror
-
-### Settings
-
-| Setting | Meaning |
-| --- | --- |
-| `sentryDsn` | Secret. The project DSN. |
-| `sentryAuthToken` | Secret. A Sentry read token with `event:read` and `project:read`. |
-| `sentryOrg`, `sentryProject` | Text, default empty. |
-| `sentryApiUrl` | Default `https://sentry.io`. |
-
-Secret settings have no default. The code handles an undefined value. The plugin stores a secret setting in a file that only its owner reads. The secret never reaches the database or the frontend.
-
-### Send flow
-
-1. `event` inserts the row inside the caller's transaction.
-2. For a kind that is not local only, `event` schedules a send on the next macrotask (`setImmediate`).
-3. The scheduled task looks up the row by `event_id`. When the row is absent, the task stops.
-4. `send` in `src/observe/sentry.ts` scrubs the message, builds the envelope and posts it. The post does not wait for the response.
-
-### Contracts
-
-- `send` makes no `fetch` call when the DSN is unset, empty or invalid. The ledger row is still inserted.
-  Reason: Sentry is optional.
-- An invalid DSN gives one warning through the original `bb.log.warn`.
-- A ledgered event reaches Sentry only after its row is committed. The receipt check on the next macrotask enforces this.
-  Reason: a transaction ends before the next macrotask. A random `event_id` cannot match a later row after a rollback, unlike a rolled-back integer id.
-- The first step of `send` is `scrub(message, secrets)`. Every outbound field comes from this scrubbed text or from scrubbed tag values. This includes the fingerprint.
-  Reason: a fingerprint built from raw text would leak a secret.
-- The fingerprint is `[kind, normalize(scrubbed message)]`. `normalize` runs only on text that is already scrubbed.
-- Sentry receives only the kind, the role, ids, the tool name and a scrubbed message of at most 300 characters. A tag value has at most 200 characters.
-- The event has exactly these keys: `event_id`, `timestamp`, `level`, `platform`, `logger`, `release`, `message`, `tags` and `fingerprint`.
-- The code never passes tool parameters, results, summaries, briefs or plan bodies to the ledger or to Sentry.
-- The throttle allows one send for each fingerprint in 10 minutes. The map lives in memory, so a plugin reload resets it.
-- A failed send, a timeout of 10 seconds or a response that is not 2xx never throws. It warns through the original warn at most once in 10 minutes.
-  Reason: the original warn does not feed Sentry, so a failed send cannot recurse.
-- The level is `error` for `tool_error`, `stall`, `hard_stall`, `provider_transient` and `thread_failed`. The level is `warning` for `request_changes`, `plan_review_changes`, `review_skipped`, `specs_skipped`, `override` and `stopped`.
-- The tags are `kind`, and `role`, `thread_id`, `project_id`, `plan_thread_id` and `plan_wave` when present. A `tool_error` also has the tag `tool`.
-
 ### Scrub
 
-- `scrub` replaces each non-empty configured secret literal with `[secret]`.
-- `scrub` replaces these patterns with `[redacted]`: URL user information, `sk-` keys, GitHub tokens, Slack tokens, AWS access key ids, `Bearer` values, JWTs, and a key such as `token`, `secret`, `password`, `api_key`, `authorization` or `dsn` followed by `:` or `=` and a value. The key stays.
+- `scrub(text)` takes no secrets list. It replaces these patterns with `[redacted]`: URL user information, `sk-` keys, GitHub tokens, Slack tokens, AWS access key ids, `Bearer` values, JWTs, and a key such as `token`, `secret`, `password`, `api_key`, `authorization` or `dsn` followed by `:` or `=` and a value. The key stays.
 - `scrub` is idempotent. A 40-character commit SHA and a `thr_` id stay readable.
 - `normalize` replaces `thr_` ids with `<id>`, `wfr_` ids with `<run>`, hex runs of 7 or more characters with `<sha>`, and digit runs with `<n>`.
 
-### Plugin warnings
-
-- A warning from the plugin through `ctx.bb.log.warn` also goes to Sentry as the kind `plugin_warn`, through `ctx.observe.warn`.
-- The ledger does not record a plugin warning. The throttle applies to it.
-- `ctx.observe.warn` takes no warning text. Sentry receives the fixed code `plugin_warn` as the message and as the fingerprint. The event has no tags that come from the warning.
-  Reason: warning text can hold code, prompts, scripts, arguments or stderr, with or without a command marker. `scrub` removes secrets, not code.
-- All plugin warnings share this fingerprint. The 10-minute throttle sends at most one of them in each window.
-- The full warning text stays in the local log.
-- The Sentry module uses the original warn. A failed send never feeds itself.
-
 ### Failed tool calls
 
-- `registerChiefTool` wraps every `chief_*` tool. On a throw, the wrapper calls `ctx.observe.toolError(tool, threadId, projectId, error)` and then rethrows the identical error object.
+- `registerChiefTool` wraps every `chief_*` tool. On a throw, the wrapper calls `ctx.observe.event("tool_error", row, "<tool>: <first line>")` and then rethrows the identical error object.
   Reason: the observer must never replace the error of the tool.
-- A throw inside `toolError` is caught and dropped. A success returns the inner result unchanged.
+- A throw inside `event` is caught and dropped. A success returns the inner result unchanged.
 - A Coordinator refusal (`COORDINATOR_REFUSED`) still throws before the tool reads its input. The wrapper records the refusal as a `tool_error`.
-- `toolError` records `<tool>: <first line of the message>` as the detail. It never reads parameters or results.
+- The detail is `<tool>: <first line>`. The wrapper never reads parameters or results.
 
 ## Completion evidence
 
@@ -239,11 +183,9 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 | `claudeCode` | `${CLAUDE_CONFIG_DIR ?? ~/.claude}/projects/<dir>/<providerThreadId>.jsonl` | Error tool results, compactions and token totals. |
 | `pi` | `<dataDir>/pi-bridge-sessions/<providerThreadId>.jsonl` | Tool results with `isError`, and token totals. |
 | `agy` | `~/.gemini/antigravity-acp/conversations/<providerThreadId>.db`, through the agy reader. | Step counts, error counts and excerpts. |
-| `sentry` | `GET <sentryApiUrl>/api/0/projects/<org>/<project>/issues/?query=is:unresolved lastSeen:-24h&sort=date&limit=50`, with the Bearer token. | Issues of kind `new` when `firstSeen >= since`, else `recurring`. |
 
 - The provider thread id comes from the newest `thread/identity` event (`data.providerThreadId`) of the thread.
 - The threads in scope are the `store.all()` rows with `updated_at >= since`.
-- `sentry` is `skipped` and makes no `fetch` when the token, the org or the project is unset.
 - A missing provider file gives the note "not on this machine" for that thread.
   Reason: the plugin reads provider files on the plugin server only. Other hosts show this note.
 
@@ -284,7 +226,6 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 | Section | Content |
 | --- | --- |
 | Sources | A table of name, status, item count and note for each adapter. |
-| Sentry | New and recurring issues, or the reason that Sentry is not available. |
 | Scorecard | The counts for each ledger kind in the last 24 hours and the 24 hours before. The review count is the number of `request_changes` rows of each thread. |
 | Completion evidence | The completions in the window whose `diff_state` is not `ok`, with their notes. |
 | Recurring patterns | Patterns that occur 2 or more times. The top 15. |
@@ -294,12 +235,12 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 | Triage | A last line that tells Chief to plan any fix as normal work (`chief_plan`). |
 
 - The report has at most 60,000 characters. When it is longer, the builder cuts whole items from the end of the longest section.
-- The builder scrubs the whole report.
+- The builder scrubs the whole report with pattern scrubbing only.
 - The run first deletes the `chief_events` rows older than 90 days. Reason: the ledger stays bounded. The delete runs even when no Chief exists.
 - With no active Chief for the setting `chiefProject`, the run logs one info line. It writes no file and no outbox row.
 - Otherwise the run writes `reports/daily-<date>.md` in the storage of that Chief. It then sends one alert with the key `daily:<date>`.
 - A second run on the same date gives the same path and no second outbox row.
-- The alert text has the path, then the counts of new Sentry issues, recurring patterns, blocked workers, stalls and threads with 2 or more `request_changes` rows. It ends with the triage line.
+- The alert text has the path, then the counts of recurring patterns, blocked workers, stalls and threads with 2 or more `request_changes` rows. It ends with the triage line.
 - The daily alert adds the count of proposed lessons that wait for a decision.
 - The run never throws. A failure logs a warning, and the next day runs again.
 - `alertSelf` in `src/runtime/alerts.ts` sends the alert. When the source of an alert equals its target, `deliverAlert` sends it without `senderThreadId`. When they differ, the alert still carries `senderThreadId = source_thread_id`.
@@ -355,6 +296,6 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 
 ## Related decisions
 
-- [Sentry through a direct envelope, no SDK](../decisions/2026-11-13-sentry-envelope-no-sdk.md)
+- [Remove the Sentry integration](../decisions/2026-12-02-remove-sentry.md)
 - [One gated lesson store](../decisions/2026-11-13-lesson-lifecycle-gate.md)
 - [Remove the retro judge](../decisions/2026-11-26-remove-retro-judge.md)
