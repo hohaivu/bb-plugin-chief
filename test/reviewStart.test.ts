@@ -8,7 +8,7 @@ import { deferred, disposals, headOf, pr, SHA_A, SHA_B, world, type Options } fr
 import { nativeLines } from "./harness";
 import { helperPrompt, loadLenses } from "../src/review/lenses";
 import { modelFlags } from "../src/research/managedSpawn";
-import type { PinnedHead } from "../src/review/reviewStart";
+import type { PinnedHead } from "../src/review/reviewBrief";
 import type { PlanWave } from "../src/plan/waveSchedule";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";

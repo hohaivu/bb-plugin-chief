@@ -6,7 +6,7 @@ import { type PluginAgentConfigurationContext } from "@get-bb/plugin-sdk";
 import plugin from "../server";
 import { MIGRATIONS } from "../src/db/migrations";
 import { managedSkills } from "../src/core/roles";
-import { reviewBrief } from "../src/review/reviewStart";
+import { reviewBrief } from "../src/review/reviewBrief";
 import { sdk } from "./sdk";
 import { execFileMock } from "./execMock";
 export { execFileMock };

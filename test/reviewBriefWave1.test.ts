@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type ReviewBriefInput } from "../src/review/reviewStart";
+import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type ReviewBriefInput } from "../src/review/reviewBrief";
 import { checkPlan } from "../src/report/reportIntake";
 import { wave } from "./harness";
 
