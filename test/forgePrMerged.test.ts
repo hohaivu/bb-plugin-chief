@@ -103,7 +103,7 @@ describe("prMerged", () => {
 });
 
 describe("dash-prefixed references never reach a forge CLI", () => {
-  test.each(["-x", "--repo=a/b", "#-x", "# --help"])("%s: no readiness or merged lookup runs a CLI", async (ref) => {
+  test.each(["-x", "--repo=a/b", "#-x", "# --help", "- https://github.com/acme/shop/pull/12", "-https://gitlab.com/a/b/-/merge_requests/3"])("%s: no readiness or merged lookup runs a CLI", async (ref) => {
     forges({ gh: { state: "MERGED", headRefOid: SHA }, glab: { state: "merged", sha: SHA } });
     expect(await markPrReady(ref, null)).toMatchObject({ ready: false });
     expect(await markBranchReady(ref, "/repo")).toMatchObject({ ready: false });

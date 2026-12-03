@@ -183,6 +183,9 @@ export type Forge = "github" | "gitlab";
  * PR/MR URL. An explicit URL also names its forge, so callers don't need to
  * re-derive it from a repo checkout that may not even be the right one. */
 export function parsePullRequestRef(input: string): { target: string; repo: string | null; forge: Forge | null } {
+  const dash = () => new Error(`pull request reference ${input} starts with "-" and would be read as a forge CLI option`);
+  // Raw check first: the URL patterns are unanchored, so "- https://…/pull/1" would otherwise parse.
+  if (input.trim().startsWith("-")) throw dash();
   const githubUrl = input.match(/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/);
   if (githubUrl) return { target: githubUrl[3], repo: `${githubUrl[1]}/${githubUrl[2]}`, forge: "github" };
   const gitlabUrl = input.match(/\/([^/\s]+)\/([^/\s]+)\/-\/merge_requests\/(\d+)/);
@@ -191,7 +194,7 @@ export function parsePullRequestRef(input: string): { target: string; repo: stri
   if (shortRef) return { target: shortRef[2], repo: shortRef[1], forge: null };
   const target = input.replace(/^#/, "");
   // Checked after normalization: "#-x" would otherwise reach the forge CLI as an option.
-  if (target.trim().startsWith("-")) throw new Error(`pull request reference ${input} starts with "-" and would be read as a forge CLI option`);
+  if (target.trim().startsWith("-")) throw dash();
   return { target, repo: null, forge: null };
 }
 
