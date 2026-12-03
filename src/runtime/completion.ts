@@ -81,14 +81,11 @@ export function createCompletion(ctx: Ctx) {
     let reviewSkipped: string | null = null;
     let docsNote: string | null = null;
     const reads = completionReads();
-    // An implementation-lane Spec Writer never counts as done work: its worker follows, unless its replaces: chain reaches a gate target
-    // whose gate passed (a hand-off worker would have no gate). A side-lane writer completes like a worker.
+    // An implementation-lane Spec Writer never counts as done work: its worker follows, unless its owning gate (the first gate its replaces:
+    // chain reaches, never an older one) passed (a hand-off worker would have no gate). A side-lane writer completes like a worker.
     const implWriter = row.role === "worker" && isWriter(row.kind) && !sideLane(row);
-    const writerPassed = implWriter && ledger.taskChain(threadId).some((id) => {
-      const target = store.get(id);
-      const gated = target && ctx.gateOf(target);
-      return gated?.decision.kind === "pass" && gated.gate.targets.some((t) => t.threadId === id);
-    });
+    const owner = implWriter ? ledger.taskChain(threadId).find((id) => store.gateFor(id)) : undefined;
+    const writerPassed = !!owner && ctx.gateOf(store.get(owner)!)?.decision.kind === "pass";
     if (implWriter && !writerPassed) {
       // On a gate the hand-off worker would be refused (the target holds the branch): name the gate's own next call.
       const gated = ctx.gateOf(row);

@@ -204,6 +204,35 @@ describe("a chat fix after a closed gate", () => {
     expect(await world.refusal(world.complete(chat))).toContain(`waiting on spec-writer ${repair.threadId}`);
   });
 
+  test("a blocked second docs repair of a newer gate cannot complete on the older passed gate; its own gate passes only on its ready repair", async () => {
+    const world = await gateWorld();
+    const { worker, chat } = await chatFix(world);
+    const closed = world.gate().gate_key;
+    await world.call("chief_review", { workerThreadId: chat });
+    world.setIdle(world.gate().reviewer_thread_id);
+    await world.verdict(world.gate().reviewer_thread_id, "request_changes", { findings: [DOCS, CODE] });
+    const fix = await world.delegateTo(renderedDelegation(await world.refusal(world.complete(chat))));
+    await world.ready(fix.threadId);
+    const first = await world.delegateTo(renderedDelegation(await world.refusal(world.complete(chat))));
+    await world.ready(first.threadId);
+    const advisory = await world.open(chat);
+    await world.verdict(advisory.threadId, "request_changes", { findings: [DOCS] });
+    world.setIdle(advisory.threadId);
+    const second = await world.delegateTo(renderedDelegation(await world.refusal(world.complete(chat))));
+    await world.block(second.threadId);
+    world.setIdle(second.threadId);
+    expect(world.row(worker.threadId).state).toBe("complete");
+    expect(world.gate().gate_key).not.toBe(closed);
+    expect(await world.refusal(world.complete(second.threadId))).toContain("has not passed");
+    expect(world.row(second.threadId).state).not.toBe("complete");
+    expect(await world.refusal(world.complete(chat))).toContain("has not passed");
+    await world.ready(second.threadId);
+    await world.complete(chat);
+    await world.complete(second.threadId);
+    expect(world.row(chat).state).toBe("complete");
+    expect(world.row(second.threadId).state).toBe("complete");
+  });
+
   test("a second chief_review while the reviewer runs starts no second reviewer", async () => {
     const world = await gateWorld();
     const { chat } = await chatFix(world);
