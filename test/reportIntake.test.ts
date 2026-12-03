@@ -548,8 +548,19 @@ describe("review_lenses event and finding source", () => {
   });
 
   test("a failure later in the same report batch rolls back the review_lenses row and the report", async () => {
-    const { w, accepted, lenses } = await run("reviewer", { ...APPROVE, result: LINES }, { enqueueVerdictComments: () => { throw new Error("comment queue down"); } });
+    // Inside the open transaction the row is already visible: an event written after commit, or before the batch, fails this test.
+    let seenInBatch: unknown;
+    const w = world({
+      enqueueVerdictComments: () => {
+        seenInBatch = { open: w.db.inTransaction, rows: w.db.prepare(`SELECT thread_id FROM chief_events WHERE kind = 'review_lenses'`).all() };
+        throw new Error("comment queue down");
+      },
+    });
+    w.seedReviewer();
+    const accepted = await w.intake.report("r1", { ...APPROVE, result: LINES }, "proj").catch((error: Error) => error.message);
+    const lenses = w.db.prepare(`SELECT thread_id FROM chief_events WHERE kind = 'review_lenses'`).all();
     expect(accepted).toContain("comment queue down");
+    expect(seenInBatch).toEqual({ open: true, rows: [{ thread_id: "r1" }] });
     expect(lenses).toEqual([]);
     expect(w.count("reviewer_verdicts")).toBe(0);
     expect(w.rowOf("r1").report_seq).toBe(0);
