@@ -287,15 +287,17 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
     if (!waves.length || worker.plan_wave == null) return [worker];
     const keep = (latest: Row | undefined) => latest && !isDesignWave(latest) && (latest.thread_id === worker.thread_id || latest.state !== "complete") ? [latest] : [];
     const implementation = waves.flatMap((_, index) => keep(latestWorker(worker.plan_thread_id!, index + 1)));
-    // The first row becomes the pinned gate's repair target (repairTarget). Only the horizontal shape leads with the integrate worker (its head carries its parent block's
-    // code): two or more heads stacked on one wave and exactly one wave continuing a stacked block. Any other plan keeps wave order.
+    // The first row becomes the pinned gate's repair target (repairTarget). Only the horizontal shape leads with its integrate chain's tip worker (its head carries
+    // its parent block's code): two or more heads stacked on one wave and every continuation of a stacked block on one chain. The lead is the highest continuation
+    // with a row, so a Simplify pass worker that replaced the integrate worker leads. Any other plan keeps wave order.
     const stackedOn = heads(waves).flatMap((head) => waves[head - 1]?.stackOn ?? []);
     const continuations = waves.flatMap((_, index) => {
       const [head] = chainOf(waves, index + 1);
       return head !== index + 1 && waves[head! - 1]?.stackOn !== undefined ? [index + 1] : [];
     });
-    const horizontal = stackedOn.some((target, index) => stackedOn.indexOf(target) !== index) && continuations.length === 1;
-    const owner = horizontal ? implementation.find((row) => row.plan_wave === continuations[0]) : undefined;
+    const horizontal = stackedOn.some((target, index) => stackedOn.indexOf(target) !== index) && continuations.length > 0
+      && new Set(continuations.map((n) => chainOf(waves, n)[0])).size === 1;
+    const owner = horizontal ? [...continuations].reverse().map((n) => implementation.find((row) => row.plan_wave === n)).find(Boolean) : undefined;
     return [
       ...(owner ? [owner, ...implementation.filter((row) => row !== owner)] : implementation),
       ...waves.flatMap((_, index) => keep(latestSideWriter(worker.plan_thread_id!, index + 1))),

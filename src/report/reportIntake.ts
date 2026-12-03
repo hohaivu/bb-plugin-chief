@@ -1,3 +1,4 @@
+import { simplifyWave } from "../plan/simplifyWave";
 import { isEpicArchitect, parseEpic } from "../architect/epic";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
@@ -488,7 +489,10 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
       if ("errors" in parsed) throw new Error(`chief_report was not saved: epic.md does not parse; fix it and report ready again:\n${parsed.errors.map((line) => `- ${line}`).join("\n")}`);
     }
     // checkReport proved the shape: a wave array here is {body, dependsOn?, design?, spec?, feature?, reshape?}[], with bodies not yet trimmed if JSON-decoded.
-    const waveList = Array.isArray(plan) ? (plan as WaveInput[]).map((wave) => ({ ...wave, body: wave.body.trim() })) : undefined;
+    const waveList: WaveInput[] | undefined = Array.isArray(plan) ? (plan as WaveInput[]).map((wave) => ({ ...wave, body: wave.body.trim() })) : undefined;
+    // checkPlan has capped the planner's waves at MAX_WAVES; the Simplify pass may be wave MAX_WAVES + 1.
+    const extra = waveList && simplifyWave(waveList.map((wave) => ({ ...wave, contracts: contractsOf(wave.body) })), row.branch ? `origin/${row.branch}` : "origin/HEAD");
+    if (extra) waveList!.push(extra);
     const planInput: string | WaveInput[] | undefined = waveList ?? (plan as string | undefined);
     const verdict = params.state === "ready" ? params.verdict ?? null : null;
     const plannerReady = row.role === "planner" && params.state === "ready";
