@@ -231,7 +231,7 @@ describe("Chief backend", () => {
       const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
       await state.harness.behavior.callAgentTool("chief_report", {
         state: "ready", result: "Two waves.",
-        plan: [{ body: PLAN_FIXTURE }, { body: wave(2) }],
+        plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }],
       }, { threadId: planner.threadId, projectId: "proj_1" });
       await approvePlan(state, chief.threadId, planner.threadId);
       const path1 = planFile(state, planner.threadId, 1);
@@ -260,7 +260,7 @@ describe("Chief backend", () => {
       const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
       await state.harness.behavior.callAgentTool("chief_report", {
         state: "ready", result: "Two independent waves.",
-        plan: [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [] }],
+        plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [] }],
       }, { threadId: planner.threadId, projectId: "proj_1" });
       await approvePlan(state, chief.threadId, planner.threadId);
       const delegateWave = async (n: number) => JSON.parse((await state.harness.behavior.runCli([

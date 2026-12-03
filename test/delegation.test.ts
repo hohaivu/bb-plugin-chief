@@ -300,11 +300,11 @@ describe("Chief backend", () => {
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
-      state: "ready", result: "One wave.", plan: [{ tier: "senior", body: PLAN_FIXTURE }],
+      state: "ready", result: "One wave.", plan: [{ tier: "senior", dependsOn: [], body: PLAN_FIXTURE }],
     } as any, { threadId: planner.threadId, projectId: "proj_1" });
     const row = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as any;
     expect(JSON.parse(row.plan_waves)).toEqual([
-      { path: planFile(state, planner.threadId, 1), contracts: "- Totals stay non-negative", feature: false, reshape: false, title: "Plan" },
+      { path: planFile(state, planner.threadId, 1), contracts: "- Totals stay non-negative", dependsOn: [], feature: false, reshape: false, title: "Plan" },
     ]);
   });
 
@@ -329,7 +329,7 @@ describe("Chief backend", () => {
     await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
-      state: "ready", result: "Eight waves.", plan: [{ body: PLAN_FIXTURE }, ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({ body: wave(n) }))],
+      state: "ready", result: "Eight waves.", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({ body: wave(n), dependsOn: [n - 1] }))],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     await approvePlan(state, chief.threadId, planner.threadId);
     const delegateWave = (n: number) => state.harness.behavior.callAgentTool("chief_delegate", { title: `Wave ${n} work`, mission: "Do it", planThreadId: planner.threadId, wave: n }, opts);
@@ -412,9 +412,9 @@ describe("Chief backend", () => {
       state: "ready",
       result: "Three waves: schema, migration, then delegation.",
       plan: [
-        { body: PLAN_FIXTURE },
-        { body: wave(2, "Migrate the data.") },
-        { body: wave(3, "Wire up delegation.") },
+        { body: PLAN_FIXTURE, dependsOn: [] },
+        { body: wave(2, "Migrate the data."), dependsOn: [1] },
+        { body: wave(3, "Wire up delegation."), dependsOn: [2] },
       ],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     await approvePlan(state, chief.threadId, planner.threadId);
@@ -485,10 +485,10 @@ describe("Chief backend", () => {
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
       state: "ready", result: "Two parallel chains.",
-      plan: [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [] }, { body: wave(3), dependsOn: [1] }],
+      plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [] }, { body: wave(3), dependsOn: [1] }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     const row = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
-    expect(JSON.parse(row.plan_waves).map((w: any) => w.dependsOn)).toEqual([undefined, [], [1], [3]]);
+    expect(JSON.parse(row.plan_waves).map((w: any) => w.dependsOn)).toEqual([[], [], [1], [3]]);
     // Three implementation waves need their one advisor review before any is delegated; its approval releases the heads.
     await approvePlan(state, chief.threadId, planner.threadId);
     const alert = state.sent.at(-1).input[0].text as string;
@@ -496,11 +496,11 @@ describe("Chief backend", () => {
   });
 
   test.each([
-    ["forward", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [3] }, { body: wave(3) }], /earlier wave/],
-    ["self", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [2] }], /earlier wave/],
-    ["on wave 1", [{ body: PLAN_FIXTURE, dependsOn: [1] }, { body: wave(2) }], /wave 1 depends on nothing/],
-    ["two items", [{ body: PLAN_FIXTURE }, { body: wave(2) }, { body: wave(3), dependsOn: [1, 2] }], /./],
-    ["a fork", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [1] }], /both build on wave 1/],
+    ["forward", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [3] }, { body: wave(3), dependsOn: [2] }], /earlier wave/],
+    ["self", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [2] }], /earlier wave/],
+    ["on wave 1", [{ body: PLAN_FIXTURE, dependsOn: [1] }, { body: wave(2), dependsOn: [1] }], /wave 1 depends on nothing/],
+    ["two items", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [1, 2] }], /./],
+    ["a fork", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [1] }], /both build on wave 1/],
   ])("rejects dependsOn that is %s before writing or sending anything", async (_label, plan, error) => {
     const state = await setup();
     const chief = await start(state);
@@ -529,14 +529,14 @@ describe("Chief backend", () => {
   };
 
   test.each([
-    ["zero", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [], stackOn: 0 }], /plan wave 2 stackOn is 0, not an earlier wave/],
-    ["negative", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [], stackOn: -1 }], /plan wave 2 stackOn is -1, not an earlier wave/],
-    ["not an integer", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [], stackOn: 1.5 }], /arguments are invalid: plan/],
-    ["its own wave", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [], stackOn: 2 }], /plan wave 2 stackOn is 2, not an earlier wave/],
-    ["a later wave", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [], stackOn: 3 }, { body: wave(3), dependsOn: [] }], /plan wave 2 stackOn is 3, not an earlier wave/],
-    ["on wave 1", [{ body: PLAN_FIXTURE, stackOn: 1 }], /plan wave 1 stackOn is 1.*wave 1 stacks on nothing/],
-    ["on a wave that is not a chain head", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [] }, { body: wave(3), dependsOn: [2], stackOn: 1 }], /plan wave 3 stackOn is 1, but wave 3 is not a chain head/],
-    ["a design wave", [{ body: PLAN_FIXTURE, design: true }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [], stackOn: 1 }], /plan wave 3 stackOn is 1, design wave 1/],
+    ["zero", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [], stackOn: 0 }], /plan wave 2 stackOn is 0, not an earlier wave/],
+    ["negative", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [], stackOn: -1 }], /plan wave 2 stackOn is -1, not an earlier wave/],
+    ["not an integer", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [], stackOn: 1.5 }], /arguments are invalid: plan/],
+    ["its own wave", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [], stackOn: 2 }], /plan wave 2 stackOn is 2, not an earlier wave/],
+    ["a later wave", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [], stackOn: 3 }, { body: wave(3), dependsOn: [] }], /plan wave 2 stackOn is 3, not an earlier wave/],
+    ["on wave 1", [{ body: PLAN_FIXTURE, dependsOn: [], stackOn: 1 }], /plan wave 1 stackOn is 1.*wave 1 stacks on nothing/],
+    ["on a wave that is not a chain head", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [] }, { body: wave(3), dependsOn: [2], stackOn: 1 }], /plan wave 3 stackOn is 1, but wave 3 is not a chain head/],
+    ["a design wave", [{ body: PLAN_FIXTURE, dependsOn: [], design: true }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [], stackOn: 1 }], /plan wave 3 stackOn is 1, design wave 1/],
   ])("rejects stackOn that is %s before writing or sending anything", async (_label, plan, error) => {
     const { state, planner } = await stackedPlanner();
     const sentBefore = state.sent.length;
@@ -551,7 +551,7 @@ describe("Chief backend", () => {
     const { state, planner } = await stackedPlanner();
     await state.harness.behavior.callAgentTool("chief_report", {
       state: "ready", result: "A stacked chain.",
-      plan: [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [], stackOn: 1 }],
+      plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [], stackOn: 1 }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     const row = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
     expect(JSON.parse(row.plan_waves).map((w: any) => w.stackOn)).toEqual([undefined, 1, undefined]);
@@ -565,7 +565,7 @@ describe("Chief backend", () => {
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
       state: "ready", result: "Two independent waves.",
-      plan: [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [] }],
+      plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [] }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     await approvePlan(state, chief.threadId, planner.threadId);
     const path2 = planFile(state, planner.threadId, 2);
@@ -615,7 +615,7 @@ describe("Chief backend", () => {
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
       state: "ready", result: "Two independent waves.",
-      plan: [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [] }],
+      plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [] }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     await approvePlan(state, chief.threadId, planner.threadId);
     const delegate = async (args: string[]) => JSON.parse((await state.harness.behavior.runCli([
@@ -633,9 +633,10 @@ describe("Chief backend", () => {
   });
 
   test.each([
-    ["legacy", [{ body: PLAN_FIXTURE }, { body: wave(2) }]],
-    ["explicit dependsOn", [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [1] }]],
-  ])("a single-chain %s plan holds the one whole-plan review while wave 1 is still active", async (_label, plan) => {
+    ["legacy", true],
+    ["explicit dependsOn", false],
+  ])("a single-chain %s plan holds the one whole-plan review while wave 1 is still active", async (_label, legacy) => {
+    const plan = [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }];
     const state = await setup();
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
@@ -643,6 +644,12 @@ describe("Chief backend", () => {
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "Two waves.", plan }, { threadId: planner.threadId, projectId: "proj_1" });
     await approvePlan(state, chief.threadId, planner.threadId);
+    if (legacy) {
+      // Intake now refuses a missing dependsOn; a plan stored before that rule has none, so strip it from the stored row.
+      const row = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
+      const waves = (JSON.parse(row.plan_waves) as Record<string, unknown>[]).map(({ dependsOn: _drop, ...rest }) => rest);
+      state.db.prepare(`UPDATE managed_threads SET plan_waves=? WHERE thread_id=?`).run(JSON.stringify(waves), planner.threadId);
+    }
     // Rows of a plan written before chains shared a branch: wave 2 is stacked on wave 1's own branch, wave 1 still active.
     await legacyWave(state, chief.threadId, planner.threadId, 1, "feature/a");
     const w2 = await legacyWave(state, chief.threadId, planner.threadId, 2, "feature/b");
@@ -664,9 +671,9 @@ describe("Chief backend", () => {
       state: "ready",
       result: "Three waves: schema, migration, then delegation.",
       plan: [
-        { body: PLAN_FIXTURE },
-        { body: wave(2, "Migrate the data.") },
-        { body: wave(3, "Wire up delegation.") },
+        { body: PLAN_FIXTURE, dependsOn: [] },
+        { body: wave(2, "Migrate the data."), dependsOn: [1] },
+        { body: wave(3, "Wire up delegation."), dependsOn: [2] },
       ],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     await approvePlan(state, chief.threadId, planner.threadId);
@@ -824,7 +831,7 @@ describe("Chief backend", () => {
   describe("read-only roles started on a branch", () => {
     const BRANCH = "feature/pr-head";
     const BRANCH_ENV = { type: "host", hostId: expect.any(String), workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: BRANCH } } };
-    const twoWaves = () => [{ body: PLAN_FIXTURE }, { body: wave(2) }];
+    const twoWaves = () => [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }];
     const lastPlanner = async (state: Awaited<ReturnType<typeof setup>>) => (await status(state)).threads.filter((row) => row.role === "planner").at(-1)!;
     /** A Chief and a plan with two implementation waves, started on `branch` when given; ready, so it owes its one review. */
     async function branchPlan(branch?: string) {

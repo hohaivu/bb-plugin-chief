@@ -133,7 +133,7 @@ describe("Chief backend", () => {
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
-      state: "ready", result: "Plan written", plan: [{ body: PLAN_FIXTURE }],
+      state: "ready", result: "Plan written", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     const sentAfterPlan = state.sent.length;
     await state.harness.behavior.emitThreadEvent("thread.idle", {

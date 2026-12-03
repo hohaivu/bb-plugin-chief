@@ -111,7 +111,7 @@ describe("event ledger: one row at each detection point", () => {
   test("an advisor's request_changes on a plan writes plan_review_changes tagged with the advisor", async () => {
     const state = await setup();
     const chief = await start(state);
-    const planner = await plan(state, chief.threadId, [{ body: PLAN_FIXTURE }, { body: wave(2) }]);
+    const planner = await plan(state, chief.threadId, [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }]);
     await tool(state, "chief_consult", { planThreadId: planner.threadId, title: "Plan", mission: "Review this plan before delegation" }, chief.threadId);
     const advisor = (await status(state)).threads.filter((row) => row.role === "advisor").at(-1)!;
     await report(state, advisor.threadId, { state: "ready", result: "Wave 2 is missing a contract.", verdict: "request_changes" });

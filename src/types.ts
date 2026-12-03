@@ -105,7 +105,8 @@ export const findingsParam = z.union([z.string().trim(), z.array(reportFinding)]
 export const waveShape = z.object({
   body: z.string().trim(),
   dependsOn: z.array(z.number().int()).optional().describe(
-    "At most one: 1-based earlier wave built on. [] = independent, own branch and PR on the default base; [k] = builds on wave k, continues its branch; omitted = previous wave (wave 1: none).",
+    // Optional in zod on purpose: checkPlan names the wave in its error; the generic validator error cannot.
+    "Required on every wave: [] = independent chain head, own branch and PR on the default base; [k] = builds on the one earlier wave k and continues its branch. At most one entry.",
   ),
   stackOn: z.number().int().optional().describe(
     "Chain heads only (dependsOn: []): 1-based earlier implementation wave k on another chain; this chain's branch and PR stack on that chain's branch, and it starts once wave k is ready.",

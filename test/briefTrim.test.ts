@@ -101,7 +101,7 @@ describe("chief_delegate: a spec wave with a 5,000-character contract list", () 
   // Regression: a contract clip on the worker, or the plan's Spec Writer getting the contracts that belong to the worker.
   test("the worker gets a plan-file pointer, not the list, and the Spec Writer no contracts", async () => {
     const state = await setup();
-    await fullChain(state, [{ body: long, spec: true }]);
+    await fullChain(state, [{ body: long, dependsOn: [], spec: true }]);
     const [worker, writer] = state.spawned.filter((entry: any) => entry.pluginMetadata?.role === "worker").map((entry: any) => entry.prompt as string);
     expect(worker).not.toContain("W1 item");
     expect(section(worker!, "Contracts to verify")).toMatch(/plan-1\.md/);

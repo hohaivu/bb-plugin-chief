@@ -34,7 +34,7 @@ const askForApproval = (designer: string) => `chief_owner_approval (workerThread
 
 describe("an approved design wave", () => {
   test("with a successor: Pending and the approval reply name the same delegate route, and admission accepts it", async () => {
-    const { state, chief, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, design: true }, { body: wave(2), dependsOn: [1] }]);
+    const { state, chief, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, dependsOn: [], design: true }, { body: wave(2), dependsOn: [1] }]);
     const route = `chief_delegate (planThreadId: ${planner.threadId}, wave: 2, replaces: ${designer})`;
     expect(await pending()).toContain(askForApproval(designer));
 
@@ -51,7 +51,7 @@ describe("an approved design wave", () => {
   });
 
   test("the successor call is hidden while the wave is unapproved: before approval and after a new designer report", async () => {
-    const { state, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, design: true }, { body: wave(2), dependsOn: [1] }]);
+    const { state, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, dependsOn: [], design: true }, { body: wave(2), dependsOn: [1] }]);
     const successor = `chief_delegate (planThreadId: ${planner.threadId}, wave: 2`;
     const unapproved = await pending();
     expect(unapproved).toContain(askForApproval(designer));
@@ -71,7 +71,7 @@ describe("an approved design wave", () => {
   });
 
   test("an idle designer whose earlier report is still ready: reply and Pending name the same route, and following it delegates the successor", async () => {
-    const { state, chief, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, design: true }, { body: wave(2), dependsOn: [1] }]);
+    const { state, chief, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, dependsOn: [], design: true }, { body: wave(2), dependsOn: [1] }]);
     await idleWithoutReport(state, designer);
     expect(await pending()).toContain(askForApproval(designer));
 
@@ -87,7 +87,7 @@ describe("an approved design wave", () => {
   });
 
   test("a busy or finished designer gets no route in Pending, approved or not", async () => {
-    const { state, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, design: true }, { body: wave(2), dependsOn: [1] }]);
+    const { state, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, dependsOn: [], design: true }, { body: wave(2), dependsOn: [1] }]);
     const own = `replaces: ${designer}`;
     await approve();
     await state.harness.behavior.emitThreadEvent("thread.active", { thread: { ...state.live.get(designer)!, status: "active" } });
@@ -100,7 +100,7 @@ describe("an approved design wave", () => {
 // Plan intake refuses a design-only chain tip, so a tip is seeded the way a legacy persisted plan holds one: wave 2 re-headed onto its own chain.
 describe("an approved design chain tip", () => {
   test("the approval reply and Pending name the same chief_complete call, and it completes the designer", async () => {
-    const { state, chief, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, design: true }, { body: wave(2), dependsOn: [1] }]);
+    const { state, chief, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, dependsOn: [], design: true }, { body: wave(2), dependsOn: [1] }]);
     const waves = JSON.parse(planWaves(state, planner.threadId));
     waves[1].dependsOn = [];
     state.db.prepare(`UPDATE managed_threads SET plan_waves=? WHERE thread_id=?`).run(JSON.stringify(waves), planner.threadId);
@@ -118,7 +118,7 @@ describe("an approved design chain tip", () => {
     expect(rowOf(state, designer).state).toBe("complete");
   });
   test("an idle designer on a chain tip: reply and Pending name the same chief_complete call, and it completes the designer", async () => {
-    const { state, chief, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, design: true }, { body: wave(2), dependsOn: [1] }]);
+    const { state, chief, planner, designer, pending, approve } = await approvedDesigner([{ body: PLAN_FIXTURE, dependsOn: [], design: true }, { body: wave(2), dependsOn: [1] }]);
     const waves = JSON.parse(planWaves(state, planner.threadId));
     waves[1].dependsOn = [];
     state.db.prepare(`UPDATE managed_threads SET plan_waves=? WHERE thread_id=?`).run(JSON.stringify(waves), planner.threadId);

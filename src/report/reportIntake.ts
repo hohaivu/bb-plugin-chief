@@ -185,7 +185,7 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & {
     if (row.role !== "planner") errors.push(`plan is only for a planner's ready report (role is ${row.role}); remove it.`);
     else errors.push(...checkPlan(plan));
   } else if (row.role === "planner" && ready) {
-    errors.push("plan is missing; a planner's ready report requires the full plan body, as a string or an array of {body, dependsOn?, design?}.");
+    errors.push("plan is missing; a planner's ready report requires the full plan body, as a string or an array of {body, dependsOn, design?}.");
   }
   return errors;
 }
@@ -196,7 +196,7 @@ export function checkPlan(plan: string | unknown[]): string[] {
   const errors: string[] = [];
   const num = (n: number) => n.toLocaleString("en-US");
   const kind = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "an array" : typeof value === "object" ? "an object" : `a ${typeof value}`;
-  if (Array.isArray(plan) && !plan.length) return [`plan is an empty array; pass a string or an array of {body, dependsOn?, design?} with 1 to ${MAX_WAVES} waves.`];
+  if (Array.isArray(plan) && !plan.length) return [`plan is an empty array; pass a string or an array of {body, dependsOn, design?} with 1 to ${MAX_WAVES} waves.`];
   const multi = typeof plan !== "string";
   const items: unknown[] = multi ? plan : [{ body: plan }];
   if (items.length > MAX_WAVES) errors.push(`plan has ${items.length} waves; max ${MAX_WAVES}. Merge waves.`);
@@ -209,7 +209,7 @@ export function checkPlan(plan: string | unknown[]): string[] {
   items.forEach((item, index) => {
     const n = index + 1;
     if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      errors.push(`plan wave ${n} is ${kind(item)}, not an object; use {body, dependsOn?, design?}.`);
+      errors.push(`plan wave ${n} is ${kind(item)}, not an object; use {body, dependsOn, design?}.`);
       bodies.push(undefined); maybeParents.push("any"); parents.push(undefined); designs.push(false);
       return;
     }
@@ -244,7 +244,12 @@ export function checkPlan(plan: string | unknown[]): string[] {
     }
     const deps = wave.dependsOn;
     const bad = (what: string, fix: string) => errors.push(`plan wave ${n} dependsOn is ${JSON.stringify(deps)}, ${what}; ${fix}`);
-    if (deps === undefined) { maybeParents.push(n > 1 ? [n - 1] : []); parents.push(n > 1 ? n - 1 : null); return; }
+    if (deps === undefined) {
+      if (multi) errors.push(`plan wave ${n} dependsOn is missing; every wave states it: [] for an independent chain head (its own branch and PR), or [k] for the one earlier wave it builds on.${n === 1 ? " Wave 1: use []." : ""}`);
+      // A string plan is one head; a missing array-plan link blocks the follow-on checks like an invalid one.
+      if (multi) { maybeParents.push("any"); parents.push(undefined); } else { maybeParents.push([]); parents.push(null); }
+      return;
+    }
     if (!Array.isArray(deps)) {
       bad(`${kind(deps)}, not an array`, "use [] or [k] with k the 1-based earlier wave.");
       maybeParents.push("any"); parents.push(undefined);
@@ -263,7 +268,7 @@ export function checkPlan(plan: string | unknown[]): string[] {
   // The heading must be in some wave, so it is demanded whenever no readable body has it, even if another body is unreadable.
   if (!bodies.some((body) => body !== undefined && /^[ \t]*#{1,6}[ \t]+what we(?:'re|’re| are) not doing/im.test(body))) {
     errors.push(`plan lacks a "## What we're NOT doing" Markdown heading (any level, not bold text) in some wave; add one.${typeof plan === "string" && plan.startsWith("[")
-      ? " If you meant to send several waves, pass plan as an actual array of {body}, not a JSON string." : ""}`);
+      ? " If you meant to send several waves, pass plan as an actual array of {body, dependsOn}, not a JSON string: dependsOn [] for a chain head, [k] for a wave that continues wave k." : ""}`);
   }
   bodies.forEach((body, index) => {
     if (body !== undefined && !contractsOf(body)) errors.push(`plan wave ${index + 1} lacks a "## Contracts to verify" Markdown heading listing the invariants its worker must keep and its reviewer will check (a heading, not bold text); add one.`);
@@ -488,7 +493,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
       const parsed = text?.trim() ? parseEpic(text) : { errors: ["epic.md is missing or empty."] };
       if ("errors" in parsed) throw new Error(`chief_report was not saved: epic.md does not parse; fix it and report ready again:\n${parsed.errors.map((line) => `- ${line}`).join("\n")}`);
     }
-    // checkReport proved the shape: a wave array here is {body, dependsOn?, design?, spec?, feature?, reshape?}[], with bodies not yet trimmed if JSON-decoded.
+    // checkReport proved the shape: a wave array here is {body, dependsOn, design?, spec?, feature?, reshape?}[], with bodies not yet trimmed if JSON-decoded.
     // Project onto the validated planner fields: a JSON-decoded wave may carry unknown keys (e.g. `absent`) the graph would obey; `contracts` always comes from the body.
     const waveList: WaveInput[] | undefined = Array.isArray(plan)
       ? (plan as WaveInput[]).map(({ body, dependsOn, stackOn, design, spec, feature, reshape }) => Object.fromEntries(Object.entries({ body: body.trim(), dependsOn, stackOn, design, spec, feature, reshape }).filter(([, value]) => value !== undefined)) as WaveInput)

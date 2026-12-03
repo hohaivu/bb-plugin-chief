@@ -487,8 +487,8 @@ export async function planTwoWaves(state: Awaited<ReturnType<typeof setup>>, chi
     state: "ready",
     result: "Two waves: schema, then its API.",
     plan: [
-      { body: PLAN_FIXTURE },
-      { body: wave(2) },
+      { body: PLAN_FIXTURE, dependsOn: [] },
+      { body: wave(2), dependsOn: [1] },
     ],
   }, { threadId: planner.threadId, projectId: state.live.get(chiefThreadId)!.projectId });
   return {

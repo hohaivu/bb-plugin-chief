@@ -249,7 +249,7 @@ describe("a bound plan's pull request body and revision", () => {
   async function boundPlanner(state: State, chief: string, id: string) {
     await plan(state, chief, { architectThreadId: id });
     const planner = (await threadsOf(state, "planner")).at(-1)!.threadId;
-    await report(state, planner, { state: "ready", result: "One wave.", plan: [{ body: PLAN_BODY }] });
+    await report(state, planner, { state: "ready", result: "One wave.", plan: [{ body: PLAN_BODY, dependsOn: [] }] });
     return planner;
   }
 
@@ -267,7 +267,7 @@ describe("a bound plan's pull request body and revision", () => {
 
     await plan(state, chief, { undesignedReason: "tiny" });
     const plain = (await threadsOf(state, "planner")).at(-1)!.threadId;
-    await report(state, plain, { state: "ready", result: "One wave.", plan: [{ body: PLAN_BODY }] });
+    await report(state, plain, { state: "ready", result: "One wave.", plan: [{ body: PLAN_BODY, dependsOn: [] }] });
     const plainScript = await tool(state, "chief_forge_init", { title: "Tiny fix", planThreadId: plain, wave: 1 }, chief) as string;
     expect(plainScript).toContain("DESIGN_MARKER=''");
     expect(plainScript).not.toContain("<details><summary>Design");
@@ -302,7 +302,7 @@ describe("a bound plan's pull request body and revision", () => {
   async function reviewedPlanner(state: State, chief: string, id: string) {
     await plan(state, chief, { architectThreadId: id });
     const planner = (await threadsOf(state, "planner")).at(-1)!.threadId;
-    await report(state, planner, { state: "ready", result: "One wave.", plan: [{ body: PLAN_BODY }], complex: true });
+    await report(state, planner, { state: "ready", result: "One wave.", plan: [{ body: PLAN_BODY, dependsOn: [] }], complex: true });
     await tool(state, "chief_consult", { planThreadId: planner, title: "Plan", mission: "Review this plan" }, chief);
     const advisor = (await threadsOf(state, "advisor")).at(-1)!.threadId;
     await report(state, advisor, { state: "ready", result: "Change it.", verdict: "request_changes" });

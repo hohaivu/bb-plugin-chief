@@ -41,7 +41,7 @@ describe("planner review status", () => {
 
     const second = (await planners(state)).at(-1)!;
     expect(second.threadId).not.toBe(first.threadId);
-    await report(state, second.threadId, { state: "ready", result: "Revised.", plan: [{ body: PLAN_FIXTURE }] });
+    await report(state, second.threadId, { state: "ready", result: "Revised.", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }] });
     expect(rowOf(state, original.threadId).state).toBe("complete");
 
     const after = state.spawned.length;
@@ -58,7 +58,7 @@ describe("planner review status", () => {
 
     const waves = rowOf(state, original.threadId).plan_waves;
     const launched = state.spawned.length;
-    await expect(report(state, original.threadId, { state: "ready", result: "Again.", plan: [{ body: wave(1) }] })).rejects.toThrow();
+    await expect(report(state, original.threadId, { state: "ready", result: "Again.", plan: [{ body: wave(1), dependsOn: [] }] })).rejects.toThrow();
     expect(rowOf(state, original.threadId).plan_waves).toBe(waves);
     expect(state.spawned.length).toBe(launched);
   });
@@ -98,7 +98,7 @@ describe("planner review status", () => {
     // A valid plan that differs from the stored one: only the idle-advisor guard can refuse it, and the same report lands once the advisor is archived.
     const stored = () => readFileSync(planFile(state, original.threadId, 1), "utf8");
     const before = stored();
-    const replacement = [{ body: `${PLAN_FIXTURE}\n- y` }];
+    const replacement = [{ body: `${PLAN_FIXTURE}\n- y`, dependsOn: [] }];
     await expect(report(state, original.threadId, { state: "ready", result: "Again.", plan: replacement })).rejects.toThrow(advisor.threadId);
     expect(stored()).toBe(before);
 

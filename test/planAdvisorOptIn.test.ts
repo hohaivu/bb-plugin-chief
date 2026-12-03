@@ -13,7 +13,7 @@ afterEach(disposeAll);
 // while that advisor is in flight. A stopped advisor or a legacy `required` row blocks nothing. Approve -> delegate; request_changes -> chief_plan (revises).
 // Everything runs the real tools; only the host's thread spawn is made to fail where a launch failure is the contract.
 
-const twoWaves = () => [{ body: PLAN_FIXTURE }, { body: wave(2) }];
+const twoWaves = () => [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }];
 const consult = (state: State, chiefThreadId: string, planThreadId: string) =>
   tool(state, "chief_consult", { planThreadId, title: "Plan", mission: "Review this plan before delegation" }, chiefThreadId);
 const advisors = async (state: State) => (await status(state)).threads.filter((row: { role: string }) => row.role === "advisor");

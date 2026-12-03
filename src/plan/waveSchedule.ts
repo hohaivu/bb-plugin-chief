@@ -14,7 +14,7 @@ export function waveTitle(body: string): string | undefined {
 }
 export type WaveLink = { dependsOn?: number[]; absent?: boolean };
 
-/** Wave n's parent (1-based): its dependsOn, else the previous wave; null for a chain head. */
+/** Wave n's parent (1-based): its dependsOn; null for a chain head. The previous-wave default only serves plans stored before intake required dependsOn. */
 export function parentOf(waves: WaveLink[], n: number): number | null {
   const dependsOn = waves[n - 1]?.dependsOn;
   return dependsOn ? dependsOn[0] ?? null : n > 1 ? n - 1 : null;
