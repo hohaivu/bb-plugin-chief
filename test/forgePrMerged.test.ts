@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { execFileMock } from "./execMock";
-import { prMerged } from "../src/forge/forge";
+import { markBranchReady, markPrReady, prMerged } from "../src/forge/forge";
 
 vi.mock("node:child_process", async () => (await import("./execMock")).childProcessMock());
 
@@ -99,5 +99,21 @@ describe("prMerged", () => {
     stopped.abort();
     expect(await prMerged("#12", "/repo", stopped.signal)).toBeNull();
     expect(execFileMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("dash-prefixed references never reach a forge CLI", () => {
+  test.each(["-x", "--repo=a/b", "#-x", "# --help", "- https://github.com/acme/shop/pull/12", "-https://gitlab.com/a/b/-/merge_requests/3"])("%s: no readiness or merged lookup runs a CLI", async (ref) => {
+    forges({ gh: { state: "MERGED", headRefOid: SHA }, glab: { state: "merged", sha: SHA } });
+    expect(await markPrReady(ref, null)).toMatchObject({ ready: false });
+    expect(await markBranchReady(ref, "/repo")).toMatchObject({ ready: false });
+    expect(await prMerged(ref, null)).toBeNull();
+    expect(execFileMock).not.toHaveBeenCalled();
+  });
+
+  test("numeric, #number, short and URL references still reach the CLI", async () => {
+    forges({ gh: { state: "MERGED", headRefOid: SHA } });
+    for (const ref of ["12", "#12", "acme/shop#12", "https://github.com/acme/shop/pull/12"]) await prMerged(ref, null);
+    expect(calls("gh").map((args) => args[2])).toEqual(["12", "12", "12", "12"]);
   });
 });

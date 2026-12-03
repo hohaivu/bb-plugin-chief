@@ -565,6 +565,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         findings: row.role === "reviewer" && findingList ? JSON.stringify(findingList) : null,
         waitingOnUser: params.waitingOnUser ? 1 : 0, now,
       });
+      if (!reserved) throw new Error(`Managed thread ${threadId} is already finished and can no longer report.`);
       // An epic Architect asks for its one advisor round; a decided or running round is never reset.
       if (params.epicReview) store.requestEpicReview(threadId);
       if (row.role === "advisor" && (params.state === "ready" || params.state === "blocked")) {

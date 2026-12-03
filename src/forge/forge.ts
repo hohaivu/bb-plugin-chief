@@ -183,13 +183,19 @@ export type Forge = "github" | "gitlab";
  * PR/MR URL. An explicit URL also names its forge, so callers don't need to
  * re-derive it from a repo checkout that may not even be the right one. */
 export function parsePullRequestRef(input: string): { target: string; repo: string | null; forge: Forge | null } {
+  const dash = () => new Error(`pull request reference ${input} starts with "-" and would be read as a forge CLI option`);
+  // Raw check first: the URL patterns are unanchored, so "- https://…/pull/1" would otherwise parse.
+  if (input.trim().startsWith("-")) throw dash();
   const githubUrl = input.match(/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/);
   if (githubUrl) return { target: githubUrl[3], repo: `${githubUrl[1]}/${githubUrl[2]}`, forge: "github" };
   const gitlabUrl = input.match(/\/([^/\s]+)\/([^/\s]+)\/-\/merge_requests\/(\d+)/);
   if (gitlabUrl) return { target: gitlabUrl[3], repo: `${gitlabUrl[1]}/${gitlabUrl[2]}`, forge: "gitlab" };
   const shortRef = input.match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
   if (shortRef) return { target: shortRef[2], repo: shortRef[1], forge: null };
-  return { target: input.replace(/^#/, ""), repo: null, forge: null };
+  const target = input.replace(/^#/, "");
+  // Checked after normalization: "#-x" would otherwise reach the forge CLI as an option.
+  if (target.trim().startsWith("-")) throw dash();
+  return { target, repo: null, forge: null };
 }
 
 /** The checkout's origin URL, or empty when it has none or git fails. */
@@ -271,7 +277,7 @@ export async function markPrReady(pullRequest: string, cwd: string | null): Prom
 /** Best-effort: flips the draft pull request of a branch to ready. A branch name a forge CLI would read as a pull request
  * reference (a bare number, #number, owner/repo#number or a URL) is refused rather than risk flipping another pull request. */
 export async function markBranchReady(branch: string, cwd: string): Promise<{ ready: boolean; error?: string }> {
-  if (/^\d+$/.test(branch) || parsePullRequestRef(branch).target !== branch) return { ready: false, error: `branch ${branch} reads as a pull request reference; record the pull request URL to flip it` };
+  if (/^\d+$/.test(branch) || branch.trim().startsWith("-") || branch.startsWith("#") || parsePullRequestRef(branch).target !== branch) return { ready: false, error: `branch ${branch} reads as a pull request reference; record the pull request URL to flip it` };
   return markPrReady(branch, cwd);
 }
 

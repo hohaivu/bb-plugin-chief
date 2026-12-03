@@ -10,7 +10,8 @@ export const modelSelectionSchema = z.object({
 });
 export type ModelSelection = z.infer<typeof modelSelectionSchema>;
 
-export const terminal = (state: string) => ["complete", "archived", "deleted"].includes(state);
+export const TERMINAL_STATES = ["complete", "archived", "deleted"] as const;
+export const terminal = (state: string) => (TERMINAL_STATES as readonly string[]).includes(state);
 
 /** A reviewer's structured judgement. Chief routes on this field instead of
  * parsing a ship-or-fix opinion out of the report prose. */

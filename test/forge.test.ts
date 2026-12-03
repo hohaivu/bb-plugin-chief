@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { forgeInitScript } from "../src/forge/forge";
+import { forgeInitScript, parsePullRequestRef } from "../src/forge/forge";
 
 describe("forgeInitScript", () => {
   test("slugs a title into a task branch", () => {
@@ -107,5 +107,12 @@ esac
     expect(result.calledWith("pr view")).toEqual([]);
     expect(result.calledWith("pr edit")).toEqual([]);
     expect(result.design).toBe("");
+  });
+});
+
+describe("parsePullRequestRef", () => {
+  test("refuses a reference a forge CLI would read as an option", () => {
+    expect(() => parsePullRequestRef("--repo=other/repo")).toThrow();
+    expect(parsePullRequestRef("#12").target).toBe("12");
   });
 });

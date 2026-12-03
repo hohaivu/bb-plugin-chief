@@ -47,6 +47,19 @@ describe("daily report job", () => {
     expect(outcome.alerts).toHaveLength(withChief ? 1 : 0);
   });
 
+  test("the prune drops delivered alerts and posted comments past 90 days, never undelivered or unposted ones", async () => {
+    const state = await setup();
+    const old = Date.now() - 91 * DAY;
+    const alert = state.db.prepare(`INSERT INTO alert_outbox (dedupe_key, target_thread_id, source_thread_id, message, delivered_at, created_at) VALUES (?, 't', 's', 'm', ?, ?)`);
+    alert.run("old-delivered", old, old); alert.run("new-delivered", Date.now(), old); alert.run("old-pending", null, old);
+    const comment = state.db.prepare(`INSERT INTO forge_comments (dedupe_key, project_id, thread_id, target, body, posted_at, created_at) VALUES (?, 'p', 't', '1', 'b', ?, ?)`);
+    comment.run("old-posted", old, old); comment.run("new-posted", Date.now(), old); comment.run("old-unposted", null, old);
+    await state.harness.behavior.runSchedule("daily-report");
+    const keys = (table: string) => (state.db.prepare(`SELECT dedupe_key FROM ${table} WHERE dedupe_key LIKE 'old-%' OR dedupe_key LIKE 'new-%' ORDER BY dedupe_key`).all() as { dedupe_key: string }[]).map((row) => row.dedupe_key);
+    expect(keys("alert_outbox")).toEqual(["new-delivered", "old-pending"]);
+    expect(keys("forge_comments")).toEqual(["new-posted", "old-unposted"]);
+  });
+
   test("the scorecard counts request_changes per thread from old rows (round=N) and new rows (no detail) alike", async () => {
     const state = await setup();
     const world = await dailyWorld(state);

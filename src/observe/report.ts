@@ -110,6 +110,9 @@ export async function runDailyReport(ctx: Ctx, now = Date.now()): Promise<string
   try {
     // bounded ledger: nothing older than 90 days is kept, with or without a Chief to report to
     db.prepare(`DELETE FROM chief_events WHERE at < ?`).run(now - LEDGER_RETENTION_MS);
+    // only delivered alerts and posted comments: an undelivered or unposted row is still owed
+    db.prepare(`DELETE FROM alert_outbox WHERE delivered_at IS NOT NULL AND delivered_at < ?`).run(now - LEDGER_RETENTION_MS);
+    db.prepare(`DELETE FROM forge_comments WHERE posted_at IS NOT NULL AND posted_at < ?`).run(now - LEDGER_RETENTION_MS);
     const project = (await ctx.settings.get()).chiefProject;
     const chief = project ? ctx.chiefForProject(project) : null;
     if (!chief) {
