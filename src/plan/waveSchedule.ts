@@ -37,7 +37,7 @@ export function tips(waves: WaveLink[]): number[] {
   return waves.flatMap((wave, index) => !wave.absent && successorOf(waves, index + 1) === null ? [index + 1] : []);
 }
 /** The Simplify pass wave intake appends to a plan with 2+ implementation waves, on the highest-numbered chain tip; null otherwise. */
-export function simplifyWave(waves: (WaveLink & Pick<PlanWave, "design" | "contracts">)[], base: string): { body: string; dependsOn: number[]; feature: false; reshape: false } | null {
+export function simplifyWave(waves: (WaveLink & Pick<PlanWave, "design" | "contracts">)[], base: string): { body: string; contracts: string; dependsOn: number[]; feature: false; reshape: false } | null {
   if (waves.filter((wave) => wave.design !== true).length < 2) return null;
   const tip = Math.max(...tips(waves));
   // An artboard contract does not apply to a code pass. Copied level-1/2 headings drop to level 3 so they cannot end this wave's level-2 contract section;
@@ -47,7 +47,10 @@ export function simplifyWave(waves: (WaveLink & Pick<PlanWave, "design" | "contr
     return fence ? line : line.replace(/^([ \t]*)#{1,2}(?=[ \t])/, "$1###");
   }).join("\n"); };
   const contracts = chainOf(waves, tip).map((n) => waves[n - 1]!).filter((wave) => wave.design !== true && wave.contracts).map((wave) => demote(wave.contracts!)).join("\n");
-  return { body: prompt("roles/simplify-wave.md", { base, contracts }), dependsOn: [tip], feature: false, reshape: false };
+  const body = prompt("roles/simplify-wave.md", { base, contracts });
+  // Its stored contracts are everything under the template's one contracts heading, its last section; a section scan would stop at a fenced literal heading.
+  const heading = "\n## Contracts to verify\n";
+  return { body, contracts: body.slice(body.indexOf(heading) + heading.length).trim(), dependsOn: [tip], feature: false, reshape: false };
 }
 /** Every chain's head: the waves with no parent. */
 export function heads(waves: WaveLink[]): number[] {

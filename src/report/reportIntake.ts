@@ -48,7 +48,8 @@ export interface ReportIntakeAdapters {
 
 export { LESSON_MAX, MAX_CARRIED_FAILS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
 
-type WaveInput = { body: string; dependsOn?: number[]; stackOn?: number; design?: boolean; spec?: boolean; feature?: boolean; reshape?: boolean };
+/** contracts: set only on intake's Simplify pass, whose fenced literals the legacy section scan would cut. */
+type WaveInput = { body: string; contracts?: string; dependsOn?: number[]; stackOn?: number; design?: boolean; spec?: boolean; feature?: boolean; reshape?: boolean };
 
 /** Allowed finding `source` values. */
 const SOURCES: string[] = ["reviewer", ...LENSES.map((lens) => lens.id)];
@@ -65,15 +66,8 @@ export function sectionOf(body: string, name: string): string | undefined {
   if (!heading) return undefined;
   const start = heading.index + heading[0].length;
   const skip = /^\r?\n/.exec(body.slice(start))?.[0].length ?? 0;
-  // A heading inside a fenced code block is literal content and never ends the section.
-  const end = new RegExp(`^[ \\t]*(?:#{1,${heading[1]!.length}}[ \\t]|\`\`\`|~~~)`, "gm");
-  const rest = body.slice(start + skip);
-  let fence = false;
-  for (let match = end.exec(rest); match; match = end.exec(rest)) {
-    if (/[`~]$/.test(match[0])) fence = !fence;
-    else if (!fence) return rest.slice(0, match.index);
-  }
-  return rest;
+  const end = new RegExp(`^[ \\t]*#{1,${heading[1]!.length}}[ \\t]`, "m").exec(body.slice(start + skip));
+  return body.slice(start + skip, end ? start + skip + end.index : undefined);
 }
 
 /** A wave body's `Contracts to verify` section, trimmed. */
@@ -514,7 +508,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     try {
     const planWaves = plannerReady && planInput ? await writePlan(threadId, row.project_id, planInput) : null;
     const scheduledWaves = planWaves && planInput
-      ? planWaves.map((wave, index) => ({ ...wave, contracts: contractsOf(typeof planInput === "string" ? planInput : planInput[index]!.body)!,
+      ? planWaves.map((wave, index) => ({ ...wave, contracts: (typeof planInput === "string" ? undefined : planInput[index]!.contracts) ?? contractsOf(typeof planInput === "string" ? planInput : planInput[index]!.body)!,
         title: waveTitle(typeof planInput === "string" ? planInput : planInput[index]!.body),
         ...(typeof planInput !== "string" && planInput[index]!.dependsOn ? { dependsOn: planInput[index]!.dependsOn } : {}),
         ...(typeof planInput !== "string" && planInput[index]!.stackOn !== undefined ? { stackOn: planInput[index]!.stackOn } : {}),
