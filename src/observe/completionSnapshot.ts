@@ -1,25 +1,26 @@
 import { type ManagedRow } from "../types";
 import { clip } from "../core/text";
 import { forgeEnv, prHead } from "../forge/forge";
-import { gitWithin } from "../review/impactSlice";
+import { fetchRange, gitWithin } from "../review/impactSlice";
 import { bounded, execFileAsync } from "../runtime/exec";
 import type { Ctx } from "../runtime/context";
 
 export const MAX_DIFF_CHARS = 500_000;
 const DEADLINE_MS = 30_000;
 
-/** One completion's forge and origin reads, shared by its docs/ check and its snapshot: each pull request head and each fetch of the same refs runs once. */
+/** One completion's forge and origin reads, shared by its docs/ check and its snapshot: each pull request head and each fetch of the same refs runs once.
+ * Only successes are shared: a null head or a failed fetch is dropped, so the next reader tries again within its own deadline. */
 export function completionReads() {
   const heads = new Map<string, ReturnType<typeof prHead>>();
   const fetches = new Map<string, Promise<string>>();
   return {
     prHead(url: string, cwd: string) {
-      if (!heads.has(url)) heads.set(url, prHead(url, cwd));
+      if (!heads.has(url)) heads.set(url, prHead(url, cwd).then((head) => { if (!head) heads.delete(url); return head; }));
       return heads.get(url)!;
     },
     fetch(git: ReturnType<typeof gitWithin>, refs: string[]) {
       const key = refs.join(" ");
-      if (!fetches.has(key)) fetches.set(key, git(["fetch", "--no-tags", "origin", ...refs]));
+      if (!fetches.has(key)) fetches.set(key, git(["fetch", "--no-tags", "origin", ...refs]).catch((error) => { fetches.delete(key); throw error; }));
       return fetches.get(key)!;
     },
   };
@@ -46,9 +47,9 @@ export function createCompletionSnapshot(ctx: Ctx) {
     else throw new Error("no pull request or task branch");
     const env = forgeEnv();
     const git = gitWithin(path, env, deadline);
-    const baseRef = head.base ? `origin/${head.base}` : (await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).catch(() => "")).trim();
-    if (!baseRef) throw new Error("origin/HEAD not set");
-    if (!await reads.fetch(git, [baseRef.replace(/^origin\//, ""), head.branch]).then(() => true, () => false)) throw new Error(`head unreadable: could not fetch ${baseRef} and origin/${head.branch}`);
+    const found = await fetchRange(git, reads.fetch, head);
+    if (typeof found !== "string") throw new Error(found.skipped.startsWith("could not fetch") ? `head unreadable: ${found.skipped}` : found.skipped);
+    const baseRef = found;
     const sha = head.sha ?? (await git(["rev-parse", "--verify", `refs/remotes/origin/${head.branch}^{commit}`]).catch(() => "")).trim();
     if (!sha) throw new Error(`head unreadable: origin/${head.branch} not found after fetching it`);
     // The fetch above may not carry a pull request head that was force-pushed away: prove the commit is here.

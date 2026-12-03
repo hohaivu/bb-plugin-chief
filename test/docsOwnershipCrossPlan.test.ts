@@ -98,7 +98,7 @@ describe("default-base fetch failure", () => {
     await w.commit("docs/specs/totals.md", "docs: totals by a worker");
     await withoutDefaultBase(w);
     const reply = await w.call("chief_complete", { threadId: id, skipReview: "small change" });
-    expect(reply).toContain("docs/ check skipped: could not fetch origin/main and origin/task; skipReview proceeded without it.");
+    expect(reply).toContain("docs/ check skipped: could not fetch origin/main; skipReview proceeded without it.");
     expect(reply).toContain("without a review (reason recorded)");
     expect(w.rowState(id)).toBe("complete");
     expect(w.docsReads()).toEqual([]);

@@ -140,7 +140,7 @@ describe("docsCommits", () => {
   describe("never throws: every failure is a skip reason", () => {
     test("the branch cannot be fetched", async () => {
       const { work } = repos();
-      expect(await read(work, { branch: "no-such-branch" })).toEqual({ skipped: "could not fetch origin/main and origin/no-such-branch" });
+      expect(await read(work, { branch: "no-such-branch" })).toEqual({ skipped: "could not fetch origin/no-such-branch" });
     });
     test("the base cannot be fetched", async () => {
       const { work, commit } = repos();
@@ -166,7 +166,7 @@ describe("docsCommits", () => {
       git(origin, "symbolic-ref", "HEAD", "refs/heads/task");
       git(origin, "update-ref", "-d", "refs/heads/main");
       expect(git(work, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")).toBe("origin/main");
-      expect(await read(work, { branch: "task" })).toEqual({ skipped: "could not fetch origin/main and origin/task" });
+      expect(await read(work, { branch: "task" })).toEqual({ skipped: "could not fetch origin/main" });
     });
     test("origin/HEAD is not set and no base is given", async () => {
       const { work, commit } = repos();
@@ -180,7 +180,7 @@ describe("docsCommits", () => {
       const dir = mkdtempSync(join(root, "bare-"));
       git(dir, "init", "-q");
       const found = await read(dir, { branch: "task" });
-      expect(found).toEqual({ skipped: "origin/HEAD not set" });
+      expect(found).toEqual({ skipped: "could not fetch origin/task" });
     });
     test("the directory is not a repository", async () => {
       const found = await read(mkdtempSync(join(root, "plain-")), { branch: "task" });

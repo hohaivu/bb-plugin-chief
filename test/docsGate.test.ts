@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { approvePlan, delegate, disposeAll, status, wave } from "./harness";
+import { approvePlan, delegate, disposeAll, execFileMock, status, wave } from "./harness";
 import { PR, type World, git, world } from "./docsGateWorld";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
@@ -135,7 +135,7 @@ describe("skipReview docs/ ownership gate", () => {
       const row = await delegate(w.state, w.chief.threadId, "Unpushed", { branch: "never-pushed" });
       await readyIdle(w.state, row.threadId, "Done");
       const reply = await w.call("chief_complete", { threadId: row.threadId, skipReview: "small change" });
-      expect(reply).toContain("docs/ check skipped: could not fetch origin/main and origin/never-pushed");
+      expect(reply).toContain("docs/ check skipped: could not fetch origin/never-pushed");
     });
   });
 
@@ -151,6 +151,20 @@ describe("skipReview docs/ ownership gate", () => {
     expect(w.rowState(id)).toBe("complete");
   });
 
+  /** The completion snapshot row of `id`, with its saved diff. */
+  const snapshot = async (w: World, id: string) => {
+    const row = w.state.db.prepare("SELECT base, head_sha, diff_state, diff_note, diff_path FROM chief_completions WHERE thread_id=?").get(id) as { base: string | null; head_sha: string | null; diff_state: string; diff_note: string | null; diff_path: string | null };
+    return { ...row, diff: row.diff_path ? await readFile(row.diff_path, "utf8") : null };
+  };
+  /** Runs `before` ahead of each real git (and gh) call: it may reject the call, or change the checkout first. */
+  const intercept = (before: (file: string, args: string[], cwd: string) => Promise<Error | void> | Error | void) => {
+    const real = execFileMock.getMockImplementation()!;
+    execFileMock.mockImplementation(async (file: string, args: string[], options: { cwd: string }) => {
+      const error = await before(file, args, options.cwd);
+      return error ? Promise.reject(error) : real(file, args, options);
+    });
+  };
+
   test.each([["skipReview", false], ["a passed gate", true]])("a pull request completion with %s reads the PR head once and fetches once, shared by the docs/ check and the snapshot", async (_label, gated) => {
     let head = "";
     const ghCalls: string[][] = [];
@@ -163,8 +177,68 @@ describe("skipReview docs/ ownership gate", () => {
     const reply = await w.call("chief_complete", gated ? { threadId: id } : { threadId: id, skipReview: "small change" });
     expect(reply).not.toContain("docs/ check skipped");
     expect(w.rowState(id)).toBe("complete");
+    expect(w.docsReads()).toHaveLength(gated ? 0 : 1);
+    const snap = await snapshot(w, id);
+    expect(snap).toMatchObject({ base: "origin/main", head_sha: head, diff_state: "ok" });
+    expect(snap.diff).toContain("+++ b/src/code.ts");
     expect(w.gitCalls.filter((args) => args[0] === "fetch")).toEqual([["fetch", "--no-tags", "origin", "main", "task"]]);
     expect(ghCalls.filter((args) => args[0] === "pr" && args[1] === "view")).toHaveLength(1);
+  });
+
+  test("a failed docs/ fetch is not shared: the snapshot fetches again and saves the diff", async () => {
+    let head = "";
+    const w = await world({ ghHead: () => JSON.stringify({ headRefName: "task", headRefOid: head, baseRefName: "main" }) });
+    const id = await w.worker("Fix checkout totals", { prUrl: PR });
+    head = await w.headSha();
+    let failures = 2; // both attempts of the docs/ check's fetch
+    intercept((file, args) => (file === "git" && args[0] === "fetch" && failures-- > 0 ? new Error("fetch timed out") : undefined));
+    const reply = await w.call("chief_complete", { threadId: id, skipReview: "small change" });
+    expect(reply).toContain("docs/ check skipped: could not fetch origin/main and origin/task");
+    expect(w.rowState(id)).toBe("complete");
+    expect(await snapshot(w, id)).toMatchObject({ base: "origin/main", head_sha: head, diff_state: "ok" });
+  });
+
+  test("a failed PR head read is not shared: the snapshot reads it again and saves the diff", async () => {
+    let head = "";
+    let calls = 0;
+    const w = await world({ ghHead: () => (calls += 1) === 1 ? new Error("HTTP 502") : JSON.stringify({ headRefName: "task", headRefOid: head, baseRefName: "main" }) });
+    const id = await w.worker("Fix checkout totals", { prUrl: PR });
+    head = await w.headSha();
+    calls = 0;
+    const reply = await w.call("chief_complete", { threadId: id, skipReview: "small change" });
+    expect(reply).toContain("docs/ check skipped: cannot read the pull request head from the forge");
+    expect(w.rowState(id)).toBe("complete");
+    expect(calls).toBe(2);
+    expect(await snapshot(w, id)).toMatchObject({ base: "origin/main", head_sha: head, diff_state: "ok" });
+  });
+
+  describe("origin/HEAD unset before completion, created by the branch fetch (git 2.49 followRemoteHEAD over protocol v0)", () => {
+    /** origin/main is present, origin/HEAD is not; like git 2.49, any fetch from origin creates origin/HEAD. */
+    async function noOriginHead(w: World) {
+      await git(w.workDir, "remote", "set-head", "origin", "-d");
+      intercept(async (file, args, cwd) => {
+        if (file === "git" && args[0] === "fetch" && cwd === w.workDir) await git(cwd, "remote", "set-head", "origin", "main");
+      });
+    }
+    test("a docs/ commit no Spec Writer owns is refused", async () => {
+      const w = await world();
+      const id = await w.worker("Fix checkout totals");
+      const offending = await w.commit("docs/specs/totals.md", "docs: totals by a worker");
+      await noOriginHead(w);
+      expect(await refusal(w.call("chief_complete", { threadId: id, skipReview: "small change" }))).toContain(offending.slice(0, 9));
+      expect(w.rowState(id)).not.toBe("complete");
+    });
+    test("a clean worker completes with its diff against origin/main", async () => {
+      const w = await world();
+      const id = await w.worker("Fix checkout totals");
+      await noOriginHead(w);
+      const reply = await w.call("chief_complete", { threadId: id, skipReview: "small change" });
+      expect(reply).not.toContain("docs/ check skipped");
+      expect(w.rowState(id)).toBe("complete");
+      const snap = await snapshot(w, id);
+      expect(snap).toMatchObject({ base: "origin/main", head_sha: await w.headSha(), diff_state: "ok" });
+      expect(snap.diff).toContain("+++ b/src/code.ts");
+    });
   });
 
   describe("C9: a passed gate, override and CLI override run no docs check", () => {
