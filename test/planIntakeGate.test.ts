@@ -115,6 +115,17 @@ describe("plan intake: the Simplify pass wave", () => {
     expect(section).not.toMatch(/^#{1,2} /m);
   });
 
+  // Regression: the demotion also rewrites a fenced literal, so the copy requires different output than the planner's contract.
+  test("a true nested heading drops a level while a fenced literal of the same level stays as written", async () => {
+    const fenced = "# Wave 2\n\n# Contracts to verify\n## Nested\n- Output is exactly:\n```md\n## Required section\n```";
+    const { list, file } = await stored([{ body: PLAN_FIXTURE }, { body: fenced }]);
+    for (const text of [list[2]!.contracts as string, file(3)]) {
+      expect(text).toContain("### Nested");
+      expect(text).toContain("```md\n## Required section\n```");
+      expect(text).not.toContain("### Required section");
+    }
+  });
+
   test("a string plan stores one wave", async () => {
     expect((await stored(PLAN_FIXTURE)).list).toHaveLength(1);
   });

@@ -45,6 +45,8 @@ export interface ReportReservation {
   verdict: string | null;
   /** The JSON schedule a planner-ready report persisted, or null to keep the stored one. */
   planWaves: string | null;
+  /** The appended Simplify pass wave number; written with planWaves (null clears it), ignored when planWaves is null. */
+  simplifyWave: number | null;
   regression: 0 | 1;
   /** The merged fails JSON, or null to keep the stored one. */
   fails: string | null;
@@ -328,12 +330,12 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
     /** chief_report: reserves the next report_seq and stores the report's columns; returns the reserved seq and result_rev. */
     reserveReport(report: ReportReservation) {
       const reserved = db.prepare(`UPDATE managed_threads SET state=?, result=?, summary=?, blocker=?, recommendation=?, verdict=?,
-        plan_waves = COALESCE(?, plan_waves), regression=?, report_path=NULL, fails = COALESCE(?, fails), findings=?, waiting_on_user=?, report_seq = report_seq + 1, stall_resets = CASE WHEN ?='active' THEN stall_resets ELSE 0 END,
+        plan_waves = COALESCE(?, plan_waves), plan_simplify_wave = CASE WHEN ? IS NULL THEN plan_simplify_wave ELSE ? END, regression=?, report_path=NULL, fails = COALESCE(?, fails), findings=?, waiting_on_user=?, report_seq = report_seq + 1, stall_resets = CASE WHEN ?='active' THEN stall_resets ELSE 0 END,
         last_report_state=?, owner_approval=NULL, owner_approved_at=NULL,
         active_since = CASE WHEN ?='active' THEN active_since ELSE NULL END, updated_at=? WHERE thread_id=? RETURNING report_seq, result_rev`).get(
         report.state, report.result, report.summary, report.blocker,
         report.recommendation, report.verdict,
-        report.planWaves, report.regression, report.fails, report.findings, report.waitingOnUser,
+        report.planWaves, report.planWaves, report.simplifyWave, report.regression, report.fails, report.findings, report.waitingOnUser,
         report.state, report.state, report.state, report.now, report.threadId,
       ) as { report_seq: number; result_rev: number };
       wrote();

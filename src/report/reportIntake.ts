@@ -65,8 +65,15 @@ export function sectionOf(body: string, name: string): string | undefined {
   if (!heading) return undefined;
   const start = heading.index + heading[0].length;
   const skip = /^\r?\n/.exec(body.slice(start))?.[0].length ?? 0;
-  const end = new RegExp(`^[ \\t]*#{1,${heading[1]!.length}}[ \\t]`, "m").exec(body.slice(start + skip));
-  return body.slice(start + skip, end ? start + skip + end.index : undefined);
+  // A heading inside a fenced code block is literal content and never ends the section.
+  const end = new RegExp(`^[ \\t]*(?:#{1,${heading[1]!.length}}[ \\t]|\`\`\`|~~~)`, "gm");
+  const rest = body.slice(start + skip);
+  let fence = false;
+  for (let match = end.exec(rest); match; match = end.exec(rest)) {
+    if (/[`~]$/.test(match[0])) fence = !fence;
+    else if (!fence) return rest.slice(0, match.index);
+  }
+  return rest;
 }
 
 /** A wave body's `Contracts to verify` section, trimmed. */
@@ -552,7 +559,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         threadId, state: params.state, result: params.result ?? null, summary: params.summary ?? null,
         blocker: params.state === "blocked" ? params.blocker ?? null : null,
         recommendation: params.recommendation ?? null, verdict,
-        planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, regression: regressionFlag ? 1 : 0, fails,
+        planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, simplifyWave: extra ? waveList!.length : null, regression: regressionFlag ? 1 : 0, fails,
         findings: row.role === "reviewer" && findingList ? JSON.stringify(findingList) : null,
         waitingOnUser: params.waitingOnUser ? 1 : 0, now,
       });

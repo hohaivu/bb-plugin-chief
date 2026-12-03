@@ -137,7 +137,7 @@ describe("a horizontal plan's gate", () => {
   // Regression: two continuations on one chain fall back to wave order, so the contract worker owns the one fix run.
   test("the Simplify pass worker on the integrate chain leads the targets and owns the repair", async () => {
     const waves: PlanWave[] = [{ path: "/p/plan-1.md" }, { path: "/p/plan-2.md", dependsOn: [], stackOn: 1 }, { path: "/p/plan-3.md", dependsOn: [], stackOn: 1 }, { path: "/p/plan-4.md", dependsOn: [2] }, { path: "/p/plan-5.md", dependsOn: [4], title: "Simplify pass" }];
-    const w = world({ realPlan: true, waves, heads: Object.fromEntries([1, 2, 3, 4, 5].map((n) => [pr(n), headOf(`feature/w${n}`, SHA_A)])) });
+    const w = world({ realPlan: true, waves, simplifyWave: 5, heads: Object.fromEntries([1, 2, 3, 4, 5].map((n) => [pr(n), headOf(`feature/w${n}`, SHA_A)])) });
     for (const n of [1, 2, 3, 4, 5]) w.worker(`W${n}`, { prUrl: pr(n), branch: `feature/w${n}`, planWave: n });
     w.setState("W2", "complete");
     w.setState("W4", "complete");
@@ -150,11 +150,22 @@ describe("a horizontal plan's gate", () => {
   // Regression: the generated wave counts as the one continuation, so the fix run is pinned to a block branch that never integrated the other block.
   test("a Simplify pass on two stacked heads without an integrate wave keeps wave order", async () => {
     const waves: PlanWave[] = [{ path: "/p/plan-1.md" }, { path: "/p/plan-2.md", dependsOn: [], stackOn: 1 }, { path: "/p/plan-3.md", dependsOn: [], stackOn: 1 }, { path: "/p/plan-4.md", dependsOn: [3], title: "Simplify pass" }];
-    const w = world({ realPlan: true, waves, heads: Object.fromEntries([1, 2, 3, 4].map((n) => [pr(n), headOf(`feature/w${n}`, SHA_A)])) });
+    const w = world({ realPlan: true, waves, simplifyWave: 4, heads: Object.fromEntries([1, 2, 3, 4].map((n) => [pr(n), headOf(`feature/w${n}`, SHA_A)])) });
     for (const n of [1, 2, 3, 4]) w.worker(`W${n}`, { prUrl: pr(n), branch: `feature/w${n}`, planWave: n });
     w.setState("W3", "complete");
     await w.review.startReview(w.chief, "W4");
     expect(repairTarget(w.store.gate(KEY)!).threadId).toBe("W1");
+  });
+
+  // Contract: a schedule stored with no Simplify pass provenance keeps every wave as authored topology, whatever a wave's title says.
+  // Regression: an already-stored planner integrate wave titled "Simplify pass" is read as generated, and the fix run is pinned to wave 1.
+  test("a stored horizontal plan without provenance whose integrate wave is titled Simplify pass keeps its lead on the integrate wave", async () => {
+    const waves: PlanWave[] = [{ path: "/p/plan-1.md" }, { path: "/p/plan-2.md", dependsOn: [], stackOn: 1 }, { path: "/p/plan-3.md", dependsOn: [], stackOn: 1 }, { path: "/p/plan-4.md", dependsOn: [2], title: "Simplify pass" }];
+    const w = world({ realPlan: true, waves, heads: Object.fromEntries([1, 2, 3, 4].map((n) => [pr(n), headOf(`feature/w${n}`, SHA_A)])) });
+    for (const n of [1, 2, 3, 4]) w.worker(`W${n}`, { prUrl: pr(n), branch: `feature/w${n}`, planWave: n });
+    w.setState("W2", "complete");
+    await w.review.startReview(w.chief, "W3");
+    expect(repairTarget(w.store.gate(KEY)!).threadId).toBe("W4");
   });
 
   // Contract: only the horizontal shape (two or more heads stacked on one wave) moves the integrate worker first; a stacked chain with a
