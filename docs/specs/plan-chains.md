@@ -10,14 +10,15 @@ The plan chains domain manages execution topology, branch allocation, pull reque
 - **Wave dependency**: the optional `dependsOn` field of a plan wave. It is an array of integers with at most one entry. `[k]` means that the wave builds on wave `k` and continues on its branch. `[]` means that the wave is independent and starts its own branch and pull request. An omitted field means that the wave depends on the previous wave. Wave 1 has no parent dependency.
 - **Wave flags**: the optional booleans of a plan wave: `design`, `spec`, `feature` and `reshape`. A `test` key is refused.
 - **Feature wave**: an implementation wave with `feature: true`. It adds new behaviour. Its review runs the native-design check. A wave that is not `design` is an implementation wave.
-- **Reshape wave**: an implementation wave with `reshape: true`. It is the make-native wave of a big feature. `feature` and `reshape` never mark a design wave.
+- **Reshape wave**: an implementation wave with `reshape: true`. It is the make-native wave of a big feature. `feature` and `reshape` never mark a design wave. A reshape wave stays the last planner-written wave of its chain. The Simplify pass wave may follow it.
 - **Chain**: an ordered sequence of waves from a head wave to a tip wave.
 - **Chain head**: a plan wave with no parent dependency.
 - **Chain tip**: a plan wave that has no successor wave.
 - **Horizontal plan**: a plan that has one contract wave, parallel block waves and one integrate wave.
 - **Contract wave**: wave 1 of a horizontal plan. It states the shared types, API, schema or CLI shape.
 - **Block wave**: a chain head of a horizontal plan with `dependsOn: []` and `stackOn: 1`. It owns files that no other block owns.
-- **Integrate wave**: the last wave of a horizontal plan. Its `dependsOn` names one block wave. It merges the other block branches and runs the system tests.
+- **Integrate wave**: the last planner-written wave of a horizontal plan. Its `dependsOn` names one block wave. It merges the other block branches and runs the system tests. The Simplify pass wave may continue its chain.
+- **Simplify pass wave**: the wave that intake appends to a plan with 2 or more implementation waves. It is the last wave of the plan. It depends on the highest-numbered chain tip. It changes no behaviour. See [Simplify Pass Wave](#simplify-pass-wave).
 - **Stacked chain**: a chain whose head has the optional `stackOn: k` field. Its task branch and pull request build on the task branch of wave `k`'s chain.
 - **Plan base**: the base branch that a stacked or branch-based chain is fixed to. The server derives it, and `null` means the project default.
 - **Task branch**: the Git branch created for a plan chain.
@@ -48,7 +49,7 @@ The plan chains domain manages execution topology, branch allocation, pull reque
 
 Seven modules own the plan chains domain:
 
-1. `src/plan/waveSchedule.ts` owns graph traversal, wave relationships, wave absence, the lane predicate `sideLane`, `writerPending`, and the plan base of a chain head (`planBase`).
+1. `src/plan/waveSchedule.ts` owns graph traversal, wave relationships, wave absence, the lane predicate `sideLane`, `writerPending`, the plan base of a chain head (`planBase`), and the Simplify pass wave (`simplifyWave`).
 2. `src/plan/planLifecycle.ts` owns delegation admission, role progression, and waivers.
 3. `src/runtime/delegation.ts` owns `startWorker`, which launches workers and Spec Writers. It also owns `bindDesign` for initial binding and `approvedDesign` for read-only lookup by Architect ID and report sequence. `src/tools/forgeInit.ts` owns forge initialization. `src/runtime/cleanup.ts` owns cleanup steps and the merge cache. `src/forge/cleanup.ts` owns `taskPullRequests`.
 4. `src/plan/planProgress.ts` owns progress checks, review readiness, legacy restack rules, and `gateDecision`.
@@ -63,6 +64,7 @@ Callers interact with these entry points:
 - `successorOf(waves, n)`: returns the successor wave number of wave `n`, or null for a chain tip.
 - `heads(waves)`: returns every chain head in the plan.
 - `tips(waves)`: returns every chain tip in the plan.
+- `simplifyWave(waves, base)`: returns the Simplify pass wave of a plan with 2 or more implementation waves, or null. The result holds its prompt body, its `contracts`, its `dependsOn` and its `feature` and `reshape` flags.
 - `admitDelegation(request)`: admits or rejects a delegation request for a wave. The admission names the lane, `side` or `implementation`.
 - `sideLane(row)`: returns true for a side-lane Spec Writer. It is the only lane predicate.
 - `chainOwner(planThreadId, chain)`: returns the latest implementation-lane row of a chain. It never returns a side-lane Spec Writer.
@@ -140,11 +142,17 @@ A horizontal plan runs in this order:
 4. Each block worker edits only its own files and runs build and typecheck only.
 5. Chief delegates the integrate wave with `dependsOn` that names one block wave.
 6. The integrate worker runs `chief_log`. A block counts as delivered when `chief_log` shows `delivered` on its wave. That mark needs a latest worker that is ready, idle after a ready report, or complete, and whose last report is ready. For each block wave that is not delivered, the integrate worker reports blocked with `waiting on block waves N`. Otherwise it merges the other block branches, wires the blocks and runs the system tests.
-7. One review gate follows the integrate wave. Its targets are the latest worker of each wave that is not complete, plus the worker that opened the gate.
-8. The first target owns the gate's one fix run. In a horizontal plan, the first target is the integrate worker (see Horizontal Shape). Otherwise the targets keep wave order. A wiring defect goes to the integrate worker.
+7. One review gate follows the integrate chain (see Horizontal Shape). Its targets are the latest worker of each wave that is not complete, plus the worker that opened the gate.
+8. The first target owns the gate's one fix run. In a horizontal plan, the first target is the latest worker of the highest-numbered integrate-chain continuation that is not complete (see Horizontal Shape). Otherwise the targets keep wave order. A wiring defect goes to that first target.
 9. A completed block is not a target. Its code is in the integrate head.
 
 The plugin adds no code guard against an early integrate wave. It may start before the other block waves are ready and then reports blocked.
+
+A plan with 2 or more implementation waves ends with a Simplify pass wave:
+
+1. Intake appends the Simplify pass wave after the planner's waves.
+2. Chief delegates it as an ordinary wave, as the ready alert of its parent names.
+3. The gate and the plan Spec Writer wait for its ready report.
 
 Reviewers never reuse a worktree. Each gate review gets a fresh managed worktree on the pinned commit. See [review-engine.md](review-engine.md) under Reviewer.
 
@@ -222,11 +230,15 @@ Shared worktree cleanup coordinates action ownership:
 - `chief_log` shows the branch of each wave. Reason: the integrate worker merges the block branches by name.
 - `chief_log` shows `delivered` on a block wave only when its latest worker is settled and its last report is ready. Settled means ready, idle after a ready report, or complete. Reason: the integrate worker merges only the code that a block reported ready.
 - `reviewTargetsFor` gives the one review gate the latest worker of each wave that is not complete, and the worker that opened the gate. Reason: the gate reviews every block that still has open code.
-- `reviewTargetsFor` treats a plan as horizontal when two or more chain heads stack on the same wave, and exactly one wave continues a stacked chain. Reason: that is the block shape, where the integrate wave merges the blocks.
-- In a horizontal plan, `reviewTargetsFor` puts the integrate worker first. Otherwise `reviewTargetsFor` keeps wave order. Reason: the first target owns the gate's one fix run, and the integrate worker must own the wiring fix.
-- The integrate worker is the one owner of the gate's first target in a horizontal plan. It is the latest worker of the integrate wave, and it stays a target while its wave is not complete or when it opened the gate. Reason: the integrate head carries the code of its parent block.
+- `reviewTargetsFor` treats a plan as horizontal when two or more chain heads have the same `stackOn` target, at least one continuation wave exists, and every continuation wave lies on one chain. Reason: that is the block shape, where one chain merges the blocks.
+- A continuation wave is a wave with a parent wave whose chain head has `stackOn`. It continues a stacked block chain. A wave on an unstacked chain, such as the contract chain, is not a continuation. Reason: only a stacked block chain needs a merge wave.
+- `reviewTargetsFor` reads the horizontal shape from the planner's waves only. The Simplify pass wave never makes a plan horizontal. It reads the waves before the pass, found by `plan_simplify_wave` (see Simplify Pass Wave). Reason: the pass always depends on a chain tip, so counting it would make a plan with no integrate wave horizontal.
+- The integrate chain is the chain of the planner's continuation waves. The Simplify pass wave joins it when it depends on that chain's tip, and the lead rule then counts it as a continuation. Reason: the gate must still lead on the integrate chain after the pass extends it.
+- In a horizontal plan, `reviewTargetsFor` puts first the latest worker of the highest-numbered integrate-chain continuation whose latest worker is not complete. Otherwise `reviewTargetsFor` keeps wave order. Reason: the first target owns the gate's one fix run, and the tip of the integrate chain must own the wiring fix.
+- A continuation whose latest worker is complete does not lead, unless that worker opened the gate. Reason: a replaced worker is complete, and its successor on the same branch carries its code.
+- The tip worker of the integrate chain is the one owner of the gate's first target in a horizontal plan. It is the latest worker of the continuation wave that the rule above picks. It stays a target while its wave is not complete or when it opened the gate. Reason: the tip head carries the code of its parent block.
 - A completed block drops out of the targets. Its code is in the integrate head. The integrate branch continues one block, and the integrate worker merges the other blocks. Reason: the integrate head is the reviewed code for all blocks.
-- A wiring defect that the gate finds goes to the integrate worker as the fix run. Reason: the integrate worker owns the wiring.
+- A wiring defect that the gate finds goes to the first target as the fix run. Reason: the first target owns the wiring.
 - Chief routes a wrong contract to a fresh plan. Reason: the contract wave sets the contract that the blocks share.
 
 ### Spec Writer Side Lane
@@ -279,6 +291,27 @@ Shared worktree cleanup coordinates action ownership:
 - On a review with several targets, a Spec Writer's findings section gets one scope line. Reason: findings carry no wave or target, so the writer needs a scope.
 - The scope line tells the writer to fix only the docs findings that its mission assigns. Reason: other findings belong to their owners. The findings list itself does not change.
 - The routing text says that Chief assigns each wave's review docs findings in the mission, and that the plugin attaches the wave's `## Docs needed` items. Reason: the plugin cannot attribute a review finding to a wave.
+
+### Simplify Pass Wave
+
+- Intake appends one Simplify pass wave to an array plan with 2 or more implementation waves. An implementation wave has no `design: true`. Reason: a planner does not reliably plan a cleanup pass, and a prompt rule cannot guarantee one.
+- The Simplify pass wave is wave `k+1`, where `k` is the number of planner waves. Reason: the pass follows the planner waves in the stored list.
+- The Simplify pass wave depends on the highest-numbered chain tip. Reason: the pass builds on the code of one chain, and one pass per plan keeps its cost low.
+- The Simplify pass wave has `feature: false` and `reshape: false`. It has no `spec`, `design` or `stackOn` key. Reason: the pass changes no behaviour, so the feature and reshape routes do not apply.
+- The body names the diff base. The base is `origin/<planner branch>` when the planner has a branch, and `origin/HEAD` otherwise. Reason: the pass reviews the whole plan diff against the base of the plan.
+- The body's `## Contracts to verify` holds the contracts of each non-design wave on the tip's chain. Reason: the pass changes code on the tip chain only.
+- The body adds three fixed contracts: behaviour is unchanged, no file under `docs/` changes, and the pass makes at most one `refactor` commit. Reason: only a Spec Writer changes docs, and one commit keeps the pass small.
+- The worker reads other chains' diffs through `chief_log` for reuse. It edits only its own branch. Reason: another chain's branch belongs to its own worker.
+- The worker runs `/simplify` when the skill is listed. Otherwise it follows the restated steps in the body. Reason: the built-in skill may not be listed on every managed thread.
+- `chief_delegate` accepts `wave` up to `MAX_WAVES + 1`. `checkPlan` still caps planner waves at `MAX_WAVES`. Reason: the Simplify pass wave is the last stored wave of a full plan.
+- The Simplify pass wave does not make a plan horizontal. Its effect on the review lead is in [Horizontal Shape](#horizontal-shape). Reason: the horizontal test reads the planner's waves only.
+- Intake records the Simplify pass wave number in the planner row column `plan_simplify_wave`. Intake writes this column with `plan_waves`. A plan with an appended pass stores its wave number. A plan with no appended pass stores NULL. A report with no plan keeps the stored value. Reason: the review gate needs the pass identity without reading any title.
+- The review gate reads `plan_simplify_wave`, not the wave title, to separate the planner's waves from the pass. It treats the waves before that wave number as authored. Reason: a planner may title its own wave `Simplify pass`.
+- A stored plan with no `plan_simplify_wave` value counts all of its waves as authored. Reason: a plan stored before the column, or with no pass, has no pass to separate.
+  - Known limit: a plan stored before the column keeps its appended pass as authored, and no backfill changes it. Reason: a backfill would rewrite stored plans.
+- Contracts copied into the Simplify pass wave are demoted only outside fenced code blocks. A level-1 or level-2 heading becomes level 3 when it is a `#` or `##` followed by a space or tab. A line inside a fence stays as written. Reason: a copied heading must not end the body's contracts section, and a fenced line is literal content.
+- The Simplify pass wave stores its own contracts: the text under the `## Contracts to verify` heading of its body, to the end of the body. Reason: a section scan stops at a fenced heading, so the scan would cut a fenced literal from the stored contract.
+  - Known limit: a fence opens and closes at any line that starts with ``` or ~~~, and fence length and character are not matched. Upgrade when a planner nests fences of the same kind.
 
 ### Blocked Alerts
 
@@ -528,6 +561,8 @@ Decision on the provider hooks: [Command guard runs in provider hooks](../decisi
 - A plan with no `stackOn` and a planner with no branch behaves as before. Reason: existing plans must not change.
 - A row with a pull request is archived, and its branch deleted, only after merge proof for each such pull request. Missing or failed forge evidence keeps the row. Reason: until merge the task stays live, so a chat-requested fix can continue it.
 
+- Chief has no tool to skip the Simplify pass wave. A worker with nothing to change reports ready with no commit. The gate and the Spec Writer wait for it as an ordinary pending wave. Reason: the pass runs on every plan that qualifies, and the review must see its result.
+
 ## Related Decisions
 
 - [Spec Writer runs in parallel on a side worktree](../decisions/2026-11-10-spec-writer-parallel-side-worktree.md) (its parallel start is superseded)
@@ -539,3 +574,4 @@ Decision on the provider hooks: [Command guard runs in provider hooks](../decisi
 - [One review gate per plan](../decisions/2026-11-18-single-review-gate.md)
 - [Workers write and run their tests, no tester](../decisions/2026-11-19-workers-write-tests.md)
 - [Horizontal block waves may waive tests](../decisions/2026-11-24-horizontal-block-test-waiver.md)
+- [Auto Simplify pass wave on multi-wave plans](../decisions/2026-12-03-auto-simplify-wave.md)

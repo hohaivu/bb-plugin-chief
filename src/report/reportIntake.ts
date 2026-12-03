@@ -9,7 +9,7 @@ import type { FailEntry, ManagedRow, ReportFinding, ReportParams } from "../type
 import type { ThreadInsert, ThreadStore } from "../db/threadStore";
 import { ALERT_MARKER_ROOM, COMMAND_EXCERPT, MAX_ALERT_LENGTH, clip, failedCommand, fitLines, recordedLines, type RecordedCommand } from "../core/text";
 import { LENSES, lensPicks } from "../review/lenses";
-import { waveTitle } from "../plan/waveSchedule";
+import { simplifyWave, waveTitle } from "../plan/waveSchedule";
 import type { createPlanReview } from "../plan/planReview";
 import type { HostCommands } from "../host/port";
 
@@ -48,7 +48,8 @@ export interface ReportIntakeAdapters {
 
 export { LESSON_MAX, MAX_CARRIED_FAILS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
 
-type WaveInput = { body: string; dependsOn?: number[]; stackOn?: number; design?: boolean; spec?: boolean; feature?: boolean; reshape?: boolean };
+/** contracts: set only on intake's Simplify pass, whose fenced literals the legacy section scan would cut. */
+type WaveInput = { body: string; contracts?: string; dependsOn?: number[]; stackOn?: number; design?: boolean; spec?: boolean; feature?: boolean; reshape?: boolean };
 
 /** Allowed finding `source` values. */
 const SOURCES: string[] = ["reviewer", ...LENSES.map((lens) => lens.id)];
@@ -488,7 +489,13 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
       if ("errors" in parsed) throw new Error(`chief_report was not saved: epic.md does not parse; fix it and report ready again:\n${parsed.errors.map((line) => `- ${line}`).join("\n")}`);
     }
     // checkReport proved the shape: a wave array here is {body, dependsOn?, design?, spec?, feature?, reshape?}[], with bodies not yet trimmed if JSON-decoded.
-    const waveList = Array.isArray(plan) ? (plan as WaveInput[]).map((wave) => ({ ...wave, body: wave.body.trim() })) : undefined;
+    // Project onto the validated planner fields: a JSON-decoded wave may carry unknown keys (e.g. `absent`) the graph would obey; `contracts` always comes from the body.
+    const waveList: WaveInput[] | undefined = Array.isArray(plan)
+      ? (plan as WaveInput[]).map(({ body, dependsOn, stackOn, design, spec, feature, reshape }) => Object.fromEntries(Object.entries({ body: body.trim(), dependsOn, stackOn, design, spec, feature, reshape }).filter(([, value]) => value !== undefined)) as WaveInput)
+      : undefined;
+    // checkPlan has capped the planner's waves at MAX_WAVES; the Simplify pass may be wave MAX_WAVES + 1.
+    const extra = waveList && simplifyWave(waveList.map((wave) => ({ ...wave, contracts: contractsOf(wave.body) })), row.branch ? `origin/${row.branch}` : "origin/HEAD");
+    if (extra) waveList!.push(extra);
     const planInput: string | WaveInput[] | undefined = waveList ?? (plan as string | undefined);
     const verdict = params.state === "ready" ? params.verdict ?? null : null;
     const plannerReady = row.role === "planner" && params.state === "ready";
@@ -504,7 +511,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     try {
     const planWaves = plannerReady && planInput ? await writePlan(threadId, row.project_id, planInput) : null;
     const scheduledWaves = planWaves && planInput
-      ? planWaves.map((wave, index) => ({ ...wave, contracts: contractsOf(typeof planInput === "string" ? planInput : planInput[index]!.body)!,
+      ? planWaves.map((wave, index) => ({ ...wave, contracts: (typeof planInput === "string" ? undefined : planInput[index]!.contracts) ?? contractsOf(typeof planInput === "string" ? planInput : planInput[index]!.body)!,
         title: waveTitle(typeof planInput === "string" ? planInput : planInput[index]!.body),
         ...(typeof planInput !== "string" && planInput[index]!.dependsOn ? { dependsOn: planInput[index]!.dependsOn } : {}),
         ...(typeof planInput !== "string" && planInput[index]!.stackOn !== undefined ? { stackOn: planInput[index]!.stackOn } : {}),
@@ -549,7 +556,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         threadId, state: params.state, result: params.result ?? null, summary: params.summary ?? null,
         blocker: params.state === "blocked" ? params.blocker ?? null : null,
         recommendation: params.recommendation ?? null, verdict,
-        planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, regression: regressionFlag ? 1 : 0, fails,
+        planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, simplifyWave: extra ? waveList!.length : null, regression: regressionFlag ? 1 : 0, fails,
         findings: row.role === "reviewer" && findingList ? JSON.stringify(findingList) : null,
         waitingOnUser: params.waitingOnUser ? 1 : 0, now,
       });

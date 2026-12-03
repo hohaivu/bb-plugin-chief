@@ -572,4 +572,6 @@ export const MIGRATIONS = [
     // The task tracker is removed; its tables go with it.
     `DROP TABLE IF EXISTS tracker_receipts`,
     `DROP TABLE IF EXISTS tracker_units`,
+    // Planner row: the wave number of the Simplify pass intake appended to its stored schedule, or NULL (none, or stored before this column).
+    `ALTER TABLE managed_threads ADD COLUMN plan_simplify_wave INTEGER`,
 ];

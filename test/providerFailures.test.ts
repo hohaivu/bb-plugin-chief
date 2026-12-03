@@ -244,9 +244,12 @@ describe("Chief backend", () => {
 
       const wave2 = JSON.parse((await state.harness.behavior.runCli(["delegate", "--title", "Wave 2", "--mission", `Implement ${path2}`, "--plan-thread", planner.threadId, "--wave", "2", "--replaces", wave1.threadId, "--json"], ctx)).stdout!);
       await completeWorker(state, chief.threadId, wave2.threadId);
+      // Intake's Simplify pass (wave 3) is the final wave.
+      const wave3 = JSON.parse((await state.harness.behavior.runCli(["delegate", "--title", "Wave 3", "--mission", "Simplify", "--plan-thread", planner.threadId, "--wave", "3", "--replaces", wave2.threadId, "--json"], ctx)).stdout!);
+      await completeWorker(state, chief.threadId, wave3.threadId);
       const result = await stats(state);
       expect(result.tasks).toMatchObject({ total: 1, completed: 1, open: 0, dropped: 0 });
-      expect(result.perTask[0]).toMatchObject({ waves: 2, replacements: 0 });
+      expect(result.perTask[0]).toMatchObject({ waves: 3, replacements: 0 });
     });
 
     test("chief stats: a parallel plan completes only once every chain's tip is ready", async () => {
@@ -266,8 +269,10 @@ describe("Chief backend", () => {
       const w1 = await delegateWave(1);
       const w2 = await delegateWave(2);
       await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: `Wave 2 done${NO_DEVIATIONS}` }, { threadId: w2.threadId, projectId: "proj_1" });
-      await completeWorker(state, chief.threadId, w2.threadId);
-      // Wave 2 is the last wave by number but wave 1's chain is still running.
+      // Intake's Simplify pass (wave 3) continues wave 2's chain.
+      const w3 = JSON.parse((await state.harness.behavior.runCli(["delegate", "--title", "Wave 3", "--mission", "Simplify", "--plan-thread", planner.threadId, "--wave", "3", "--replaces", w2.threadId, "--json"], ctx)).stdout!) as { threadId: string };
+      await completeWorker(state, chief.threadId, w3.threadId);
+      // Wave 3 is the last wave by number but wave 1's chain is still running.
       expect((await stats(state)).tasks.completed).toBe(0);
       await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: `Wave 1 done${NO_DEVIATIONS}` }, { threadId: w1.threadId, projectId: "proj_1" });
       await completeWorker(state, chief.threadId, w1.threadId);

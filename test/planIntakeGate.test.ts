@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { PLAN_FIXTURE, chiefReview, delegate, disposeAll, execFileMock, ghHead, rowOf, setup, start, status, wave } from "./harness";
+import { NO_DEVIATIONS, PLAN_FIXTURE, approvePlan, chiefReview, planFile, delegate, disposeAll, execFileMock, ghHead, rowOf, setup, start, status, wave } from "./harness";
+import { readFileSync } from "node:fs";
+import { successorOf, type WaveLink } from "../src/plan/waveSchedule";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
 
@@ -29,7 +31,7 @@ describe("plan intake: wave count and the test flag", () => {
   test.each([
     ["a one-wave string", PLAN_FIXTURE, 1],
     ["a one-wave array", waves(1), 1],
-    ["an eight-wave array", waves(8), 8],
+    ["an eight-wave array (plus the Simplify pass)", waves(8), 9],
   ] as [string, string | object[], number][])("%s is accepted", async (_name, plan, count) => {
     const state = await setup();
     const chief = await start(state);
@@ -56,6 +58,109 @@ describe("plan intake: wave count and the test flag", () => {
   });
 });
 
+// Contract (plan-chains.md Simplify pass wave): an array plan with 2+ implementation waves stores one more wave, on the highest-numbered chain tip,
+// whose plan file repeats that chain's non-design contracts; other plans are stored as the planner wrote them.
+// Regression: the wave is skipped, lands on the wrong chain, copies another chain's contracts, or is added to a 1-implementation-wave plan.
+describe("plan intake: the Simplify pass wave", () => {
+  async function stored(plan: string | object[]) {
+    const state = await setup();
+    const chief = await start(state);
+    const planner = await newPlanner(state, chief.threadId);
+    await report(state, planner.threadId, { state: "ready", result: "Planned.", plan });
+    const list = JSON.parse(rowOf(state, planner.threadId).plan_waves) as Record<string, unknown>[];
+    return { list, state, chief, planner, file: (n: number) => readFileSync(planFile(state, planner.threadId, n), "utf8") };
+  }
+
+  test("two implementation waves gain wave 3 on wave 2, with both waves' contracts and no other flags", async () => {
+    const { list, file } = await stored(waves(2));
+    expect(list).toHaveLength(3);
+    const { path: _path, contracts, ...rest } = list[2]!;
+    expect(rest).toEqual({ title: "Simplify pass", dependsOn: [2], feature: false, reshape: false });
+    expect(contracts).toContain("Totals stay non-negative");
+    expect(contracts).toContain("Wave 2 keeps its invariant");
+    expect(file(3)).toContain("Wave 2 keeps its invariant");
+    expect(file(3)).toMatch(/git diff origin\/\S+\.\.\.HEAD/);
+  });
+
+  // Regression: a planner's own `contracts` key replaced (or, empty, dropped) the body-derived contracts of its authored waves.
+  test("a JSON-encoded plan's conflicting or empty contracts keys are ignored for authored waves", async () => {
+    const base = (await stored(waves(2))).list;
+    const { list } = await stored(JSON.stringify(waves(2, (n) => ({ contracts: n === 1 ? "Planner override" : "" }))));
+    expect(list).toHaveLength(3);
+    for (const i of [0, 1, 2]) expect(list[i]!.contracts).toBe(base[i]!.contracts);
+    expect(list[0]!.contracts).toContain("Totals stay non-negative");
+    expect(list[2]!.contracts).toContain("Wave 2 keeps its invariant");
+  });
+
+  // Regression: an unknown `absent: true` key on a JSON-encoded wave 2 reached the graph, so the pass hung off wave 1 and dropped wave 2's contracts.
+  test("a JSON-encoded plan's unknown absent key keeps the authored chain and the pass after wave 2", async () => {
+    const { list, state, chief, planner } = await stored(JSON.stringify(waves(2, (n) => (n === 2 ? { absent: true } : {}))));
+    expect(list).toHaveLength(3);
+    expect(list[1]!.absent).toBeUndefined();
+    expect(list[1]!.contracts).toContain("Wave 2 keeps its invariant");
+    expect(list[2]!.dependsOn).toEqual([2]);
+    expect(list[2]!.contracts).toContain("Wave 2 keeps its invariant");
+    expect(successorOf(list as WaveLink[], 2)).toBe(3);
+    // The real wave-2 ready handoff routes to the Simplify pass, continuing wave 2's worker.
+    await approvePlan(state, chief.threadId, planner.threadId);
+    const cli = async (args: string[]) => JSON.parse((await state.harness.behavior.runCli(["delegate", "--title", "Totals", "--mission", "Do it", "--plan-thread", planner.threadId, ...args, "--json"], CTX(chief.threadId))).stdout!) as { threadId: string };
+    const w1 = await cli(["--wave", "1", "--branch", "feature/totals"]);
+    await report(state, w1.threadId, { state: "ready", result: `Wave 1 done${NO_DEVIATIONS}` });
+    const w2 = await cli(["--wave", "2", "--replaces", w1.threadId]);
+    await report(state, w2.threadId, { state: "ready", result: `Wave 2 done${NO_DEVIATIONS}` });
+    expect(state.sent.at(-1).input[0].text).toContain(`wave: 3, replaces: ${w2.threadId}`);
+  });
+
+  test("one design wave and one implementation wave gain nothing", async () => {
+    expect((await stored(waves(2, (n) => (n === 1 ? { design: true } : {})))).list).toHaveLength(2);
+  });
+
+  test("with two chains the wave follows the highest tip and copies only its chain's contracts", async () => {
+    const { list } = await stored(waves(4, (n) => (n === 3 ? { dependsOn: [] } : {})));
+    expect(list).toHaveLength(5);
+    expect(list[4]!.dependsOn).toEqual([4]);
+    expect(list[4]!.contracts).toContain("Wave 3 keeps its invariant");
+    expect(list[4]!.contracts).toContain("Wave 4 keeps its invariant");
+    expect(list[4]!.contracts).not.toContain("Totals stay non-negative");
+    expect(list[4]!.contracts).not.toContain("Wave 2 keeps");
+  });
+
+  test("when the highest tip is not the last chain written, the wave still depends on the highest tip", async () => {
+    const { list } = await stored(waves(3, (n) => (n === 2 ? { dependsOn: [] } : n === 3 ? { dependsOn: [1] } : {})));
+    expect(list[3]!.dependsOn).toEqual([3]);
+    expect(list[3]!.contracts).not.toContain("Wave 2 keeps");
+  });
+
+  // Regression: a copied "## Extra" heading ends the generated contract section, dropping later contracts and the fixed rules.
+  test("a level-1 contract section with a level-2 subheading keeps every contract in the stored wave and its file", async () => {
+    const mixed = "# Wave 2\n\n# Contracts to verify\n- First\n## Extra\n- Second";
+    const { list, file } = await stored([{ body: PLAN_FIXTURE }, { body: mixed }]);
+    for (const item of ["Totals stay non-negative", "- First", "### Extra\n- Second"]) {
+      expect(list[2]!.contracts).toContain(item);
+      expect(file(3)).toContain(item);
+    }
+    // The copied contracts stay inside the generated level-2 contract section: no copied level-1/2 heading follows it.
+    const section = file(3).split(/^## Contracts to verify$/m)[1]!;
+    expect(section).toContain("- Second");
+    expect(section).not.toMatch(/^#{1,2} /m);
+  });
+
+  // Regression: the demotion also rewrites a fenced literal, so the copy requires different output than the planner's contract.
+  test("a true nested heading drops a level while a fenced literal of the same level stays as written", async () => {
+    const fenced = "# Wave 2\n\n# Contracts to verify\n## Nested\n- Output is exactly:\n```md\n## Required section\n```";
+    const { list, file } = await stored([{ body: PLAN_FIXTURE }, { body: fenced }]);
+    for (const text of [list[2]!.contracts as string, file(3)]) {
+      expect(text).toContain("### Nested");
+      expect(text).toContain("```md\n## Required section\n```");
+      expect(text).not.toContain("### Required section");
+    }
+  });
+
+  test("a string plan stores one wave", async () => {
+    expect((await stored(PLAN_FIXTURE)).list).toHaveLength(1);
+  });
+});
+
 describe("plan intake: plan_review", () => {
   test.each([
     ["one wave", waves(1)],
@@ -77,7 +182,7 @@ describe("plan intake: plan_review", () => {
     const planner = await newPlanner(state, chief.threadId);
     await report(state, planner.threadId, { state: "ready", result: "Planned.", plan: waves(2), complex: true });
     expect(rowOf(state, planner.threadId).plan_review).toBeNull();
-    expect(JSON.parse(rowOf(state, planner.threadId).plan_waves)).toHaveLength(2);
+    expect(JSON.parse(rowOf(state, planner.threadId).plan_waves)).toHaveLength(3);
   });
 
   test("a `complex` key on a non-planner report is not refused either", async () => {
@@ -112,6 +217,31 @@ describe("plan intake: plan_review", () => {
     expect(revision.threadId).not.toBe(planner.threadId);
     await report(state, revision.threadId, { state: "ready", result: "Revised.", plan: waves(2) });
     expect(rowOf(state, revision.threadId).plan_review).toBeNull();
+  });
+});
+
+// Contract (plan-chains.md Simplify pass wave): a plan of wave 1 plus two heads stacked on it, stored through real intake, gains a Simplify
+// pass that continues one head; that wave is not an integrate wave, so the review gate keeps wave order and wave 1 owns the pinned repair slot.
+// Regression: intake stops appending the wave, or the gate counts it as the integrate continuation and pins the fix run to a block branch.
+describe("plan intake to review gate: two stacked heads", () => {
+  test("wave 1 owns the repair slot after the appended Simplify pass replaces its parent", async () => {
+    execFileMock.mockResolvedValue({ stdout: ghHead("feature/w1"), stderr: "" });
+    const state = await setup();
+    const chief = await start(state);
+    const planner = await newPlanner(state, chief.threadId);
+    await report(state, planner.threadId, { state: "ready", result: "Planned.", plan: waves(3, (n) => (n > 1 ? { dependsOn: [], stackOn: 1 } : {})) });
+    expect(JSON.parse(rowOf(state, planner.threadId).plan_waves)[3]).toMatchObject({ dependsOn: [3] });
+    const ids: Record<number, string> = {};
+    for (const [n, branch, pr, replaces] of [[1, "w1", 1], [2, "w2", 2], [3, "w3", 3], [4, "w3", 3, 3]] as [number, string, number, number?][]) {
+      const opts = ["delegate", "--title", `Wave ${n}`, "--mission", "Do it", "--plan-thread", planner.threadId, "--wave", String(n), "--branch", `feature/${branch}`, "--pr-url", `https://github.com/o/r/pull/${pr}`, ...(replaces ? ["--replaces", ids[replaces]!] : []), "--json"];
+      const out = await state.harness.behavior.runCli(opts, CTX(chief.threadId));
+      expect(out.exitCode, out.stderr).toBe(0);
+      ids[n] = (JSON.parse(out.stdout!) as { threadId: string }).threadId;
+      await report(state, ids[n]!, { state: "ready", result: `Wave ${n} done.\n\n## Deviations from plan\nNone` });
+    }
+    await chiefReview(state, chief.threadId, { workerThreadId: ids[4] });
+    const gate = state.db.prepare("SELECT targets FROM review_gates").get() as { targets: string };
+    expect((JSON.parse(gate.targets) as { threadId: string }[])[0]!.threadId).toBe(ids[1]);
   });
 });
 

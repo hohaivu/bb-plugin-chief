@@ -338,11 +338,16 @@ describe("Chief backend", () => {
     expect(await readFile(path3, "utf8")).toBe(`${wave(3, "Wire up delegation.")}\n`);
 
     const reported = state.sent.at(-1).input[0].text;
-    expect(reported).toContain("Plan: 4 wave(s)");
-    expect(reported).not.toMatch(/Wave \d of 4:/);
-    for (const path of [path1, path2, path3, path4]) expect(reported).not.toContain(path);
+    expect(reported).toContain("Plan: 5 wave(s)");
+    expect(reported).not.toMatch(/Wave \d of [45]:/);
+    const path5 = planFile(state, planner.threadId, 5);
+    for (const path of [path1, path2, path3, path4, path5]) expect(reported).not.toContain(path);
     // Mirrored into Chief's storage so Chief can echo inline-vis previews.
     expect(await readFile(join(state.storageRoot, chief.threadId, "plans", planner.threadId, "plan-2.md"), "utf8")).toBe(`${wave(2, "Migrate the data.")}\n`);
+    const plan5 = await readFile(path5, "utf8");
+    expect(plan5).toContain("- Wave 4 keeps its invariant");
+    expect(await readFile(join(state.storageRoot, chief.threadId, "plans", planner.threadId, "plan-5.md"), "utf8")).toBe(plan5);
+    expect(reported).toContain(`::inline-vis{source="thread-storage" file="plans/${planner.threadId}/plan-5.md"}`);
     expect(reported).toContain(`::inline-vis{source="thread-storage" file="plans/${planner.threadId}/plan-1.md"}`);
     expect(reported).not.toContain("chief_consult");
     expect(reported).toContain(`chief_forge_init (planThreadId: ${planner.threadId}, wave: 1)`);
@@ -353,6 +358,7 @@ describe("Chief backend", () => {
       { path: path2, contracts: "- Wave 2 keeps its invariant", feature: false, reshape: false, title: "Wave 2" },
       { path: path3, contracts: "- Wave 3 keeps its invariant", feature: false, reshape: false, title: "Wave 3" },
       { path: path4, contracts: "- Wave 4 keeps its invariant", feature: false, reshape: false, title: "Wave 4" },
+      { path: planFile(state, planner.threadId, 5), contracts: expect.stringContaining("- Totals stay non-negative\n- Wave 2 keeps its invariant\n- Wave 3 keeps its invariant\n- Wave 4 keeps its invariant\n"), feature: false, reshape: false, dependsOn: [4], title: "Simplify pass" },
     ]);
   });
 
@@ -383,13 +389,14 @@ describe("Chief backend", () => {
     await expect(readFile(join(dirname(path1), "plan.md"), "utf8")).rejects.toThrow();
 
     const reported = state.sent.at(-1).input[0].text;
-    expect(reported).toContain("Plan: 3 wave(s)");
+    expect(reported).toContain("Plan: 4 wave(s)");
 
     const persisted = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
     expect(JSON.parse(persisted.plan_waves)).toEqual([
       { path: path1, contracts: "- Totals stay non-negative", feature: false, reshape: false, title: "Plan" },
       { path: path2, contracts: "- Wave 2 keeps its invariant", feature: false, reshape: false, title: "Wave 2" },
       { path: path3, contracts: "- Wave 3 keeps its invariant", feature: false, reshape: false, title: "Wave 3" },
+      { path: planFile(state, planner.threadId, 4), contracts: expect.stringContaining("- Totals stay non-negative\n- Wave 2 keeps its invariant\n- Wave 3 keeps its invariant\n"), feature: false, reshape: false, dependsOn: [3], title: "Simplify pass" },
     ]);
   });
 
@@ -538,6 +545,7 @@ describe("Chief backend", () => {
       { path: planFile(state, planner.threadId, 2), contracts: "- Wave 2 keeps its invariant", feature: false, reshape: true, title: "Wave 2" },
       { path: planFile(state, planner.threadId, 3), contracts: "- Wave 3 keeps its invariant", feature: true, reshape: true, title: "Wave 3" },
       { path: planFile(state, planner.threadId, 4), contracts: "- Wave 4 keeps its invariant", feature: false, reshape: false, title: "Wave 4" },
+      expect.objectContaining({ path: planFile(state, planner.threadId, 5), feature: false, reshape: false, dependsOn: [4], title: "Simplify pass" }),
     ]);
   });
 
@@ -548,7 +556,7 @@ describe("Chief backend", () => {
     const planner = await plannerOf(state, chief.threadId);
     const opts = { threadId: planner.threadId, projectId: "proj_1" };
     await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "Two waves", plan: JSON.stringify([{ body: PLAN_FIXTURE, feature: true, reshape: true }, { body: wave(2) }]) }, opts);
-    expect(persistedWaves(state, planner.threadId)).toMatchObject([{ feature: true, reshape: true }, { feature: false, reshape: false }]);
+    expect(persistedWaves(state, planner.threadId)).toMatchObject([{ feature: true, reshape: true }, { feature: false, reshape: false }, { feature: false, reshape: false, title: "Simplify pass" }]);
     await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "One wave", plan: PLAN_FIXTURE }, opts);
     expect(persistedWaves(state, planner.threadId)).toEqual([{ path: join(dirname(planFile(state, planner.threadId, 1)), "plan.md"), contracts: "- Totals stay non-negative", title: "Plan" }]);
   });

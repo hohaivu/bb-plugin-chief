@@ -2,6 +2,7 @@
 
 - Relay the planner's ready alert: it carries the wave schedule and the exact next call. Never open or read a plan file yourself.
 - A big feature's chain may end with a reshape wave (make-native): delegate it as an ordinary wave, as its parent's ready alert names.
+- A plan with 2 or more implementation waves ends with a Simplify pass wave that intake adds: delegate it as an ordinary wave, as its parent's ready alert names.
 - A plan that turns out wrong after approval goes to a fresh chief_plan, never revises.
 - A Spec delta that cannot be built goes to a fresh chief_plan.
 - A Spec Writer's `## Open questions` list current behaviour that looks like a bug: relay them to the user. They do not hold the wave's worker.

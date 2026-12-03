@@ -106,9 +106,13 @@ describe("auto-completing absorbed supporting threads", () => {
     expect(stateOf(state, wave1)).toBe("complete");
     await settle();
     expect(stateOf(state, planner.threadId)).toBe("ready");
-    const fix = await cli(["--replaces", wave2, "--kind", "worker"]);
+    // Intake's Simplify pass is the final wave 3.
+    const wave3 = await cli(["--replaces", wave2, "--plan-thread", planner.threadId, "--wave", "3"]);
     await settle();
-    expect(stateOf(state, wave2)).toBe("complete");
+    expect(stateOf(state, planner.threadId)).toBe("ready");
+    const fix = await cli(["--replaces", wave3, "--kind", "worker"]);
+    await settle();
+    expect(stateOf(state, wave3)).toBe("complete");
     await settle();
     expect(stateOf(state, planner.threadId)).toBe("ready");
     expect(state.archivedThreads).toEqual([]);
@@ -132,11 +136,12 @@ describe("auto-completing absorbed supporting threads", () => {
     const forge = ["--pr-url", "https://github.com/acme/shop/pull/90", "--branch", "feature/pr-90"];
     const wave1 = await cli(["--plan-thread", planner.threadId, "--wave", "1", ...forge]);
     const wave2 = await cli(["--replaces", wave1, "--plan-thread", planner.threadId, "--wave", "2", ...forge]);
-    const reviewer = await reviewed(state, chief.threadId, wave2, "approve");
-    await call(state, "chief_complete", { threadId: wave2 }, chief.threadId);
+    const wave3 = await cli(["--replaces", wave2, "--plan-thread", planner.threadId, "--wave", "3", ...forge]);
+    const reviewer = await reviewed(state, chief.threadId, wave3, "approve");
+    await call(state, "chief_complete", { threadId: wave3 }, chief.threadId);
     await settle();
     await settle();
-    expect([wave2, planner.threadId, reviewer].map((id) => stateOf(state, id))).toEqual(["complete", "complete", "complete"]);
+    expect([wave3, planner.threadId, reviewer].map((id) => stateOf(state, id))).toEqual(["complete", "complete", "complete"]);
     expect([state.archivedEnvs, state.archivedThreads]).toEqual([[], []]);
   });
 

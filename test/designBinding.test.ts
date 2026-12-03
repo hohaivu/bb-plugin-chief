@@ -270,8 +270,10 @@ describe("approved design binding", () => {
       await report(state, planner, { state: "ready", result: "Waves written.", plan: [{ body: PLAN_FIXTURE }, { body: "# Wave 2\n\n## Contracts to verify\n- Wave 2 keeps its invariant" }] });
       await approvePlan(state, chief.threadId, planner);
       const script = await tool(state, "chief_forge_init", { title: "Wave 1 work", planThreadId: planner, wave: 1 }, chief.threadId) as string;
-      const body = `Tracking work for Wave 1 work.\n\n<details><summary>Plan — chain of waves 1, 2 of 2 (planner ${planner})</summary>\n\nWaves written.\n</details>\n\n<details><summary>Wave 1 of 2 — Plan</summary>\n\n### Contracts to verify\n- Totals stay non-negative\n</details>\n\n<details><summary>Wave 2 of 2 — Wave 2</summary>\n\n### Contracts to verify\n- Wave 2 keeps its invariant\n</details>`;
-      expect(script).toContain(`\nBODY='${body}'\n`);
+      // Intake appends the Simplify pass wave 3 to this 2-wave plan; the planner waves keep the design-free shape 16bbc52 produced.
+      const body = `Tracking work for Wave 1 work.\n\n<details><summary>Plan — chain of waves 1, 2, 3 of 3 (planner ${planner})</summary>\n\nWaves written.\n</details>\n\n<details><summary>Wave 1 of 3 — Plan</summary>\n\n### Contracts to verify\n- Totals stay non-negative\n</details>\n\n<details><summary>Wave 2 of 3 — Wave 2</summary>\n\n### Contracts to verify\n- Wave 2 keeps its invariant\n</details>\n\n<details><summary>Wave 3 of 3 — Simplify pass</summary>\n\n### Contracts to verify\n- Totals stay non-negative\n- Wave 2 keeps its invariant\n`;
+      expect(script).toContain(`\nBODY='${body}`);
+      expect(script).toMatch(/Wave 3 of 3 — Simplify pass<\/summary>[^']*<\/details>'\n/);
       expect(script).toContain("\nDESIGN_MARKER=''\n");
       expect(script).not.toContain("chief-design");
     });

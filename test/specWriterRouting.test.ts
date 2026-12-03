@@ -167,7 +167,7 @@ describe("worker kinds", () => {
       const before = JSON.parse(planWaves(state, P));
       const text = await skipSpecs(state, chief.threadId, P, "docs already describe this");
       expect(text).toContain(`Specs bypassed for planner ${P} (wave(s) 1, 3)`);
-      expect(JSON.parse(planWaves(state, P))).toEqual([{ ...before[0], specsSkipped: "docs already describe this" }, before[1], { ...before[2], specsSkipped: "docs already describe this" }]);
+      expect(JSON.parse(planWaves(state, P))).toEqual([{ ...before[0], specsSkipped: "docs already describe this" }, before[1], { ...before[2], specsSkipped: "docs already describe this" }, before[3]]);
       const stored = planWaves(state, P);
       expect(await skipSpecs(state, chief.threadId, P, "another reason")).toBe(`Specs on planner ${P} were already bypassed.`);
       expect(planWaves(state, P)).toBe(stored);
@@ -261,11 +261,14 @@ describe("worker kinds", () => {
       await readyIdle(state, worker);
       const w2 = await swap(state, chief, P, 2, worker, "worker");
       await readyIdle(state, w2);
+      // Wave 3 is intake's Simplify pass: every wave is ready only after it.
+      const w3 = await swap(state, chief, P, 3, w2, "worker");
+      await readyIdle(state, w3);
       const rows = countRows(state);
       await expect(delegateWave(state, chief.threadId, P, 1, { kind: "spec-writer" })).rejects.toThrow(
         `A plan has one Spec Writer: it runs on wave 2 once every wave is ready and covers the Spec delta of every spec: true wave — chief_delegate (planThreadId: ${P}, wave: 2, kind: spec-writer).`);
       await expect(delegateWave(state, chief.threadId, P, 2, { kind: "spec-writer", branch: "feature/other", prUrl: CHAIN_PR })).rejects.toThrow(
-        `branch feature/other is not the chain's branch ${CHAIN} (worker ${w2}); a Spec Writer folds onto the chain's one branch.`);
+        `branch feature/other is not the chain's branch ${CHAIN} (worker ${w3}); a Spec Writer folds onto the chain's one branch.`);
       expect(countRows(state)).toBe(rows);
       await delegateWave(state, chief.threadId, P, 2, { kind: "spec-writer" });
       expect(writerOn(state, P, 2)).toMatchObject({ kind: "spec-writer", plan_wave: 2, replaces_thread_id: null, branch: CHAIN, pr_url: CHAIN_PR });
@@ -340,7 +343,10 @@ describe("worker kinds", () => {
       const w2 = await legacyRow(state, chief.threadId, P, 2, null, s2, "feature/legacy");
       for (const id of [s1, w1, s2]) state.db.prepare(`UPDATE managed_threads SET state='complete' WHERE thread_id=?`).run(id);
       await readyIdle(state, w2);
-      expect(lastAlert(state)).toContain(`chief_review (workerThreadId: ${w2}`);
+      // Wave 3 is intake's Simplify pass on the same chain.
+      const w3 = await swap(state, chief, P, 3, w2, "worker");
+      await readyIdle(state, w3);
+      expect(lastAlert(state)).toContain(`chief_review (workerThreadId: ${w3}`);
       for (const writer of [s1, s2]) expect(lastAlert(state)).not.toContain(writer);
     });
 
@@ -710,7 +716,7 @@ describe("docs work list", () => {
     await cloneRows(state, ctx, 400, (n) => `- CLONE-${n}-END`);
     expect(rowOf(state, ctx.s5)).toMatchObject({ state: "blocked", last_report_state: "blocked" });
     // The gate before the failure: chain B's tip cannot be reviewed while its writer is owed.
-    const tip = ownerOn(state, ctx.P, 6).thread_id as string;
+    const tip = ownerOn(state, ctx.P, 7).thread_id as string;
     const gate = () => expect(tool(state, "chief_review", { workerThreadId: tip }, ctx.chief.threadId)).rejects.toThrow(`wave 5's Spec Writer ${ctx.s5} (blocked) is not ready yet.`);
     await gate();
     return { ctx, gate, blocker };
@@ -819,8 +825,8 @@ describe("docs work list", () => {
     const lane = writerOn(state, ctx.P, 4);
     expect(lane).toMatchObject({ replaces_thread_id: ctx.w4 });
 
-    // The old plan's chain B ends: its wave 6 worker stops holding the branch (forced, as putWriter does, then the row cache reloads).
-    state.db.prepare(`UPDATE managed_threads SET state='complete' WHERE thread_id=?`).run(ctx.w6);
+    // The old plan's chain B ends: its wave 7 (Simplify pass) worker stops holding the branch (forced, as putWriter does, then the row cache reloads).
+    state.db.prepare(`UPDATE managed_threads SET state='complete' WHERE thread_id=?`).run(ownerOn(state, ctx.P, 7).thread_id);
     await tool(state, "chief_roster", { todo: { text: "reload the row cache" } }, ctx.chief.threadId);
     const fresh = await plan(state, ctx.chief.threadId, [specImpl(1)]);
     await delegateWave(state, ctx.chief.threadId, fresh.threadId, 1, { replaces: ctx.s5, kind: "spec-writer" });
@@ -839,9 +845,9 @@ describe("docs work list", () => {
     const kinds = await setup();
     const k = await docsChains(kinds, OWN);
     for (const kind of ["worker"]) {
-      await swap(kinds, k.chief, k.P, 6, kinds.db.prepare(`SELECT thread_id FROM managed_threads WHERE plan_thread_id=? AND plan_wave=6 AND role='worker' ORDER BY rowid DESC`).get(k.P)!.thread_id, kind);
+      await swap(kinds, k.chief, k.P, 7, kinds.db.prepare(`SELECT thread_id FROM managed_threads WHERE plan_thread_id=? AND plan_wave=7 AND role='worker' ORDER BY rowid DESC`).get(k.P)!.thread_id, kind);
       expect(lastPrompt(kinds)).not.toContain("Docs work list");
-      await readyIdle(kinds, workerOn(kinds, k.P, 6).thread_id);
+      await readyIdle(kinds, workerOn(kinds, k.P, 7).thread_id);
     }
   });
 

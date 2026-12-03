@@ -28,10 +28,10 @@ export function deferred<T>() {
 
 let worlds = 0;
 /** realPlan: plan P is a real planner row holding `waves`, and the plan deps are the real wave schedule and plan progress (gate actors hidden as in production), not stubs. */
-export type Options = { realPlan?: boolean; projectPath?: string | null; heads?: Record<string, PinnedHead | null>; waves?: PlanWave[]; gitEnv?: NodeJS.ProcessEnv; planBaseOf?: (row: ManagedRow) => { base: string } | { skipped: string } | null };
+export type Options = { realPlan?: boolean; projectPath?: string | null; heads?: Record<string, PinnedHead | null>; waves?: PlanWave[]; simplifyWave?: number; gitEnv?: NodeJS.ProcessEnv; planBaseOf?: (row: ManagedRow) => { base: string } | { skipped: string } | null };
 
 /** A standalone review attempt over real SQLite and the real ThreadStore; only the host, the forge and spawn are doubles. */
-export function world({ realPlan = false, projectPath = null, heads = {}, waves = [], gitEnv, planBaseOf }: Options = {}) {
+export function world({ realPlan = false, projectPath = null, heads = {}, waves = [], simplifyWave, gitEnv, planBaseOf }: Options = {}) {
   const { bb, harness } = sdk.createFakePluginHost({ pluginId: `review-start-${++worlds}` });
   disposals.push(() => harness.lifecycle.dispose());
   const db = bb.storage.database();
@@ -88,7 +88,7 @@ export function world({ realPlan = false, projectPath = null, heads = {}, waves 
   const progress = createPlanProgress<ManagedRow>(store.rows, schedule, ledger, { terminal: (state) => ["complete", "archived", "deleted"].includes(state), busy: (status) => BUSY.has(status) });
   if (realPlan) {
     store.insert({ threadId: "P", role: "planner", projectId: "proj", chiefThreadId: "chief", title: "Plan P", state: "ready", status: "idle" });
-    db.prepare(`UPDATE managed_threads SET plan_waves=? WHERE thread_id='P'`).run(JSON.stringify(waves));
+    db.prepare(`UPDATE managed_threads SET plan_waves=?, plan_simplify_wave=? WHERE thread_id='P'`).run(JSON.stringify(waves), simplifyWave ?? null);
     store.reload();
   }
   const review = createReviewStart<ManagedRow>({

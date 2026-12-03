@@ -102,7 +102,8 @@ export async function docsChains(state: State, notes: DocsNotes = {}, blockB: bo
   const done = (id: string, note?: string) => readyIdle(state, id, note === undefined ? READY : `${READY}\n\n## Docs needed\n${note}`);
   const chainB = { branch: CHAIN_B, prUrl: CHAIN_B_PR };
   const ids: string[] = [];
-  for (let n = 1; n <= 6; n++) {
+  // Wave 7 is intake's Simplify pass on the highest tip (wave 6).
+  for (let n = 1; n <= 7; n++) {
     await delegateWave(state, chief.threadId, P, n, n === 1 ? { branch: CHAIN, prUrl: CHAIN_PR } : n === 5 ? chainB : { replaces: ids[n - 2] });
     ids.push(ownerOn(state, P, n).thread_id as string);
     await done(ids[n - 1]!, notes[`w${n}` as keyof DocsNotes]);

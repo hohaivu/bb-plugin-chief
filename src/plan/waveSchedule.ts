@@ -1,3 +1,4 @@
+import { prompt } from "../prompts";
 /** spec: an implementation wave whose `## Spec delta` the plan's one Spec Writer turns into docs/ after the plan's last wave is ready, on a side branch folded onto the chain branch.
  * baseline: a spec wave whose `## Spec baseline` heading names new docs/specs files whose current behaviour its Spec Writer documents first; set at intake, never re-parsed.
  * specsSkipped: Chief's reason for going without the plan's Spec Writer (the plan-level chief_skip_specs, until it was delegated).
@@ -35,6 +36,22 @@ export function chainOf(waves: WaveLink[], n: number): number[] {
 export function tips(waves: WaveLink[]): number[] {
   return waves.flatMap((wave, index) => !wave.absent && successorOf(waves, index + 1) === null ? [index + 1] : []);
 }
+/** The Simplify pass wave intake appends to a plan with 2+ implementation waves, on the highest-numbered chain tip; null otherwise. */
+export function simplifyWave(waves: (WaveLink & Pick<PlanWave, "design" | "contracts">)[], base: string): { body: string; contracts: string; dependsOn: number[]; feature: false; reshape: false } | null {
+  if (waves.filter((wave) => wave.design !== true).length < 2) return null;
+  const tip = Math.max(...tips(waves));
+  // An artboard contract does not apply to a code pass. Copied level-1/2 headings drop to level 3 so they cannot end this wave's level-2 contract section;
+  // lines inside a fenced code block are literal content and stay as written.
+  const demote = (text: string) => { let fence = false; return text.split("\n").map((line) => {
+    if (/^[ \t]*(```|~~~)/.test(line)) fence = !fence;
+    return fence ? line : line.replace(/^([ \t]*)#{1,2}(?=[ \t])/, "$1###");
+  }).join("\n"); };
+  const contracts = chainOf(waves, tip).map((n) => waves[n - 1]!).filter((wave) => wave.design !== true && wave.contracts).map((wave) => demote(wave.contracts!)).join("\n");
+  const body = prompt("roles/simplify-wave.md", { base, contracts });
+  // Its stored contracts are everything under the template's one contracts heading, its last section; a section scan would stop at a fenced literal heading.
+  const heading = "\n## Contracts to verify\n";
+  return { body, contracts: body.slice(body.indexOf(heading) + heading.length).trim(), dependsOn: [tip], feature: false, reshape: false };
+}
 /** Every chain's head: the waves with no parent. */
 export function heads(waves: WaveLink[]): number[] {
   return waves.flatMap((_, index) => parentOf(waves, index + 1) === null ? [index + 1] : []);
@@ -51,6 +68,7 @@ interface WaveRow {
   plan_thread_id: string | null;
   plan_wave: number | null;
   plan_waves: string | null;
+  plan_simplify_wave?: number | null;
   replaces_thread_id: string | null;
   branch: string | null;
 }
@@ -287,15 +305,21 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
     if (!waves.length || worker.plan_wave == null) return [worker];
     const keep = (latest: Row | undefined) => latest && !isDesignWave(latest) && (latest.thread_id === worker.thread_id || latest.state !== "complete") ? [latest] : [];
     const implementation = waves.flatMap((_, index) => keep(latestWorker(worker.plan_thread_id!, index + 1)));
-    // The first row becomes the pinned gate's repair target (repairTarget). Only the horizontal shape leads with the integrate worker (its head carries its parent block's
-    // code): two or more heads stacked on one wave and exactly one wave continuing a stacked block. Any other plan keeps wave order.
-    const stackedOn = heads(waves).flatMap((head) => waves[head - 1]?.stackOn ?? []);
-    const continuations = waves.flatMap((_, index) => {
-      const [head] = chainOf(waves, index + 1);
-      return head !== index + 1 && waves[head! - 1]?.stackOn !== undefined ? [index + 1] : [];
+    // The first row becomes the pinned gate's repair target (repairTarget). Only the horizontal shape leads with its integrate chain's tip worker (its head carries
+    // its parent block's code): two or more heads stacked on one wave and every continuation of a stacked block on one chain. The lead is the highest continuation
+    // with a row, so a Simplify pass worker that replaced the integrate worker leads. Any other plan keeps wave order.
+    // The shape is read from the planner's waves: the Simplify pass intake recorded on the planner row must not make a plan horizontal.
+    const generated = rows().get(worker.plan_thread_id!)?.plan_simplify_wave;
+    const authored = generated ? waves.slice(0, generated - 1) : waves;
+    const continuationsOf = (list: PlanWave[]) => list.flatMap((_, index) => {
+      const [head] = chainOf(list, index + 1);
+      return head !== index + 1 && list[head! - 1]?.stackOn !== undefined ? [index + 1] : [];
     });
-    const horizontal = stackedOn.some((target, index) => stackedOn.indexOf(target) !== index) && continuations.length === 1;
-    const owner = horizontal ? implementation.find((row) => row.plan_wave === continuations[0]) : undefined;
+    const stackedOn = heads(authored).flatMap((head) => authored[head - 1]?.stackOn ?? []);
+    const integrateHeads = new Set(continuationsOf(authored).map((n) => chainOf(authored, n)[0]));
+    const horizontal = stackedOn.some((target, index) => stackedOn.indexOf(target) !== index) && integrateHeads.size === 1;
+    const lead = horizontal ? continuationsOf(waves).filter((n) => integrateHeads.has(chainOf(waves, n)[0])) : [];
+    const owner = lead.reverse().map((n) => implementation.find((row) => row.plan_wave === n)).find(Boolean);
     return [
       ...(owner ? [owner, ...implementation.filter((row) => row !== owner)] : implementation),
       ...waves.flatMap((_, index) => keep(latestSideWriter(worker.plan_thread_id!, index + 1))),

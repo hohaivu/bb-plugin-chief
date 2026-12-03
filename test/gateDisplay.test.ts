@@ -22,8 +22,11 @@ test("after one target of a passed gate completes, the roster still names the ot
   await delegateWave(state, chief, planner.threadId, 1, { branch: "feature/a", prUrl: PR_A });
   await delegateWave(state, chief, planner.threadId, 2, { branch: "feature/b", prUrl: PR_B });
   const a = workerOn(state, planner.threadId, 1).thread_id as string;
-  const b = workerOn(state, planner.threadId, 2).thread_id as string;
   await readyIdle(state, a);
+  await readyIdle(state, workerOn(state, planner.threadId, 2).thread_id);
+  // Intake's Simplify pass (wave 3) continues wave 2's chain and is that chain's gate target.
+  await delegateWave(state, chief, planner.threadId, 3, { replaces: workerOn(state, planner.threadId, 2).thread_id });
+  const b = workerOn(state, planner.threadId, 3).thread_id as string;
   await readyIdle(state, b);
   await passGate(state, chief, a);
   expect((JSON.parse(gateOf(state, a)!.targets) as { threadId: string }[]).map((target) => target.threadId)).toEqual([a, b]);

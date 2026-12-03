@@ -98,7 +98,7 @@ The transaction runs these steps in order:
 | Role and state | Stored in addition to the common columns |
 | --- | --- |
 | Any ready report | `verdict` (null when the report sends none). Other states store a null verdict. |
-| Planner ready with a plan | `plan_waves`: path, contracts, title, and the flags `dependsOn`, `design`, `spec`, `baseline`, `feature`, `reshape` for each wave. An array plan stores `feature` and `reshape` as booleans on every wave. A string plan stores neither. `checkReport` refuses a non-boolean `design`, `spec`, `feature` or `reshape`, and refuses a `dependsOn` that is not an array of at most one earlier wave number. It also refuses `feature` or `reshape` true together with `design` true. |
+| Planner ready with a plan | `plan_waves`: path, contracts, title, and the flags `dependsOn`, `design`, `spec`, `baseline`, `feature`, `reshape` for each wave. An array plan stores `feature` and `reshape` as booleans on every wave. A string plan stores neither. `plan_simplify_wave`: the Simplify pass wave number, or NULL when intake appends no pass. A report with no plan keeps it. `checkReport` refuses a non-boolean `design`, `spec`, `feature` or `reshape`, and refuses a `dependsOn` that is not an array of at most one earlier wave number. It also refuses `feature` or `reshape` true together with `design` true. |
 | Architect `active` with `epicReview: true` | `plan_review` becomes `requested`. See [architect.md](architect.md). |
 | Architect `active` with `waitingOnUser: true` | `waiting_on_user` is 1. Every later report stores 0. |
 | Worker or reviewer with `fails` | The merged `fails` JSON. A report without `fails` keeps the stored value. |
@@ -186,6 +186,9 @@ Each contract carries its reason.
 - `findingLines` shows ` [<lens id>]` after the location only when the stored `source` is exactly a `LENSES` id. A `reviewer` source, an absent source and any other stored value show nothing. Reason: the verdict file shows which lens found each finding.
 - `findingLines` never fails on a stored value. Reason: findings stored before the `source` rule are not checked again, and a fix brief renders them too.
 - The attach is guarded by `report_seq`, and `report_path` also by `result_rev`. The attach always runs. Reason: see the baseline contract.
+- A planner ready report with an array plan of 2 or more implementation waves stores one extra wave, the Simplify pass wave. The intake appends it after `checkPlan` passes and before the plan files are written. Reason: the plan files, the Chief mirror, `plan_waves` and the alert then include it. The intake also stores its wave number in `plan_simplify_wave`, which the review gate reads.
+- A string plan, and an array plan with fewer than 2 implementation waves, store no extra wave. Reason: the pass applies to multi-wave plans only.
+- `MAX_WAVES` caps the planner's waves only, so a stored plan holds up to `MAX_WAVES + 1` waves. `chief_delegate` accepts `wave` from 1 to `MAX_WAVES + 1`. Reason: the Simplify pass wave is the last stored wave of a full plan. The rules are in [plan chains](plan-chains.md#simplify-pass-wave).
 
 ### Invariants
 
@@ -217,6 +220,7 @@ Each contract carries its reason.
 ### Section helper
 
 `sectionOf` reads one Markdown section of a plan body. It has no fence rule, so a heading inside a fenced code block still counts as a heading. `contractsOf` uses it. Reason: `contractsOf` output is stored and must not change for any body.
+- A fenced heading in a planner's contracts still ends that wave's stored contracts. Reason: a test pins the legacy scan (`test/reportIntake.test.ts`). The Simplify pass wave is the exception and stores its own contracts (see [plan chains](plan-chains.md#simplify-pass-wave)).
 
 - `sectionOf` matches the first heading of any level from 1 to 6 whose text starts with the name. It ignores case and leading spaces or tabs. Reason: `contractsOf` already matched these headings, and its output must not change for any body.
 - `sectionOf` returns the text after the heading line up to the next heading of the same or a higher level, or to the end. Reason: a deeper heading stays in the section, so a nested `###` does not cut a contract list.
