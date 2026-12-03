@@ -1,3 +1,4 @@
+import { prompt } from "../prompts";
 /** spec: an implementation wave whose `## Spec delta` the plan's one Spec Writer turns into docs/ after the plan's last wave is ready, on a side branch folded onto the chain branch.
  * baseline: a spec wave whose `## Spec baseline` heading names new docs/specs files whose current behaviour its Spec Writer documents first; set at intake, never re-parsed.
  * specsSkipped: Chief's reason for going without the plan's Spec Writer (the plan-level chief_skip_specs, until it was delegated).
@@ -34,6 +35,14 @@ export function chainOf(waves: WaveLink[], n: number): number[] {
 /** Every chain's tip. */
 export function tips(waves: WaveLink[]): number[] {
   return waves.flatMap((wave, index) => !wave.absent && successorOf(waves, index + 1) === null ? [index + 1] : []);
+}
+/** The Simplify pass wave intake appends to a plan with 2+ implementation waves, on the highest-numbered chain tip; null otherwise. */
+export function simplifyWave(waves: (WaveLink & Pick<PlanWave, "design" | "contracts">)[], base: string): { body: string; dependsOn: number[]; feature: false; reshape: false } | null {
+  if (waves.filter((wave) => wave.design !== true).length < 2) return null;
+  const tip = Math.max(...tips(waves));
+  // An artboard contract does not apply to a code pass.
+  const contracts = chainOf(waves, tip).map((n) => waves[n - 1]!).filter((wave) => wave.design !== true && wave.contracts).map((wave) => wave.contracts).join("\n");
+  return { body: prompt("roles/simplify-wave.md", { base, contracts }), dependsOn: [tip], feature: false, reshape: false };
 }
 /** Every chain's head: the waves with no parent. */
 export function heads(waves: WaveLink[]): number[] {

@@ -1,4 +1,3 @@
-import { simplifyWave } from "../plan/simplifyWave";
 import { isEpicArchitect, parseEpic } from "../architect/epic";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
@@ -10,7 +9,7 @@ import type { FailEntry, ManagedRow, ReportFinding, ReportParams } from "../type
 import type { ThreadInsert, ThreadStore } from "../db/threadStore";
 import { ALERT_MARKER_ROOM, COMMAND_EXCERPT, MAX_ALERT_LENGTH, clip, failedCommand, fitLines, recordedLines, type RecordedCommand } from "../core/text";
 import { LENSES, lensPicks } from "../review/lenses";
-import { waveTitle } from "../plan/waveSchedule";
+import { simplifyWave, waveTitle } from "../plan/waveSchedule";
 import type { createPlanReview } from "../plan/planReview";
 import type { HostCommands } from "../host/port";
 
