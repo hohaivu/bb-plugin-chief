@@ -105,10 +105,14 @@ describe("plan intake: the Simplify pass wave", () => {
   test("a level-1 contract section with a level-2 subheading keeps every contract in the stored wave and its file", async () => {
     const mixed = "# Wave 2\n\n# Contracts to verify\n- First\n## Extra\n- Second";
     const { list, file } = await stored([{ body: PLAN_FIXTURE }, { body: mixed }]);
-    for (const item of ["Totals stay non-negative", "- First", "- Second", "No file under docs/"]) {
+    for (const item of ["Totals stay non-negative", "- First", "### Extra\n- Second"]) {
       expect(list[2]!.contracts).toContain(item);
       expect(file(3)).toContain(item);
     }
+    // The copied contracts stay inside the generated level-2 contract section: no copied level-1/2 heading follows it.
+    const section = file(3).split(/^## Contracts to verify$/m)[1]!;
+    expect(section).toContain("- Second");
+    expect(section).not.toMatch(/^#{1,2} /m);
   });
 
   test("a string plan stores one wave", async () => {
@@ -172,6 +176,31 @@ describe("plan intake: plan_review", () => {
     expect(revision.threadId).not.toBe(planner.threadId);
     await report(state, revision.threadId, { state: "ready", result: "Revised.", plan: waves(2) });
     expect(rowOf(state, revision.threadId).plan_review).toBeNull();
+  });
+});
+
+// Contract (plan-chains.md Simplify pass wave): a plan of wave 1 plus two heads stacked on it, stored through real intake, gains a Simplify
+// pass that continues one head; that wave is not an integrate wave, so the review gate keeps wave order and wave 1 owns the pinned repair slot.
+// Regression: intake stops appending the wave, or the gate counts it as the integrate continuation and pins the fix run to a block branch.
+describe("plan intake to review gate: two stacked heads", () => {
+  test("wave 1 owns the repair slot after the appended Simplify pass replaces its parent", async () => {
+    execFileMock.mockResolvedValue({ stdout: ghHead("feature/w1"), stderr: "" });
+    const state = await setup();
+    const chief = await start(state);
+    const planner = await newPlanner(state, chief.threadId);
+    await report(state, planner.threadId, { state: "ready", result: "Planned.", plan: waves(3, (n) => (n > 1 ? { dependsOn: [], stackOn: 1 } : {})) });
+    expect(JSON.parse(rowOf(state, planner.threadId).plan_waves)[3]).toMatchObject({ dependsOn: [3] });
+    const ids: Record<number, string> = {};
+    for (const [n, branch, pr, replaces] of [[1, "w1", 1], [2, "w2", 2], [3, "w3", 3], [4, "w3", 3, 3]] as [number, string, number, number?][]) {
+      const opts = ["delegate", "--title", `Wave ${n}`, "--mission", "Do it", "--plan-thread", planner.threadId, "--wave", String(n), "--branch", `feature/${branch}`, "--pr-url", `https://github.com/o/r/pull/${pr}`, ...(replaces ? ["--replaces", ids[replaces]!] : []), "--json"];
+      const out = await state.harness.behavior.runCli(opts, CTX(chief.threadId));
+      expect(out.exitCode, out.stderr).toBe(0);
+      ids[n] = (JSON.parse(out.stdout!) as { threadId: string }).threadId;
+      await report(state, ids[n]!, { state: "ready", result: `Wave ${n} done.\n\n## Deviations from plan\nNone` });
+    }
+    await chiefReview(state, chief.threadId, { workerThreadId: ids[4] });
+    const gate = state.db.prepare("SELECT targets FROM review_gates").get() as { targets: string };
+    expect((JSON.parse(gate.targets) as { threadId: string }[])[0]!.threadId).toBe(ids[1]);
   });
 });
 
