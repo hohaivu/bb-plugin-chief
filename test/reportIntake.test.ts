@@ -639,3 +639,19 @@ describe("checkPlan: every array-plan wave states dependsOn", () => {
     expect(heads(stored)).toEqual([1]);
   });
 });
+
+describe("late report after completion", () => {
+  test("a completion landing after the state check leaves the thread complete and the report is refused", async () => {
+    const w: ReturnType<typeof world> = world({
+      lookupRow: async (id) => {
+        const row = { ...w.store.get(id)! }; // the snapshot report() checks: still active
+        w.db.prepare(`UPDATE managed_threads SET state='complete' WHERE thread_id=?`).run(id); // chief_complete lands now
+        return { row };
+      },
+    });
+    w.seed("w1", "worker");
+
+    await expect(w.intake.report("w1", { state: "ready", result: "Done." }, "proj")).rejects.toThrow("already finished");
+    expect(w.rowOf("w1")).toMatchObject({ state: "complete", report_seq: 0 });
+  });
+});

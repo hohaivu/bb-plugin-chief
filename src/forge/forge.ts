@@ -183,6 +183,7 @@ export type Forge = "github" | "gitlab";
  * PR/MR URL. An explicit URL also names its forge, so callers don't need to
  * re-derive it from a repo checkout that may not even be the right one. */
 export function parsePullRequestRef(input: string): { target: string; repo: string | null; forge: Forge | null } {
+  if (input.trim().startsWith("-")) throw new Error(`pull request reference ${input} starts with "-" and would be read as a forge CLI option`);
   const githubUrl = input.match(/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/);
   if (githubUrl) return { target: githubUrl[3], repo: `${githubUrl[1]}/${githubUrl[2]}`, forge: "github" };
   const gitlabUrl = input.match(/\/([^/\s]+)\/([^/\s]+)\/-\/merge_requests\/(\d+)/);
@@ -271,7 +272,7 @@ export async function markPrReady(pullRequest: string, cwd: string | null): Prom
 /** Best-effort: flips the draft pull request of a branch to ready. A branch name a forge CLI would read as a pull request
  * reference (a bare number, #number, owner/repo#number or a URL) is refused rather than risk flipping another pull request. */
 export async function markBranchReady(branch: string, cwd: string): Promise<{ ready: boolean; error?: string }> {
-  if (/^\d+$/.test(branch) || parsePullRequestRef(branch).target !== branch) return { ready: false, error: `branch ${branch} reads as a pull request reference; record the pull request URL to flip it` };
+  if (/^\d+$/.test(branch) || branch.trim().startsWith("-") || parsePullRequestRef(branch).target !== branch) return { ready: false, error: `branch ${branch} reads as a pull request reference; record the pull request URL to flip it` };
   return markPrReady(branch, cwd);
 }
 
