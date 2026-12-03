@@ -15,4 +15,6 @@ A gate admits one fix run, and a fix run never changes docs/. On an unplanned ga
 - Docs findings on an unplanned gate get a `chief_delegate` route. Chief does not need an override for them.
 - The docs repair never completes a gate target. The target completes only when the gate passes.
 - A busy branch holder blocks the repair. A blocked repair escalates with `chief_continue`.
-- A later docs round replaces the current repair writer. The newest live repair is the repair row.
+- A later docs round replaces the repair tip: the newest live repair that no writer replaces.
+- A complete fix run with no repair tip escalates. It is never named again.
+- A gate's writers stop at the first row that a newer gate names.
