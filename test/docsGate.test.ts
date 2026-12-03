@@ -135,7 +135,7 @@ describe("skipReview docs/ ownership gate", () => {
       const row = await delegate(w.state, w.chief.threadId, "Unpushed", { branch: "never-pushed" });
       await readyIdle(w.state, row.threadId, "Done");
       const reply = await w.call("chief_complete", { threadId: row.threadId, skipReview: "small change" });
-      expect(reply).toContain("docs/ check skipped: could not fetch origin/never-pushed");
+      expect(reply).toContain("docs/ check skipped: could not fetch origin/main and origin/never-pushed");
     });
   });
 
@@ -149,6 +149,22 @@ describe("skipReview docs/ ownership gate", () => {
     const reply = await w.call("chief_complete", { threadId: id, skipReview: "small change" });
     expect(reply).not.toContain("docs/ check skipped");
     expect(w.rowState(id)).toBe("complete");
+  });
+
+  test.each([["skipReview", false], ["a passed gate", true]])("a pull request completion with %s reads the PR head once and fetches once, shared by the docs/ check and the snapshot", async (_label, gated) => {
+    let head = "";
+    const ghCalls: string[][] = [];
+    const w = await world({ ghHead: (call) => { ghCalls.push(call); return JSON.stringify({ headRefName: "task", headRefOid: head, baseRefName: "main" }); } });
+    const id = await w.worker("Fix checkout totals", { prUrl: PR });
+    head = await w.headSha();
+    if (gated) await passGate(w.state, w.chief.threadId, id);
+    w.gitCalls.length = 0;
+    ghCalls.length = 0;
+    const reply = await w.call("chief_complete", gated ? { threadId: id } : { threadId: id, skipReview: "small change" });
+    expect(reply).not.toContain("docs/ check skipped");
+    expect(w.rowState(id)).toBe("complete");
+    expect(w.gitCalls.filter((args) => args[0] === "fetch")).toEqual([["fetch", "--no-tags", "origin", "main", "task"]]);
+    expect(ghCalls.filter((args) => args[0] === "pr" && args[1] === "view")).toHaveLength(1);
   });
 
   describe("C9: a passed gate, override and CLI override run no docs check", () => {
@@ -216,7 +232,7 @@ describe("skipReview docs/ ownership gate", () => {
       const message = await refusal(complete(w, id));
       expect(message).toContain(own.slice(0, 9));
       expect(message).not.toContain("docs: parent wave");
-      expect(w.gitCalls).toContainEqual(["fetch", "origin", "feature-a"]);
+      expect(w.gitCalls).toContainEqual(["fetch", "--no-tags", "origin", "feature-a", "task"]);
       expect(w.rowState(id)).not.toBe("complete");
     });
 
@@ -231,7 +247,7 @@ describe("skipReview docs/ ownership gate", () => {
       expect(reply).not.toContain("docs/ check skipped");
       expect(w.rowState(id)).toBe("complete");
       expect(w.docsReads()).toHaveLength(1);
-      expect(w.gitCalls).toContainEqual(["fetch", "origin", "feature-a"]);
+      expect(w.gitCalls).toContainEqual(["fetch", "--no-tags", "origin", "feature-a", "task"]);
     });
 
     test("the same wave with no plan base is read against origin/HEAD: the parent's docs/ commit is then refused", async () => {
@@ -240,7 +256,7 @@ describe("skipReview docs/ ownership gate", () => {
       const id = await launch(w, planner.threadId, 2, { branch: "task" });
       const message = await refusal(complete(w, id));
       expect(message).toContain("docs: parent wave");
-      expect(w.gitCalls).not.toContainEqual(["fetch", "origin", "feature-a"]);
+      expect(w.gitCalls).not.toContainEqual(["fetch", "--no-tags", "origin", "feature-a", "task"]);
     });
 
     test("a plan started on a branch checks its waves against that branch", async () => {
@@ -250,7 +266,7 @@ describe("skipReview docs/ ownership gate", () => {
       const reply = await complete(w, id);
       expect(reply).not.toContain("docs/ check skipped");
       expect(w.rowState(id)).toBe("complete");
-      expect(w.gitCalls).toContainEqual(["fetch", "origin", "feature-a"]);
+      expect(w.gitCalls).toContainEqual(["fetch", "--no-tags", "origin", "feature-a", "task"]);
     });
 
     test("an unresolved plan base skips the check with its reason, and the skip still completes", async () => {
@@ -276,7 +292,7 @@ describe("skipReview docs/ ownership gate", () => {
       head = await w.headSha();
       const message = await refusal(complete(w, id));
       expect(message).toContain("docs: parent wave");
-      expect(w.gitCalls).not.toContainEqual(["fetch", "origin", "feature-a"]);
+      expect(w.gitCalls).not.toContainEqual(["fetch", "--no-tags", "origin", "feature-a", "task"]);
     });
   });
 });

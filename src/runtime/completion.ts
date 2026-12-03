@@ -1,6 +1,7 @@
 import { type ManagedRow, terminal } from "../types";
 import { clip } from "../core/text";
-import { forgeEnv, markBranchReady, markPrReady, prHead } from "../forge/forge";
+import { forgeEnv, markBranchReady, markPrReady } from "../forge/forge";
+import { type CompletionReads, completionReads } from "../observe/completionSnapshot";
 import { docsCommits } from "../review/impactSlice";
 import { BUSY_STATUSES, MAX_RESULT_LENGTH } from "./constants";
 import { overrideSchema } from "../tools/shapes";
@@ -11,7 +12,7 @@ export function createCompletion(ctx: Ctx) {
   const { bb, chainOwner, isDesignWave, ledger, planBaseOf, planWavesFor, sideLane, store, taskWriters } = ctx;
   /** Why a worker, or a gate's reviewer, may not complete yet, or null when its review gate passed.
    * A design-wave worker needs the owner's recorded approval instead. Completion never needs a re-review or an approve on the latest head. */
-  async function completionRefusal(row: ManagedRow): Promise<string | null> {
+  async function completionRefusal(row: ManagedRow, reads: CompletionReads): Promise<string | null> {
     if (isDesignWave(row)) {
       return row.owner_approval ? null : `${row.thread_id} is design-only work, which only the owner approves: show the user its artboards and record their decision with chief_owner_approval (workerThreadId: ${row.thread_id}), or pass override with a reason to complete anyway.`;
     }
@@ -19,7 +20,7 @@ export function createCompletion(ctx: Ctx) {
     if (row.fix_run === "chat" && !ctx.gateOf(row)) {
       if (row.last_report_state !== "ready") return `chat fix run ${row.thread_id} has no ready report yet: wait for it, or pass override with a reason.`;
       let docs: string | null = null;
-      await docsGate(row, (why) => { docs = why; throw new Error(why); }).catch(() => undefined);
+      await docsGate(row, (why) => { docs = why; throw new Error(why); }, reads).catch(() => undefined);
       return docs;
     }
     const gated = ctx.gateOf(row);
@@ -30,7 +31,7 @@ export function createCompletion(ctx: Ctx) {
 
   /** The skipReview docs/ check: refuses when the pushed branch has a docs/ commit no Spec Writer of this task is recorded on (Chief-Spec-Writer trailer).
    * Fail open: when the history cannot be read the skip proceeds and the returned note says so. Null when clean. */
-  async function docsGate(row: ManagedRow, refuse: (why: string) => never): Promise<string | null> {
+  async function docsGate(row: ManagedRow, refuse: (why: string) => never, reads: CompletionReads): Promise<string | null> {
     const skipped = (reason: string) => `docs/ check skipped: ${reason}; skipReview proceeded without it.`;
     const path = await ctx.projectPath(row.project_id);
     if (!path) return skipped("no local checkout of the project on the plugin server");
@@ -38,7 +39,7 @@ export function createCompletion(ctx: Ctx) {
     if (hostSkip) return skipped(hostSkip);
     let head: { branch: string; sha?: string; base?: string };
     if (row.pr_url) {
-      const pr = await prHead(row.pr_url, path);
+      const pr = await reads.prHead(row.pr_url, path);
       if (!pr) return skipped("cannot read the pull request head from the forge");
       head = pr;
     } else if (row.branch) {
@@ -47,7 +48,7 @@ export function createCompletion(ctx: Ctx) {
       if (pb && "skipped" in pb) return skipped(pb.skipped);
       head = { branch: row.branch, ...pb };
     } else return skipped("no task branch");
-    const found = await docsCommits({ cwd: path, env: forgeEnv(), deadlineMs: 20_000, head });
+    const found = await docsCommits({ cwd: path, env: forgeEnv(), deadlineMs: 20_000, head, fetch: reads.fetch });
     if ("skipped" in found) return skipped(found.skipped);
     const chain = ledger.taskChain(row.thread_id);
     // A chat fix is unplanned: its provenance is the newest non-chat row it replaces (the original plan's target), whose writers stay authorized.
@@ -78,6 +79,7 @@ export function createCompletion(ctx: Ctx) {
     let approved = false;
     let reviewSkipped: string | null = null;
     let docsNote: string | null = null;
+    const reads = completionReads();
     // An implementation-lane Spec Writer never counts as done work: its worker follows, unless its replaces: chain reaches a gate target
     // whose gate passed (a hand-off worker would have no gate). A side-lane writer completes like a worker.
     const implWriter = row.role === "worker" && isWriter(row.kind) && !sideLane(row);
@@ -106,10 +108,10 @@ export function createCompletion(ctx: Ctx) {
       const busyActor = gate && [gate.reviewer_thread_id, gate.tester_thread_id, gate.fixer_thread_id, gate.corrector_thread_id]
         .map((id) => (id ? store.get(id) : undefined)).find((actor) => actor && BUSY_STATUSES.has(actor.state));
       if (busyActor) refuse(`review gate ${gate!.gate_key} is still running ${busyActor.thread_id}; wait for its report.`);
-      docsNote = await docsGate(row, refuse);
+      docsNote = await docsGate(row, refuse, reads);
       reviewSkipped = reason.data!;
     } else if (row.role === "worker" || (row.role === "reviewer" && store.gateFor(threadId))) {
-      const refusal = await completionRefusal(row);
+      const refusal = await completionRefusal(row, reads);
       approved = refusal === null;
       if (refusal) {
         const reason = overrideSchema.safeParse(override);
@@ -122,7 +124,7 @@ export function createCompletion(ctx: Ctx) {
     const replacement = result ? clip(result, MAX_RESULT_LENGTH) : null;
     // A replaced result drops the summary and report file that described the old one.
     // Before the write that queues cleanup, so cleanup cannot run ahead of the evidence. Never throws, never refuses completion.
-    if (row.role === "worker") await ctx.snapshotCompletion(row);
+    if (row.role === "worker") await ctx.snapshotCompletion(row, reads);
     const now = Date.now();
     store.markComplete({ status: live.status, result: replacement, note: overrideNote, now, threadId, cleanupApprovedAt: approved && ctx.state.cleanupActive ? now : null, reviewSkipped });
     const completed = store.get(threadId)!;

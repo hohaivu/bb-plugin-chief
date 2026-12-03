@@ -59,29 +59,26 @@ export type DocsCommit = { sha: string; subject: string; writer: string; paths: 
 export async function docsCommits(opts: {
   cwd: string; env: NodeJS.ProcessEnv; deadlineMs: number;
   head: { branch: string; sha?: string; base?: string };
+  /** Runs `git fetch --no-tags origin <refs>`; a completion passes its shared one so the snapshot reuses the same fetch. */
+  fetch?: (git: ReturnType<typeof gitWithin>, refs: string[]) => Promise<string>;
 }): Promise<{ commits: DocsCommit[]; head: string; base: string } | { skipped: string }> {
   const { branch, sha, base } = opts.head;
   try {
     const git = gitWithin(opts.cwd, opts.env, Date.now() + opts.deadlineMs);
-    const ok = (args: string[]) => git(args).then(() => true, (error: Error) => { if (error.message === "deadline") throw error; return false; });
+    const ok = (run: Promise<string>) => run.then(() => true, (error: Error) => { if (error.message === "deadline") throw error; return false; });
     const read = (args: string[]) => git(args).then((out) => out.trim() || null, (error: Error) => { if (error.message === "deadline") throw error; return null; });
-    if (!await ok(["fetch", "origin", branch])) return { skipped: `could not fetch origin/${branch}` };
-    if (base && !await ok(["fetch", "origin", base])) return { skipped: `could not fetch origin/${base}` };
+    const baseRef = base ? `origin/${base}` : await read(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+    if (!baseRef) return { skipped: "origin/HEAD not set" };
+    // One fetch for base and branch: a stale default branch would pull its newer commits into the range, so a failed fetch skips the check.
+    const refs = [baseRef.replace(/^origin\//, ""), branch];
+    if (!await ok(opts.fetch ? opts.fetch(git, refs) : git(["fetch", "--no-tags", "origin", ...refs]))) return { skipped: `could not fetch ${baseRef} and origin/${branch}` };
     let headSha: string | null;
     if (sha) {
-      if (!await ok(["cat-file", "-e", `${sha}^{commit}`])) return { skipped: `pull request head ${sha.slice(0, 12)} not found after fetching origin/${branch}` };
+      if (!await ok(git(["cat-file", "-e", `${sha}^{commit}`]))) return { skipped: `pull request head ${sha.slice(0, 12)} not found after fetching origin/${branch}` };
       headSha = sha;
     } else {
       headSha = await read(["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`]);
       if (!headSha) return { skipped: `origin/${branch} not found after fetching it` };
-    }
-    let baseRef: string | null;
-    if (base) baseRef = `origin/${base}`;
-    else {
-      baseRef = await read(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-      if (!baseRef) return { skipped: "origin/HEAD not set" };
-      // A stale default branch would pull its newer commits into the range: a failed fetch skips the check.
-      if (!await ok(["fetch", "origin", baseRef.replace(/^origin\//, "")])) return { skipped: `could not fetch ${baseRef}` };
     }
     const mergeBase = await read(["merge-base", baseRef, headSha]);
     if (!mergeBase) return { skipped: `no merge-base between ${baseRef} and ${headSha.slice(0, 12)}` };

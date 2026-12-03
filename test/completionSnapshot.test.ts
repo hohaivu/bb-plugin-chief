@@ -77,7 +77,7 @@ describe("completion snapshot", () => {
   });
 
   test.each([
-    ["the fetch fails", "fetch", /could not fetch origin\/feature\/x/],
+    ["the fetch fails", "fetch", /could not fetch origin\/main and origin\/feature\/x/],
     ["the diff command fails", "diff", /git diff failed/],
   ])("%s: the snapshot is unavailable with the reason, the brief is still kept and completion succeeds", async (_name, fail, note) => {
     const state = await world();
