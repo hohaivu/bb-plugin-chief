@@ -7,7 +7,7 @@ The plan chains domain manages execution topology, branch allocation, pull reque
 ## Domain Terms
 
 - **Plan wave**: an ordered unit of implementation or design work in a plan.
-- **Wave dependency**: the optional `dependsOn` field of a plan wave. It is an array of integers with at most one entry. `[k]` means that the wave builds on wave `k` and continues on its branch. `[]` means that the wave is independent and starts its own branch and pull request. An omitted field means that the wave depends on the previous wave. Wave 1 has no parent dependency.
+- **Wave dependency**: the optional `dependsOn` field of a plan wave. It is an array of integers with at most one entry. `[k]` means that the wave builds on wave `k` and continues on its branch. `[]` means that the wave is independent and starts its own branch and pull request. Every wave of a newly reported array plan states it. A stored wave with no `dependsOn` depends on the previous wave. Wave 1 has no parent dependency. Reason: an implicit default made independent work form one chain, so each wave states its link. Stored plans keep their old reading, so plans in flight do not change.
 - **Wave flags**: the optional booleans of a plan wave: `design`, `spec`, `feature` and `reshape`. A `test` key is refused.
 - **Feature wave**: an implementation wave with `feature: true`. It adds new behaviour. Its review runs the native-design check. A wave that is not `design` is an implementation wave.
 - **Reshape wave**: an implementation wave with `reshape: true`. It is the make-native wave of a big feature. `feature` and `reshape` never mark a design wave. A reshape wave stays the last planner-written wave of its chain. The Simplify pass wave may follow it.
@@ -560,6 +560,8 @@ Decision on the provider hooks: [Command guard runs in provider hooks](../decisi
 - The task branch and pull request of a stacked or branch-based chain are based on its plan base. They never start from `origin/HEAD`, `main`, or `master`. Reason: the pull request must show only the changes of its own chain.
 - A plan with no `stackOn` and a planner with no branch behaves as before. Reason: existing plans must not change.
 - A row with a pull request is archived, and its branch deleted, only after merge proof for each such pull request. Missing or failed forge evidence keeps the row. Reason: until merge the task stays live, so a chat-requested fix can continue it.
+- The Simplify pass wave always states `dependsOn: [tip]`, where `tip` is the highest-numbered chain tip. Reason: the pass depends on that tip, not on the previous wave number.
+- The planner's reshape wave states `dependsOn: [k]`, where `k` is the last feature wave of its chain. Reason: the reshape wave continues the chain that holds the feature.
 
 - Chief has no tool to skip the Simplify pass wave. A worker with nothing to change reports ready with no commit. The gate and the Spec Writer wait for it as an ordinary pending wave. Reason: the pass runs on every plan that qualifies, and the review must see its result.
 
