@@ -81,6 +81,16 @@ describe("plan intake: the Simplify pass wave", () => {
     expect(file(3)).toMatch(/git diff origin\/\S+\.\.\.HEAD/);
   });
 
+  // Regression: a planner's own `contracts` key replaced (or, empty, dropped) the body-derived contracts of its authored waves.
+  test("a JSON-encoded plan's conflicting or empty contracts keys are ignored for authored waves", async () => {
+    const base = (await stored(waves(2))).list;
+    const { list } = await stored(JSON.stringify(waves(2, (n) => ({ contracts: n === 1 ? "Planner override" : "" }))));
+    expect(list).toHaveLength(3);
+    for (const i of [0, 1, 2]) expect(list[i]!.contracts).toBe(base[i]!.contracts);
+    expect(list[0]!.contracts).toContain("Totals stay non-negative");
+    expect(list[2]!.contracts).toContain("Wave 2 keeps its invariant");
+  });
+
   test("one design wave and one implementation wave gain nothing", async () => {
     expect((await stored(waves(2, (n) => (n === 1 ? { design: true } : {})))).list).toHaveLength(2);
   });

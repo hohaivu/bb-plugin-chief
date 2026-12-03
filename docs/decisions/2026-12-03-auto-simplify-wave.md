@@ -18,3 +18,10 @@ Planners did not plan a cleanup pass. A prompt-only rule cannot guarantee one.
 
 - Each qualifying plan runs one more worker before its gate and Spec Writer.
 - A worker with nothing to change reports ready with no commit.
+
+## Known limits
+
+The owner accepts these limits:
+
+- **Nested or mixed-length fences.** When Chief copies a contract section into the Simplify wave, it can change or cut a section whose fences are nested or of mixed length. Examples: a four-backtick fence that holds a three-backtick line, or a fenced `## ...` line inside a level-2 Contracts section.
+- **Plans stored before the `plan_simplify_wave` migration.** A plan that is mid-flight at upgrade, with block-local continuations and no opened gate, can pin a different repair target than main. To prevent this, upgrade when no multi-chain plan is open.
