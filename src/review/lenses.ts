@@ -1,12 +1,12 @@
-import { commandValues, fill, prompt, readPrompt, template } from "../prompts";
+import { commandValues, fill, readPrompt, template } from "../prompts";
 import type { HostCommands } from "../host/port";
 import { FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../reportLimits";
 import type { ModelSelection } from "../types";
+import { EVIDENCE_RULES, GUIDELINE_RULE, SLICE_RULE } from "./reviewBrief";
 
 
 /** Read at load so a missing file stops the plugin from loading; filled per review. */
 const HELPER_HEADER = template("review/helper-header.md");
-const HELPER_CONTEXT = prompt("review/helper-context.md");
 const HELPER_RULES = template("review/helper-rules.md");
 /** The review lenses a gate reviewer can offer to helpers, in fixed order. Their rules are `src/prompts/lenses/<id>.md`. */
 export const LENSES = [
@@ -26,10 +26,20 @@ export function loadLenses(): Lens[] {
   });
 }
 
-/** The content of `review-helper-<id>.md`: a header, the reviewer prompt byte for byte, the lens rules, and the context under `## review-context.md`. */
-export function helperPrompt(reviewerPrompt: string, context: string | null, lens: { name: string; text: string }): string {
-  const header = fill(HELPER_HEADER, { lens: lens.name, context: context !== null ? HELPER_CONTEXT : "" }, "review/helper-header.md");
-  return [header, "", reviewerPrompt, "", `## Lens: ${lens.name}`, lens.text, ...(context !== null ? ["", "## review-context.md", context] : [])].join("\n");
+/** The content of `review-helper-<id>.md`, lens-only: the header (naming the other offered lenses), the shared evidence rules, the targets,
+ * the lens rules, the guideline rule, then the slice rule and the helper context (impact slice and guideline files) when they exist. */
+export function helperPrompt(input: { targets: string; context: string; lens: { name: string; text: string }; offered: { name: string }[] }): string {
+  const { targets, context, lens } = input;
+  const others = input.offered.map((offered) => offered.name).filter((name) => name !== lens.name).join(", ") || "none";
+  const header = fill(HELPER_HEADER, {
+    lens: lens.name, others,
+    maxFindings: String(MAX_FINDINGS), fileMax: String(FINDING_FILE_MAX), messageMax: String(FINDING_MESSAGE_MAX), fixMax: String(FINDING_FIX_MAX),
+  }, "review/helper-header.md");
+  return [
+    header, "", EVIDENCE_RULES, "", "## Targets", targets, "", `## Lens: ${lens.name}`, lens.text, "", GUIDELINE_RULE,
+    ...(context.includes("## Impact slice") ? [SLICE_RULE] : []),
+    ...(context ? ["", context] : []),
+  ].join("\n");
 }
 
 /** The `## Review helpers` lines appended to a first gate review's prompt. `dir` is the absolute folder holding each offered lens's `review-helper-<id>.md`, rendered literally. */

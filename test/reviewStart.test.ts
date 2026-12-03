@@ -411,7 +411,11 @@ describe("lens helpers: a first gate review offers one helper per written lens f
     for (const line of lines) containsAll(line, NOTIFICATIONS_OFF, SPAWN_PREFIX);
   });
 
-  test("each helper file is the helper prompt of the launched prompt before the section, the lens text and the context", async () => {
+  // The helper context is the slice and guideline sections of review-context.md; the targets are read back from the file and checked for their parts.
+  const helperContextOf = (context: string) => context.split("\n\n").filter((section) => /^## (Impact slice|Guideline files)\n/.test(section)).join("\n\n");
+  const targetsOf = (file: string) => file.slice(file.indexOf("## Targets\n") + 11, file.indexOf("\n\n## Lens: "));
+
+  test("each helper file is the lens-only helper prompt: targets, lens and helper context, never the launched prompt", async () => {
     const w = world({ heads: heads1 });
     pinnedOne(w);
 
@@ -419,11 +423,15 @@ describe("lens helpers: a first gate review offers one helper per written lens f
 
     const launched: string = w.reviewerLaunch()!.args.prompt;
     const plain = launched.slice(0, launched.indexOf("\n## Review helpers\n"));
-    const context = w.contexts()[0]!.replace(/\n$/, "");
-    for (const lens of loadLenses()) {
+    const helperContext = helperContextOf(w.contexts()[0]!.replace(/\n$/, ""));
+    const lenses = loadLenses();
+    for (const lens of lenses) {
       const file = artifactOf(w, `review-helper-${lens.id}.md`)!;
-      expect(file).toBe(`${helperPrompt(plain, context, lens)}\n`);
-      containsAll(file, plain, lens.text, `## review-context.md\n${context}`);
+      const targets = targetsOf(file);
+      containsAll(targets, pr(1), headOf("feature/one").sha);
+      expect(targets).not.toContain("git fetch");
+      expect(file).toBe(`${helperPrompt({ targets, context: helperContext, lens, offered: lenses })}\n`);
+      expect(file).not.toContain(plain);
     }
   });
 
@@ -449,7 +457,7 @@ describe("lens helpers: a first gate review offers one helper per written lens f
     expect(lines.some((line) => line.includes(`review-helper-${failed}.md`))).toBe(false);
   });
 
-  test("a failed context write with written helper files: each helper holds the launched plain prompt with its one inline context and no second context block", async () => {
+  test("a failed context write with written helper files: each helper holds its helper context once and no review-context.md block", async () => {
     const w = world({ heads: heads1 });
     pinnedOne(w);
     w.host.writeArtifact.mockImplementation(async (threadId, projectId, name, _content, hostId) => {
@@ -463,13 +471,14 @@ describe("lens helpers: a first gate review offers one helper per written lens f
 
     const launched: string = w.reviewerLaunch()!.args.prompt;
     const plain = launched.slice(0, launched.indexOf("\n## Review helpers\n"));
-    expect(plain.length).toBeGreaterThan(0);
+    const helperContext = helperContextOf(plain.slice(plain.indexOf("## review-context.md\n") + 21));
+    expect(helperContext).toContain("## Impact slice");
     expect(spawnLines(launched)).toHaveLength(4);
     for (const lens of loadLenses()) {
       const file = artifactOf(w, `review-helper-${lens.id}.md`)!;
-      expect(file).toContain(plain);
-      expect(file.slice(file.indexOf(plain) + plain.length)).not.toContain("## review-context.md");
-      expect(file.endsWith(`${lens.text}\n`)).toBe(true);
+      expect(file).not.toContain(plain);
+      expect(file).not.toContain("## review-context.md");
+      expect(file.split(helperContext)).toHaveLength(2);
     }
   });
 

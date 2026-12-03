@@ -87,7 +87,7 @@ test("reviewer, helper and Architect prompts are filled in every case", () => {
   for (const feature of b) for (const reshape of b) for (const contextFile of b) for (const pinned of b)
     texts.push(reviewerPrompt({ subject: "s", chiefThreadId: null, provenance: [], feature, reshape, contextFile, pinned, commands: bbCommands }));
   const lens = { name: "UX", text: "t" };
-  texts.push(helperPrompt("r", "ctx", lens), helperPrompt("r", null, lens));
+  for (const n of [1, 4]) for (const context of ["## Impact slice\n- x", ""]) texts.push(helperPrompt({ targets: "- t", context, lens, offered: LENSES.slice(0, n) }));
   for (const n of [1, 4]) texts.push(lensSection(LENSES.slice(0, n), "/d", {}, bbCommands).join("\n"));
   for (const helperExecution of [{}, { providerId: "codex", model: "m" }]) for (const epicRules of [undefined, "rules"])
     texts.push(architectBrief({ chiefThreadId: "thr_c", question: "q", helperExecution, maxResultLength: 1, epicRules, commands: bbCommands }));
