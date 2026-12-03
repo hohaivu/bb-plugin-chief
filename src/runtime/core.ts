@@ -126,7 +126,7 @@ export function createCore(ctx: Ctx) {
   const store = createThreadStore<ManagedRow>(db, {
     onReload: (owner) => {
       if (!ctx.state.pendingReady) return;
-      // ponytail: sweeps on every reload, O(planners × rows); index by plan_thread_id if rosters grow large.
+      // Sweeps on every reload, O(planners × rows) over the full cache; the reload itself reads only changed rows.
       void ctx.sweep(owner);
     },
   });

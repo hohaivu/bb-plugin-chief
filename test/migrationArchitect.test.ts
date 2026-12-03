@@ -30,7 +30,7 @@ test("the architect migration renames researcher rows, drops the two columns and
 
   bb.storage.migrate(db, MIGRATIONS);
 
-  expect(columnsOf()).toEqual([...kept, "architect_mode", "plan_simplify_wave"]); // architect_mode, plan_simplify_wave: later migrations
+  expect(columnsOf()).toEqual([...kept, "architect_mode", "plan_simplify_wave", "rev"]); // architect_mode, plan_simplify_wave, rev: later migrations
   expect(rows()).toEqual(before);
   expect(db.prepare(`SELECT role FROM chief_models ORDER BY role`).all()).toEqual([{ role: "architect" }, { role: "research-helper" }]);
   for (const table of ["chief_events", "chief_scores", "chief_lessons", "chief_research_calls"]) {

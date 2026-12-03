@@ -93,11 +93,32 @@ export interface ThreadStoreHooks {
 /** SQL guard: the Chief row has no Coordinator link, or its link points at a Coordinator that is complete, archived or deleted. */
 const UNLINKED_OR_DEAD = `(coordinator_thread_id IS NULL OR coordinator_thread_id IN (SELECT thread_id FROM managed_threads WHERE state IN ('complete','archived','deleted')))`;
 
-/** One module owns the managed_threads rows and the cache of them: the cache is replaced only here, and every
- * write reloads it, once per write or once per batch. Other tables stay with their callers. */
+/** One module owns the managed_threads rows and the cache of them: the cache changes only here, and every
+ * write reloads it, once per write or once per batch. A reload re-reads only the rows whose rev passed the last mark. Other tables stay with their callers. */
 export function createThreadStore<Row extends { thread_id: string; role: string; state: string }>(db: Database, hooks: ThreadStoreHooks) {
   const allRows = db.prepare(`SELECT * FROM managed_threads ORDER BY created_at ASC, rowid ASC`);
-  const load = () => new Map((allRows.all() as Row[]).map((row) => [row.thread_id, row]));
+  const changedRows = db.prepare(`SELECT * FROM managed_threads WHERE rev > ? ORDER BY created_at ASC, rowid ASC`);
+  type Stored = Row & { rev: number; created_at: number };
+  let lastRev = 0;
+  let newest = -Infinity; // the cache's last created_at: rows sit in created_at order
+  const load = () => {
+    const loaded = allRows.all() as Stored[];
+    lastRev = loaded.reduce((max, row) => Math.max(max, row.rev), 0);
+    newest = loaded.at(-1)?.created_at ?? -Infinity;
+    return new Map<string, Row>(loaded.map((row) => [row.thread_id, row]));
+  };
+  /** Re-reads only the rows whose rev passed lastRev and sets them in place. A new row older than the newest cached one would
+   * break the created_at, rowid order, so that case (only tests and seeds write an old created_at) does one full load. */
+  const loadChanged = () => {
+    const changed = changedRows.all(lastRev) as Stored[];
+    if (!changed.length) return;
+    if (changed.some((row) => !rows.has(row.thread_id) && row.created_at < newest)) { rows = load(); return; }
+    for (const row of changed) {
+      if (!rows.has(row.thread_id)) newest = row.created_at;
+      rows.set(row.thread_id, row);
+      lastRev = Math.max(lastRev, row.rev);
+    }
+  };
   const allGates = db.prepare(`SELECT * FROM review_gates ORDER BY created_at ASC, rowid ASC`);
   const loadGates = () => (allGates.all() as (Omit<ReviewGate, "targets"> & { targets: string })[]).map((gate) => ({ ...gate, targets: JSON.parse(gate.targets) as GateTarget[] }));
   let rows = load();
@@ -106,7 +127,7 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
 
   /** Load without onReload: completeAbsorbed runs inside the sweep, so a reload there would recurse. */
   function refresh() {
-    rows = load();
+    loadChanged();
     gates = loadGates();
   }
   function reload(owner?: AbortSignal) {
@@ -201,7 +222,7 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
       inBatch();
       db.prepare(`UPDATE managed_threads SET fix_run=? WHERE thread_id=?`).run(run, threadId);
     },
-    /** The live cache: replaced on reload, so read it again each time rather than holding it. */
+    /** The live cache, every row finished ones included: updated in place on reload, so read it again each time rather than holding it. */
     rows: () => rows,
     all: () => [...rows.values()],
     reload,

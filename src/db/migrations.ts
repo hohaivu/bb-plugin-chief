@@ -574,4 +574,13 @@ export const MIGRATIONS = [
     `DROP TABLE IF EXISTS tracker_units`,
     // Planner row: the wave number of the Simplify pass intake appended to its stored schedule, or NULL (none, or stored before this column).
     `ALTER TABLE managed_threads ADD COLUMN plan_simplify_wave INTEGER`,
+    // The store's delta reload reads only the rows whose rev passed its mark: every insert and update takes the table's max rev + 1.
+    `ALTER TABLE managed_threads ADD COLUMN rev INTEGER NOT NULL DEFAULT 0`,
+    `CREATE INDEX managed_threads_rev ON managed_threads (rev)`,
+    `CREATE TRIGGER managed_threads_rev_insert AFTER INSERT ON managed_threads BEGIN
+      UPDATE managed_threads SET rev=(SELECT COALESCE(MAX(rev),0)+1 FROM managed_threads) WHERE rowid=NEW.rowid;
+    END`,
+    `CREATE TRIGGER managed_threads_rev_update AFTER UPDATE ON managed_threads WHEN NEW.rev = OLD.rev BEGIN
+      UPDATE managed_threads SET rev=(SELECT COALESCE(MAX(rev),0)+1 FROM managed_threads) WHERE rowid=NEW.rowid;
+    END`,
 ];

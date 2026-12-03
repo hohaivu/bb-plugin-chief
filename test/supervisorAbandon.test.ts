@@ -390,9 +390,11 @@ const jobs = (world: Awaited<ReturnType<typeof gateWorld>>) => world.state.db.pr
 describe("an abandoned supervisor tick's cleanup", () => {
   test("enqueues no job for a thread without pull requests when the lookup before it was interrupted", async () => {
     const world = await gateWorld({ cleanup: true });
-    for (const forge of [{ prUrl: PR_A }, {}]) {
+    // The PR task finishes last: cleanup asks newest first, so its lookup runs before the no-PR task is reached.
+    for (const forge of [{}, { prUrl: PR_A }]) {
       const { worker } = await world.passed("Fix", forge);
       await world.complete(worker.threadId);
+      await pause(5);
     }
     const lookup = parkForge();
     await abandon(world.state, lookup.hit);

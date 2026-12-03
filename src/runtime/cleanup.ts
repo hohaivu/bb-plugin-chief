@@ -1,4 +1,4 @@
-import { cleanupEligible, deleteSafeBranch, ownedBranch, taskPullRequests } from "../forge/cleanup";
+import { cleanupEligible, cleanupIndex, deleteSafeBranch, ownedBranch, taskPullRequests } from "../forge/cleanup";
 import { clip } from "../core/text";
 import { bounded } from "./exec";
 import { BUSY_STATUSES } from "./constants";
@@ -39,10 +39,10 @@ export function createCleanup(ctx: Ctx) {
   }
   const rowTargets = (id: string) => ledger.targets(id).map((target) => ({ worker_thread_id: target.worker_thread_id, pr_url: target.pr_url }));
   /** True when every pull request tied to the row is known merged; a row with none passes. */
-  async function prsMerged(id: string, rows: ReturnType<typeof store.all>, cwd: string | null, signal?: AbortSignal) {
-    const row = rows.find((candidate) => candidate.thread_id === id);
+  async function prsMerged(id: string, index: ReturnType<typeof cleanupIndex>, cwd: string | null, signal?: AbortSignal) {
+    const row = index.byId.get(id);
     if (!row) return !store.get(id); // no managed row: cleanupStep ends the job; an unread row list keeps it
-    for (const url of taskPullRequests(row, rows, rowTargets)) if (!(await mergeOf(url, cwd, signal))?.merged) return false;
+    for (const url of taskPullRequests(row, index, rowTargets)) if (!(await mergeOf(url, cwd, signal))?.merged) return false;
     return true;
   }
   type CleanupStep = "archive" | "teardown" | "branch" | "storage" | "done";
@@ -111,16 +111,19 @@ export function createCleanup(ctx: Ctx) {
   async function observeCleanup(signal?: AbortSignal) {
     if (!ctx.state.cleanupActive || signal?.aborted) return;
     let eligible = new Set<string>();
-    let rows: ReturnType<typeof store.all> = [];
+    let index = cleanupIndex([]);
     lookupsLeft = MERGE_LOOKUPS_PER_PASS;
     try {
-      rows = store.all();
-      eligible = cleanupEligible(rows, (id) => ledger.targets(id).map((target) => target.worker_thread_id));
+      index = cleanupIndex(store.all());
+      eligible = cleanupEligible(index, (id) => ledger.targets(id).map((target) => target.worker_thread_id));
+      // A thread with a job in any step would be a no-op enqueue: skip it before it spends a lookup. Newest finished first, so old open PRs cannot starve new ones.
+      const queued = new Set((db.prepare(`SELECT thread_id FROM cleanup_jobs`).all() as { thread_id: string }[]).map((job) => job.thread_id));
+      const pending = [...eligible].filter((id) => !queued.has(id)).sort((a, b) => store.get(b)!.updated_at - store.get(a)!.updated_at);
       const insert = db.prepare(`INSERT OR IGNORE INTO cleanup_jobs (thread_id, chief_thread_id, project_id, step, step_at, created_at, updated_at) VALUES (?, ?, ?, 'archive', ?, ?, ?)`);
       const now = Date.now();
-      for (const id of eligible) {
+      for (const id of pending) {
         if (signal?.aborted) return;
-        const merged = await prsMerged(id, rows, null, signal);
+        const merged = await prsMerged(id, index, null, signal);
         if (signal?.aborted) return; // an interrupted lookup answers "not merged" or "no pull request": enqueue nothing from it
         if (!merged) continue;
         const row = store.get(id)!;
@@ -136,7 +139,7 @@ export function createCleanup(ctx: Ctx) {
         if (signal?.aborted) return;
         try {
           // Archive and branch deletion wait for the forge to report every tied pull request merged; unknown keeps the job for a later pass.
-          if ((job.step === "archive" || job.step === "branch") && !(await prsMerged(job.thread_id, rows, null, signal))) {
+          if ((job.step === "archive" || job.step === "branch") && !(await prsMerged(job.thread_id, index, null, signal))) {
             if (signal?.aborted) return;
             continue;
           }
