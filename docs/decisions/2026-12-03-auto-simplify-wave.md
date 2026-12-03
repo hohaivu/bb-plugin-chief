@@ -23,5 +23,5 @@ Planners did not plan a cleanup pass. A prompt-only rule cannot guarantee one.
 
 The owner accepts these limits:
 
-- **Nested or mixed-length fences.** When Chief copies a contract section into the Simplify wave, it can change or cut a section whose fences are nested or of mixed length. Examples: a four-backtick fence that holds a three-backtick line, or a fenced `## ...` line inside a level-2 Contracts section.
-- **Plans stored before the `plan_simplify_wave` migration.** A plan that is mid-flight at upgrade, with block-local continuations and no opened gate, can pin a different repair target than main. To prevent this, upgrade when no multi-chain plan is open.
+- **Nested or mixed-length fences.** Contract sections whose fences are nested or of mixed length may be altered or cut when copied into the Simplify wave. Examples: a four-backtick fence that holds a three-backtick line, or a fenced `## ...` line inside a level-2 Contracts section.
+- **Plans stored before the `plan_simplify_wave` migration.** A plan stored before the migration, mid-flight at upgrade with block-local continuations and no opened gate, may pin a different repair target than main. Avoid it by upgrading with no open multi-chain plan.
