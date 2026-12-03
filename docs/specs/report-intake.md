@@ -186,6 +186,9 @@ Each contract carries its reason.
 - `findingLines` shows ` [<lens id>]` after the location only when the stored `source` is exactly a `LENSES` id. A `reviewer` source, an absent source and any other stored value show nothing. Reason: the verdict file shows which lens found each finding.
 - `findingLines` never fails on a stored value. Reason: findings stored before the `source` rule are not checked again, and a fix brief renders them too.
 - The attach is guarded by `report_seq`, and `report_path` also by `result_rev`. The attach always runs. Reason: see the baseline contract.
+- A planner ready report with an array plan of 2 or more implementation waves stores one extra wave, the Simplify pass wave. The intake appends it after `checkPlan` passes and before the plan files are written. Reason: the plan files, the Chief mirror, `plan_waves` and the alert then include it without more code.
+- A string plan, and an array plan with fewer than 2 implementation waves, store no extra wave. Reason: the pass applies to multi-wave plans only.
+- `MAX_WAVES` caps the planner's waves only, so a stored plan holds up to `MAX_WAVES + 1` waves. `chief_delegate` accepts `wave` from 1 to `MAX_WAVES + 1`. Reason: the Simplify pass wave is the last stored wave of a full plan. The rules are in [plan chains](plan-chains.md#simplify-pass-wave).
 
 ### Invariants
 
