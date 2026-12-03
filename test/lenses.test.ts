@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { helperPrompt, LENSES, lensPicks, lensSection, loadLenses } from "../src/review/lenses";
-import { EVIDENCE_RULES, GUIDELINE_RULE, reviewBrief, type ReviewBriefInput } from "../src/review/reviewBrief";
-import { nativeLines } from "./harness";
+import { EVIDENCE_RULES, GUIDELINE_RULE, reviewBrief, SLICE_RULE, type ReviewBriefInput } from "../src/review/reviewBrief";
 import { disposals, headOf, pr, world } from "./reviewWorld";
 import { FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../src/reportLimits";
 import { bbCommands } from "../src/host/bb";
@@ -50,20 +49,30 @@ test("a helper file is lens-only: no reviewer prompt or reviewer-only section, a
   };
   const brief = reviewBrief(input);
   const lens = loadLenses()[0]!;
-  const file = helperPrompt({ targets: brief.targets, context: brief.helperContext, lens, offered: loadLenses() });
-  expect(file).not.toContain(brief.prompt);
-  for (const part of ["## Contracts to verify", "## Docs ownership", "Block only on:", nativeLines().noReshape, "WORKER BRIEF BODY", "## The previous review", "PREVIOUS VERDICT", "## Plan:"]) expect(file).not.toContain(part);
-  const at = [EVIDENCE_RULES, brief.targets, `## Lens: ${lens.name}\n${lens.text}`, GUIDELINE_RULE, brief.helperContext].map((part) => file.indexOf(part));
+  const file = helperPrompt({ targets: brief.targets, context: brief.helperContext, slice: brief.helperSlice, lens, offered: loadLenses() });
+  // Every reviewer-prompt line outside the shared parts (spec gate, contracts, native design, docs ownership, …) stays out of the helper.
+  const shared = [EVIDENCE_RULES, GUIDELINE_RULE, SLICE_RULE, brief.targets].join("\n");
+  const reviewerOnly = brief.prompt.split("\n").filter((line) => line.trim().length > 20 && !shared.includes(line));
+  expect(reviewerOnly.length).toBeGreaterThan(10);
+  for (const line of reviewerOnly) expect(file).not.toContain(line);
+  // Unpinned, the reviewer context carries the worker brief and report; the helper still does not.
+  const unpinned = reviewBrief({ ...input, worker: { ...input.worker, head: null }, targets: [{ ...target, head: null }] });
+  expect(unpinned.context).toContain("WORKER BRIEF BODY");
+  const loose = helperPrompt({ targets: unpinned.targets, context: unpinned.helperContext, slice: unpinned.helperSlice, lens, offered: [lens] });
+  for (const part of ["WORKER BRIEF BODY", "PREVIOUS VERDICT", input.contractLines[0]!]) expect(loose).not.toContain(part);
+  for (const part of brief.context.split("\n\n").filter((section) => !brief.helperContext.includes(section))) expect(file).not.toContain(part);
+  const at = [EVIDENCE_RULES, brief.targets, `## Lens: ${lens.name}\n${lens.text}`, GUIDELINE_RULE, SLICE_RULE, brief.helperContext].map((part) => file.indexOf(part));
   expect(at.every((index) => index > 0)).toBe(true);
   expect(at).toEqual([...at].sort((a, b) => a - b));
   expect(brief.helperContext).toContain("## Impact slice");
+  expect(brief.helperContext).not.toContain(SLICE_RULE);
   expect(brief.prompt).toContain(EVIDENCE_RULES);
   expect(brief.targets).toContain(PR);
   expect(brief.targets).not.toContain("git fetch");
   // no slice or guideline sections: no context block and no slice rule
   const bare = reviewBrief({ ...input, impactSlices: undefined });
   expect(bare.helperContext).toBe("");
-  expect(helperPrompt({ targets: bare.targets, context: "", lens, offered: [lens] }).endsWith(GUIDELINE_RULE)).toBe(true);
+  expect(helperPrompt({ targets: bare.targets, context: "", slice: false, lens, offered: [lens] }).endsWith(GUIDELINE_RULE)).toBe(true);
 });
 
 test("lensSection has one spawn line per offered lens and none for no lens", () => {

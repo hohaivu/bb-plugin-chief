@@ -8,6 +8,8 @@ import { BUSY_STATUSES } from "../src/runtime/constants";
 import { MIGRATIONS } from "../src/db/migrations";
 import type { ManagedRow, ReportParams } from "../src/types";
 import { createThreadStore, type ThreadInsert } from "../src/db/threadStore";
+import { createObserve } from "../src/observe/events";
+import type { Ctx } from "../src/runtime/context";
 
 // Contract (docs/specs/report-intake.md, Target): createReportIntake(adapters).report is the one owner of chief_report
 // acceptance and publication. Required state commits in one store.batch before any optional step (Next line, recorded
@@ -85,6 +87,7 @@ function world(over: Partial<ReportIntakeAdapters> = {}) {
     recordedCommands: async () => { log.push("recordedCommands"); return []; },
     reportStamp: async () => { log.push("reportStamp"); return "Read at abc1234"; },
     warn: (message) => { warned.push(message); },
+    event: createObserve({ bb, db } as unknown as Ctx).observe.event,
     ...over,
   };
   const intake = createReportIntake(adapters);
@@ -527,20 +530,29 @@ describe("sectionOf", () => {
 });
 
 describe("review_lenses event and finding source", () => {
-  const run = async (role: ManagedRow["role"], params: ReportParams) => {
-    const events: { kind: string; detail?: string | null }[] = [];
-    const w = world({ event: (kind, _row, detail) => { events.push({ kind, detail }); } });
+  // The production event writer on the test database: read chief_events back.
+  const run = async (role: ManagedRow["role"], params: ReportParams, over: Partial<ReportIntakeAdapters> = {}) => {
+    const w = world(over);
     w.seedReviewer();
     if (role !== "reviewer") w.seed("x1", role);
     const accepted = await w.intake.report(role === "reviewer" ? "r1" : "x1", params, "proj").catch((error: Error) => error.message);
-    return { w, accepted, lenses: events.filter((event) => event.kind === "review_lenses") };
+    return { w, accepted, lenses: w.db.prepare(`SELECT thread_id, detail FROM chief_events WHERE kind = 'review_lenses'`).all() as { thread_id: string; detail: string }[] };
   };
   const LINES = "Done.\nLenses:\nSecurity: helper, auth.ts:3\nUX: reviewer\nNope: helper";
 
   test("a ready reviewer report with a Lenses line writes one review_lenses row with the picks", async () => {
     const { lenses } = await run("reviewer", { ...APPROVE, result: LINES });
     expect(lenses).toHaveLength(1);
-    expect(JSON.parse(lenses[0]!.detail!)).toEqual({ helper: ["security"], reviewer: ["ux"] });
+    expect(lenses[0]!.thread_id).toBe("r1");
+    expect(JSON.parse(lenses[0]!.detail)).toEqual({ helper: ["security"], reviewer: ["ux"] });
+  });
+
+  test("a failure later in the same report batch rolls back the review_lenses row and the report", async () => {
+    const { w, accepted, lenses } = await run("reviewer", { ...APPROVE, result: LINES }, { enqueueVerdictComments: () => { throw new Error("comment queue down"); } });
+    expect(accepted).toContain("comment queue down");
+    expect(lenses).toEqual([]);
+    expect(w.count("reviewer_verdicts")).toBe(0);
+    expect(w.rowOf("r1").report_seq).toBe(0);
   });
 
   test.each([

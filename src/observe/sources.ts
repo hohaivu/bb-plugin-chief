@@ -85,7 +85,7 @@ export const textOfContent = (content: unknown): string => typeof content === "s
   : content == null ? "" : JSON.stringify(content);
 
 const chiefEvents: Adapter = async (env) => {
-  const rows = env.ctx.db.prepare(`SELECT at, thread_id, kind, detail FROM chief_events WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT ?`)
+  const rows = env.ctx.db.prepare(`SELECT at, thread_id, kind, detail FROM chief_events WHERE at >= ? AND at < ? AND kind != 'review_lenses' ORDER BY at DESC LIMIT ?`)
     .all(env.since, env.until, MAX_RAW) as { at: number; thread_id: string | null; kind: string; detail: string | null }[];
   return { status: "ok", items: finish(env, rows.map((row) => ({ at: row.at, ...(row.thread_id ? { threadId: row.thread_id } : {}), kind: row.kind, text: row.detail ?? row.kind }))) };
 };

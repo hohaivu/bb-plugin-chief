@@ -66,6 +66,19 @@ describe("daily report job", () => {
     expect(report).toMatch(/\| most request_changes on one thread \| 3 \| 1 \|/);
   });
 
+  // Regression: a newer review_lenses row (activity, not a failure) took one of the 200 detail slots and pushed the oldest failure out.
+  test("review_lenses rows take no failure slot but still count in the scorecard", async () => {
+    const state = await setup();
+    const world = await dailyWorld(state);
+    const hour = Date.now() - 3_600_000;
+    const insert = state.db.prepare(`INSERT INTO chief_events (event_id, at, thread_id, kind, detail) VALUES (?, ?, ?, ?, ?)`);
+    for (let i = 0; i < 200; i++) insert.run(`st-${i}`, hour + i, `thr_f${i}`, "stall", `stall ${i}`);
+    insert.run("rl-1", hour + 500, "thr_r", "review_lenses", '{"helper":[],"reviewer":[]}');
+    const report = await readFile((await world.run()).path!, "utf8");
+    expect(report).toContain("200× stall");
+    expect(report).toMatch(/\| review_lenses \| 1 \| 0 \|/);
+  });
+
   test("a tests_skipped row from before the gate stays readable in the scorecard", async () => {
     const state = await setup();
     const world = await dailyWorld(state);

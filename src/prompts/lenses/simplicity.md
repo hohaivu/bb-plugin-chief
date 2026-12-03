@@ -14,7 +14,7 @@
 - A bug in that code: Edge Cases or the reviewer.
 - Outside input across a trust boundary: Security. Other invalid or absent input: Edge Cases.
 - Human-read text and output: UX.
-- Races, retries, limits and time: Edge Cases.
+- Races, retries, limits and time: Edge Cases. A race that skips an auth check: Security.
 - Contracts, tests, the spec gate, docs ownership and the native-design check: the reviewer only.
 
 ## Do not report

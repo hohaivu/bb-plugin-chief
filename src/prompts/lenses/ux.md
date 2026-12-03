@@ -12,7 +12,7 @@
 - Wrong logic behind the text or output: Edge Cases or the reviewer.
 - Invalid or absent input: Edge Cases. Outside input across a trust boundary: Security.
 - A second copy, a new abstraction or a large file: Code Simplicity.
-- Races, retries, limits and time: Edge Cases.
+- Races, retries, limits and time: Edge Cases. A race that skips an auth check: Security.
 - Contracts, tests, the spec gate, docs ownership and the native-design check: the reviewer only.
 
 ## Do not report

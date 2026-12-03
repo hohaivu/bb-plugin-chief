@@ -56,7 +56,7 @@ const SOURCES: string[] = ["reviewer", ...LENSES.map((lens) => lens.id)];
 /** One Markdown bullet per finding of the given severity, never clipped. */
 export function findingLines(list: ReportFinding[], severity: ReportFinding["severity"]) {
   return list.filter((entry) => entry.severity === severity)
-    .map((entry) => `- ${entry.file}${entry.line ? `:${entry.line}` : ""}${entry.source && entry.source !== "reviewer" ? ` [${entry.source}]` : ""} — ${entry.message}${entry.fix ? ` (fix: ${entry.fix})` : ""}`);
+    .map((entry) => `- ${entry.file}${entry.line ? `:${entry.line}` : ""}${LENSES.some((lens) => lens.id === entry.source) ? ` [${entry.source}]` : ""} — ${entry.message}${entry.fix ? ` (fix: ${entry.fix})` : ""}`);
 }
 
 /** The untrimmed text under the first heading named `name` (any level), up to the next heading of the same or higher level. Undefined without the heading. */
@@ -580,11 +580,9 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
           event("request_changes", store.get(workerId) ?? { thread_id: workerId, project_id: row.project_id });
         }
       }
-      if (row.role === "reviewer" && params.state === "ready" && verdict && event) {
-        const picks = lensPicks(params.result ?? "");
-        if (picks) event("review_lenses", row, JSON.stringify(picks));
-      }
       if (row.role === "reviewer" && params.state === "ready" && verdict) {
+        const picks = event && lensPicks(params.result ?? "");
+        if (picks) event!("review_lenses", row, JSON.stringify(picks));
         enqueueVerdictComments(row, reserved.report_seq, verdict, findingList, params.result, params.recommendation);
       } else if (row.role === "worker" && params.state === "blocked") {
         enqueueBlockedComment(row, reserved.report_seq, params.blocker, params.recommendation);
