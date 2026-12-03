@@ -47,7 +47,11 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 - `insert` has no column for a link between Chiefs.
 - `completeChief` sets the state of one row to `complete`.
 - `moveOpenWork` sets `chief_thread_id` to the successor for each open row of the previous Chief in the same project.
-- Each write reloads the cache, once for each write or once for each `store.batch`.
+- Each write still reloads the cache, once for each write or once for each outermost `store.batch`.
+- A reload re-reads only the rows whose `rev` passed the store's last mark (`src/db/threadStore.ts`, `refresh`). It updates those rows in place in the full cache.
+- The migration's triggers give every inserted or updated `managed_threads` row a `rev` one higher than the table's max (`src/db/migrations.ts`).
+- An inserted row older than the newest cached row forces one full load. Reason: the cache order must stay `created_at, rowid`.
+- The cache still holds every row, finished ones included. Reason: a full reload grew with finished history (about 280 ms at 10.5k rows) on every write.
 
 ### Chief resolution (`activeChiefForProject`, `latestChiefForProject`, `owningChief`, `ensureChief`)
 
