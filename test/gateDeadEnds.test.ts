@@ -54,6 +54,32 @@ describe("an unplanned gate's docs repair", () => {
     expect(world.row(writer.threadId).state).toBe("complete");
   });
 
+  test("a second docs round after the advisory re-review names the current repair writer, and that call is accepted", async () => {
+    const world = await gateWorld();
+    const { worker } = await withFindings(world, [DOCS, CODE]);
+    const fix = await world.delegateTo(renderedDelegation(await world.refusal(world.complete(worker.threadId))));
+    await world.ready(fix.threadId);
+    const first = await world.delegateTo(renderedDelegation(await world.refusal(world.complete(worker.threadId))));
+    await world.ready(first.threadId);
+    const reviewer2 = await world.open(worker.threadId);
+    await world.verdict(reviewer2.threadId, "request_changes", { findings: [DOCS] });
+    world.setIdle(reviewer2.threadId);
+    const refusal = await world.refusal(world.complete(worker.threadId));
+    expect(refusal).toContain("(docsRepair)");
+    const repairCall = renderedDelegation(refusal);
+    expect(repairCall).toEqual({ replaces: first.threadId, kind: "spec-writer" });
+    expect(renderedDelegation(await world.refusal(world.complete(first.threadId)))).toEqual(repairCall);
+    const second = await world.delegateTo(repairCall);
+    expect(world.row(second.threadId)).toMatchObject({ kind: "spec-writer", replaces_thread_id: first.threadId });
+    expect(world.row(first.threadId).state).toBe("complete");
+    expect(world.row(worker.threadId).state).not.toBe("complete");
+    await world.ready(second.threadId);
+    await world.complete(worker.threadId);
+    await world.complete(second.threadId);
+    expect(world.row(worker.threadId).state).toBe("complete");
+    expect(world.row(second.threadId).state).toBe("complete");
+  });
+
   test("with no fix run it replaces the first target, which stays incomplete", async () => {
     const world = await gateWorld();
     const { worker } = await withFindings(world, [DOCS]);

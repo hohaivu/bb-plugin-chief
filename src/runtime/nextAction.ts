@@ -127,7 +127,7 @@ export function createNextAction(ctx: Ctx) {
     const ids = gate.targets.map((target) => target.threadId);
     const chainIds = new Set([...ids, ...(gate.fixer_thread_id ? [gate.fixer_thread_id] : [])].flatMap((id) => ledger.taskChain(id)));
     const writers = store.all().filter((other) => isWriter(other.kind) && other.role === "worker"
-      && (gate.plan_thread_id ? other.plan_thread_id === gate.plan_thread_id : chainIds.has(other.thread_id) || chainIds.has(other.replaces_thread_id ?? "")));
+      && (gate.plan_thread_id ? other.plan_thread_id === gate.plan_thread_id : ledger.taskChain(other.thread_id).some((id) => chainIds.has(id))));
     const settledReviewer = ledger.newestVerdictReviewer(ids);
     const decision = gateDecision<ManagedRow>({
       gate, row: store.get, startRefusal: null, verdictAt: ledger.newestVerdictAt(ids)?.at ?? null, settledReviewer: settledReviewer ? store.get(settledReviewer) : undefined, writers, terminal,
