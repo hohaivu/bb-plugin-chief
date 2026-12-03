@@ -419,11 +419,12 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const contextPath = context
         ? await writeStorage(workerThreadId, `${folder}/review-context.md`, context, workerThreadId, "The context is inlined into the reviewer prompt instead.", toArtifact, subject)
         : null;
-      const { prompt } = reviewBrief({ ...briefInput, contextPath });
+      const { prompt, targets: helperTargets, helperContext, helperSlice } = reviewBrief({ ...briefInput, contextPath });
+      const lenses = previous ? [] : loadLenses();
       // First review only: one helper prompt file per loaded lens, before the launch; a lens whose write fails is not offered.
       const written: { id: string; name: string; path: string }[] = [];
-      for (const lens of previous ? [] : loadLenses()) {
-        const path = await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt(prompt, contextPath ? context : null, lens), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
+      for (const lens of lenses) {
+        const path = await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt({ targets: helperTargets, context: helperContext, slice: helperSlice, lens, offered: lenses }), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
         if (path) written.push({ ...lens, path });
       }
       const thread = await managedSpawn.launch(prepared, {

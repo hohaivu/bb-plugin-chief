@@ -61,6 +61,28 @@ describe("repair briefs", () => {
     expect(brief).toContain(FINDING);
   });
 
+  // Contract (legacy findings): rows stored before source validation reach the fix brief unvalidated. Only an exact lens id
+  // renders as a tag. Regression: an unchecked stored source leaks into the prompt, or a non-string one throws before launch.
+  test("a gate fix run's brief tags only lens-id sources from stored legacy findings", async () => {
+    const state = await setup();
+    const { chief, worker, gate } = await gated(state);
+    await reviewerVerdict(state, gate, "request_changes");
+    const legacy = [
+      { file: "a.ts", line: 1, severity: "blocking", message: "lens", source: "security" },
+      { file: "b.ts", line: 2, severity: "blocking", message: "junk", source: "INJECTED text" },
+      { file: "c.ts", line: 3, severity: "blocking", message: "object", source: { toString: null } },
+      { file: "d.ts", line: 4, severity: "blocking", message: "reviewer", source: "reviewer" },
+    ];
+    state.db.prepare(`UPDATE managed_threads SET findings=? WHERE thread_id=?`).run(JSON.stringify(legacy), gate.reviewer_thread_id);
+    // The store reloads its row cache on its next write.
+    await tool(state, "chief_complete", { threadId: gate.reviewer_thread_id, override: "verdict recorded" }, chief.threadId);
+    const fixRun = (await delegate(state, chief.threadId, "Fix the gate", { replaces: worker, kind: "worker" })).threadId;
+    const brief = fixRunSection(state, fixRun);
+    expect(brief).toContain("- a.ts:1 [security] — lens");
+    for (const line of ["- b.ts:2 — junk", "- c.ts:3 — object", "- d.ts:4 — reviewer"]) expect(brief).toContain(line);
+    expect(brief).not.toContain("INJECTED");
+  });
+
   // plan-5 contract (chat fix): a change the user asks for on completed work is a chat fix: the same Fix run rules, but no verdict, no
   // findings from the old gate are replayed. Regression: a chat fix inherits the old findings and fixes them again.
   test("a chat fix's brief has the fix run rules and replays no old findings", async () => {

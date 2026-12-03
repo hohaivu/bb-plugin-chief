@@ -8,6 +8,8 @@ import { BUSY_STATUSES } from "../src/runtime/constants";
 import { MIGRATIONS } from "../src/db/migrations";
 import type { ManagedRow, ReportParams } from "../src/types";
 import { createThreadStore, type ThreadInsert } from "../src/db/threadStore";
+import { createObserve } from "../src/observe/events";
+import type { Ctx } from "../src/runtime/context";
 
 // Contract (docs/specs/report-intake.md, Target): createReportIntake(adapters).report is the one owner of chief_report
 // acceptance and publication. Required state commits in one store.batch before any optional step (Next line, recorded
@@ -85,6 +87,7 @@ function world(over: Partial<ReportIntakeAdapters> = {}) {
     recordedCommands: async () => { log.push("recordedCommands"); return []; },
     reportStamp: async () => { log.push("reportStamp"); return "Read at abc1234"; },
     warn: (message) => { warned.push(message); },
+    event: createObserve({ bb, db } as unknown as Ctx).observe.event,
     ...over,
   };
   const intake = createReportIntake(adapters);
@@ -523,5 +526,66 @@ describe("sectionOf", () => {
     ["a fence holding mixed markers is not skipped (legacy scan)", "## Contracts to verify\n- a\n```\n~~~\n## Example\n```\n- b", "- a\n```\n~~~"],
   ])("contractsOf: %s", (_name, body, expected) => {
     expect(contractsOf(body)).toBe(expected);
+  });
+});
+
+describe("review_lenses event and finding source", () => {
+  // The production event writer on the test database: read chief_events back.
+  const run = async (role: ManagedRow["role"], params: ReportParams, over: Partial<ReportIntakeAdapters> = {}) => {
+    const w = world(over);
+    w.seedReviewer();
+    if (role !== "reviewer") w.seed("x1", role);
+    const accepted = await w.intake.report(role === "reviewer" ? "r1" : "x1", params, "proj").catch((error: Error) => error.message);
+    return { w, accepted, lenses: w.db.prepare(`SELECT thread_id, detail FROM chief_events WHERE kind = 'review_lenses'`).all() as { thread_id: string; detail: string }[] };
+  };
+  const LINES = "Done.\nLenses:\nSecurity: helper, auth.ts:3\nUX: reviewer\nNope: helper";
+
+  test("a ready reviewer report with a Lenses line writes one review_lenses row with the picks", async () => {
+    const { lenses } = await run("reviewer", { ...APPROVE, result: LINES });
+    expect(lenses).toHaveLength(1);
+    expect(lenses[0]!.thread_id).toBe("r1");
+    expect(JSON.parse(lenses[0]!.detail)).toEqual({ helper: ["security"], reviewer: ["ux"] });
+  });
+
+  test("a failure later in the same report batch rolls back the review_lenses row and the report", async () => {
+    // Inside the open transaction the row is already visible: an event written after commit, or before the batch, fails this test.
+    let seenInBatch: unknown;
+    const w = world({
+      enqueueVerdictComments: () => {
+        seenInBatch = { open: w.db.inTransaction, rows: w.db.prepare(`SELECT thread_id FROM chief_events WHERE kind = 'review_lenses'`).all() };
+        throw new Error("comment queue down");
+      },
+    });
+    w.seedReviewer();
+    const accepted = await w.intake.report("r1", { ...APPROVE, result: LINES }, "proj").catch((error: Error) => error.message);
+    const lenses = w.db.prepare(`SELECT thread_id FROM chief_events WHERE kind = 'review_lenses'`).all();
+    expect(accepted).toContain("comment queue down");
+    expect(seenInBatch).toEqual({ open: true, rows: [{ thread_id: "r1" }] });
+    expect(lenses).toEqual([]);
+    expect(w.count("reviewer_verdicts")).toBe(0);
+    expect(w.rowOf("r1").report_seq).toBe(0);
+  });
+
+  test.each([
+    { name: "no Lenses line", role: "reviewer" as const, params: APPROVE },
+    { name: "a refused report", role: "reviewer" as const, params: { ...APPROVE, result: LINES, findings: [{ ...finding, severity: "nit" as const, source: "bogus" }] } },
+    { name: "a worker", role: "worker" as const, params: { state: "ready" as const, result: LINES } },
+  ])("$name writes no review_lenses row", async ({ role, params }) => {
+    expect((await run(role, params)).lenses).toEqual([]);
+  });
+
+  test("source bogus is refused with a per-field error and nothing saved", async () => {
+    const { w, accepted } = await run("reviewer", { ...APPROVE, findings: [{ ...finding, severity: "nit", source: "bogus" }] });
+    expect(accepted).toContain("findings[0].source is \"bogus\"");
+    expect(w.rowOf("r1").findings).toBeNull();
+  });
+
+  test("a lens source is stored trimmed and shown in the verdict line; reviewer and absent show nothing", async () => {
+    const { w } = await run("reviewer", { ...REQUEST_CHANGES, findings: [{ ...finding, source: " security " }, { ...finding, line: 4, source: "reviewer" }, { ...finding, line: 5 }] });
+    expect(JSON.parse(w.rowOf("r1").findings as string).map((entry: { source?: string }) => entry.source)).toEqual(["security", "reviewer", undefined]);
+    const file = w.writes[0]!.content;
+    expect(file).toContain("- a.ts:3 [security] — wrong");
+    expect(file).toContain("- a.ts:4 — wrong");
+    expect(file).toContain("- a.ts:5 — wrong");
   });
 });
