@@ -13,6 +13,7 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 - **Chain gate**: the newest gate that a row on a worker's `replaces:` chain belongs to, planned or unplanned. It is open while some target is not complete, and closed when every target is complete.
 - **Completed worker**: an unplanned worker that belongs to a closed gate. It gets no second review. See Chain gate.
 - **Docs repair**: a Spec Writer that replaces a row to fix the docs findings of a gate. See Docs Repair.
+- **Repair tip**: the newest live Spec Writer of an unplanned gate that no other writer replaces and that is not a gate target. A later docs round replaces it. See Docs Repair.
 - **Gate decision**: the state that `gateDecision` returns for a gate: start, restart, wait, fix, docsRepair, escalate or pass.
 - **Accepted gap**: a verification gap that Chief accepted before the review and passed in `acceptedGaps`.
 - **Lens**: one review area with a rules file in `src/prompts/lenses/`. The lenses are UX, Code Simplicity, Edge Cases and Security.
@@ -328,6 +329,7 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 - `skipReview` completes a row without the gate. It never stamps `cleanup_approved_at`. Reason: a skipped review is not a pass.
 - `override` completes a row without the gate. It never stamps `cleanup_approved_at`. The note reads `Completed without the review gate: <reason>`. Reason: an override is Chief's decision, not a review result.
 - An implementation-lane Spec Writer completes when its `replaces:` chain reaches a gate target whose gate passed. The chain may pass through the gate's fix run. The gate's pass line names it. It needs no hand-off worker and no override. Reason: the existing passed gate covers this repair path, and an unnecessary hand-off worker would have no gate.
+- When an open gate covers the writer (`gateOf`) and has not passed, `chief_complete` refuses with that gate's line and next call (`markComplete` in src/runtime/completion.ts). It does not refuse with the hand-off worker route. Reason: on a gate, the hand-off worker route was refused, because the target holds the branch.
 
 ### Gate decision
 
@@ -342,7 +344,7 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 | 5 | Docs findings exist, and the current docs repair is blocked. | `escalate` | Names the repair and its blocker. `chief_continue (threadId: <repair>)` answers the blocker in place, or escalate. The repair already reported, so waiting would stall. |
 | 6 | Docs findings exist, and the current docs repair is still working. | `wait` | Names the repair. |
 | 7 | Docs findings exist, and the gate has two or more Spec Writers. | `escalate` | Names each writer and `chief_delegate (replaces: <that writer>, kind: spec-writer)`. Chief checks every repair, then completes with `override`. |
-| 8 | Docs findings exist, and no Spec Writer repair was created after the verdict and is ready. | `docsRepair` | `chief_delegate (replaces: <repair row>, kind: spec-writer)`. The repair row is the branch's latest side-lane Spec Writer on a planned gate. On an unplanned gate it is that writer, else the ready or complete fix run, else the first target. A planned gate without such a writer gives `escalate`. |
+| 8 | Docs findings exist, and no Spec Writer repair was created after the verdict and is ready. | `docsRepair` | `chief_delegate (replaces: <repair row>, kind: spec-writer)`. On a planned gate the repair row is its first Spec Writer target, else `escalate`. On an unplanned gate it is the repair tip, else the ready fix run, else the first Spec Writer target, else the first target. An unplanned gate with a complete fix run and no repair tip gives `escalate`. |
 | 9 | The fix run is blocked or failed. | `escalate` | Names the blocker. A blocked run may get `chief_continue` first. |
 | 10 | Otherwise. | `pass` | Completion is allowed. |
 
@@ -377,7 +379,14 @@ A docs repair is a `kind: spec-writer` delegation that replaces a row of an unpl
 
 - `chief_delegate (replaces: <repair row>, kind: spec-writer)` admits a docs repair only when the gate is unplanned, `gateDecision` is `docsRepair`, and `replaces:` names that exact row. Reason: the decision names the row that the repair replaces.
 - A gate that passes on code findings, or that is not `docsRepair`, refuses a docs repair. Reason: the repair exception covers docs findings only.
-- The repair row is the gate's writer target when one exists. Otherwise it is the ready or complete fix run, or else the first target. Reason: the row keeps the checkout and branch that the gate reviewed.
+- On a planned gate, the repair row is the gate's first Spec Writer target. Reason: the planned side lane keeps its own writer.
+- On an unplanned gate, the repair row is the repair tip, else the ready fix run, else the first Spec Writer target, else the first target. Reason: the row keeps the checkout and branch that the gate reviewed. An earlier repair stays live on the branch, so the newest live repair is the row.
+- A gate target that is a Spec Writer never replaces a live repair or a ready fix run. Reason: the repair tip and the fix run hold the branch that the gate reviewed.
+- A complete fix run with no repair tip gives `escalate`, not `docsRepair`. The text names the complete fix run. Reason: a complete fix run is settled evidence, not a carrier, so no call may name it.
+- A second docs round, for example after the advisory re-review, replaces the current repair writer, which is the repair tip. Reason: the branch-holder check refuses a call that names a superseded row.
+- A docs repair that replaces an earlier repair writer completes that writer as superseded. Reason: a replaced writer takes no further work.
+- An unplanned gate's writers are every Spec Writer whose `replaces:` chain reaches a gate target or the fix run, including repairs of repairs (`gateOf` in src/runtime/nextAction.ts). Reason: otherwise a repair of a repair could never settle the docs.
+- The chain of a writer stops at the first row that a newer gate names. A writer behind that row is not a writer of the older gate. Reason: otherwise a closed gate would wait on a newer gate's repair. The pass line uses the same membership.
 - A docs repair that replaces the fix run completes that run as superseded. Reason: a replaced run takes no further work.
 - A docs repair that replaces a gate target never completes that target. The target completes only through `chief_complete` after the gate passes.
 - A busy branch holder still blocks a docs repair. A holder counts as busy on its live BB thread, not on its managed row. A ready row whose live thread is active still blocks it. Idle gate targets and an idle fix run do not block it. Reason: a row can be ready while its thread writes, and an idle row writes nothing.
@@ -429,6 +438,8 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 | Every final finding of a report meets the intake limits after the branch prefix. The reviewer shortens an over-long message or fix and keeps its problem, target and severity. | Report intake refuses the whole report when one finding is over a limit. |
 | A docs repair is admitted only for the exact row of a `docsRepair` decision, with no busy holder. | A code-only pass and a busy branch both need no repair. |
 | A blocked docs repair gets `escalate` with its in-place `chief_continue` route. | The blocked repair already reported, so waiting stalls. |
+| A complete fix run with no repair tip gives `escalate`, never a `docsRepair` that names it. | A complete fix run is settled evidence, not a carrier. |
+| An unplanned gate's writers stop at the first row that a newer gate names. | A closed gate never waits on a newer gate's repair. |
 
 ## Related Decisions
 

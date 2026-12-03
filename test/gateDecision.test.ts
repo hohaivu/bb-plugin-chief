@@ -136,6 +136,29 @@ describe("gateDecision: docs findings go to a Spec Writer repair, never to a fix
     expect(decide([docsReviewer(), fixerRow()], { gate: gateOf({ fixer_thread_id: "FX" }), writers: [] })).toMatchObject({ kind: "docsRepair", replaces: expect.objectContaining({ thread_id: "FX" }) });
   });
 
+  test("an unplanned gate's second docs round replaces the current repair writer, not the fix run it superseded", () => {
+    const gate = gateOf({ fixer_thread_id: "FX" });
+    const first = writerRow("R1", { created_at: BEFORE_VERDICT, replaces_thread_id: "FX" });
+    expect(decide([docsReviewer(), fixerRow({ state: "complete" })], { gate, writers: [first] })).toMatchObject({ kind: "docsRepair", replaces: expect.objectContaining({ thread_id: "R1" }) });
+    const later = writerRow("R2", { created_at: BEFORE_VERDICT + 1, replaces_thread_id: "R1" });
+    expect(decide([docsReviewer(), fixerRow({ state: "complete" })], { gate, writers: [{ ...first, state: "complete" }, later] })).toMatchObject({ kind: "docsRepair", replaces: expect.objectContaining({ thread_id: "R2" }) });
+    expect(decide([docsReviewer(), fixerRow()], { gate, writers: [{ ...first, state: "complete" }] })).toMatchObject({ kind: "docsRepair", replaces: expect.objectContaining({ thread_id: "FX" }) });
+  });
+
+  test("an unplanned gate with a complete fix run and no live repair escalates instead of naming the complete fix run", () => {
+    const gate = gateOf({ fixer_thread_id: "FX" });
+    const archived = writerRow("R1", { created_at: BEFORE_VERDICT, replaces_thread_id: "FX", state: "archived" });
+    expect(decide([docsReviewer(), fixerRow({ state: "complete" })], { gate, writers: [archived] })).toMatchObject({ kind: "escalate" });
+  });
+
+  test("an unplanned gate on a Spec Writer target names its ready fix run, then the live repair, never the target", () => {
+    const gate = gateOf({ fixer_thread_id: "FX", targets: [{ ...TARGET, threadId: "T" }] });
+    const target = writerRow("T");
+    expect(decide([docsReviewer(), target, fixerRow({ replaces_thread_id: "T" })], { gate, writers: [target] })).toMatchObject({ kind: "docsRepair", replaces: expect.objectContaining({ thread_id: "FX" }) });
+    const first = writerRow("R1", { created_at: BEFORE_VERDICT, replaces_thread_id: "FX" });
+    expect(decide([docsReviewer(), target, fixerRow({ replaces_thread_id: "T", state: "complete" })], { gate, writers: [target, first] })).toMatchObject({ kind: "docsRepair", replaces: expect.objectContaining({ thread_id: "R1" }) });
+  });
+
   test("a busy repair created after the verdict is wait", () => {
     const repair = writerRow("SW3", { created_at: AFTER_VERDICT, state: "active" });
     expect(decide([docsReviewer()], { writers: [repair] })).toMatchObject({ kind: "wait", who: [expect.objectContaining({ thread_id: "SW3" })] });

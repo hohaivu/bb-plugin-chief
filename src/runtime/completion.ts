@@ -26,8 +26,9 @@ export function createCompletion(ctx: Ctx) {
     const gated = ctx.gateOf(row);
     if (!gated) return `${row.thread_id} has no review gate. Start the review gate: chief_review (workerThreadId: ${row.thread_id}${row.plan_thread_id ? "; on a plan it covers every branch, once every wave is ready" : ""}), complete it without one with skipReview (your reason), or pass override with a reason to complete anyway.`;
     if (gated.decision.kind === "pass") return null;
-    return `the review gate ${gated.gate.gate_key} has not passed (${gated.decision.kind}). ${ctx.gateLine(gated.gate, gated.decision)}`;
+    return gateRefusal(gated);
   }
+  const gateRefusal = (gated: NonNullable<ReturnType<Ctx["gateOf"]>>) => `the review gate ${gated.gate.gate_key} has not passed (${gated.decision.kind}). ${ctx.gateLine(gated.gate, gated.decision)}`;
 
   /** The skipReview docs/ check: refuses when the pushed branch has a docs/ commit no Spec Writer of this task is recorded on (Chief-Spec-Writer trailer).
    * Fail open: when the history cannot be read the skip proceeds and the returned note says so. Null when clean. */
@@ -80,15 +81,15 @@ export function createCompletion(ctx: Ctx) {
     let reviewSkipped: string | null = null;
     let docsNote: string | null = null;
     const reads = completionReads();
-    // An implementation-lane Spec Writer never counts as done work: its worker follows, unless its replaces: chain reaches a gate target
-    // whose gate passed (a hand-off worker would have no gate). A side-lane writer completes like a worker.
+    // An implementation-lane Spec Writer never counts as done work: its worker follows, unless its owning gate (the first gate its replaces:
+    // chain reaches, never an older one) passed (a hand-off worker would have no gate). A side-lane writer completes like a worker.
     const implWriter = row.role === "worker" && isWriter(row.kind) && !sideLane(row);
-    const writerPassed = implWriter && ledger.taskChain(threadId).some((id) => {
-      const target = store.get(id);
-      const gated = target && ctx.gateOf(target);
-      return gated?.decision.kind === "pass" && gated.gate.targets.some((t) => t.threadId === id);
-    });
+    const owner = implWriter ? ledger.taskChain(threadId).find((id) => store.gateFor(id)) : undefined;
+    const writerPassed = !!owner && ctx.gateOf(store.get(owner)!)?.decision.kind === "pass";
     if (implWriter && !writerPassed) {
+      // On a gate the hand-off worker would be refused (the target holds the branch): name the gate's own next call.
+      const gated = ctx.gateOf(row);
+      if (gated) throw new Error(`Refusing to complete ${threadId}: ${gateRefusal(gated)}`);
       throw new Error(`Refusing to complete ${threadId}: a Spec Writer's docs need their worker — chief_delegate (${row.plan_thread_id ? `planThreadId: ${row.plan_thread_id}, wave: ${row.plan_wave}, ` : ""}replaces: ${threadId}, kind: worker).`);
     }
     if (writerPassed) {

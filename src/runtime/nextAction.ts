@@ -118,6 +118,15 @@ export function createNextAction(ctx: Ctx) {
   }
   const gateIsOpen = (gate: ReviewGate) => gate.targets.some((target) => store.get(target.threadId)?.state !== "complete");
 
+  /** A writer belongs to a gate through repairs of repairs, but its chain stops at a row another gate names (a newer gate's fix and its repairs). */
+  function inGate(gate: ReviewGate, chainIds: ReadonlySet<string>, threadId: string) {
+    for (const link of ledger.taskChain(threadId)) {
+      if (chainIds.has(link)) return true;
+      if (store.gateFor(link) && store.gateFor(link)!.gate_key !== gate.gate_key) return false;
+    }
+    return false;
+  }
+
   /** A row's review gate and its decision, or null when no gate names the row. An unplanned row that no gate names yet
    * belongs to its chain's open gate: a chat fix or Spec Writer that replaced a gate target. */
   function gateOf(row: ManagedRow): { gate: ReviewGate; decision: GateDecision<ManagedRow> } | null {
@@ -127,7 +136,7 @@ export function createNextAction(ctx: Ctx) {
     const ids = gate.targets.map((target) => target.threadId);
     const chainIds = new Set([...ids, ...(gate.fixer_thread_id ? [gate.fixer_thread_id] : [])].flatMap((id) => ledger.taskChain(id)));
     const writers = store.all().filter((other) => isWriter(other.kind) && other.role === "worker"
-      && (gate.plan_thread_id ? other.plan_thread_id === gate.plan_thread_id : chainIds.has(other.thread_id) || chainIds.has(other.replaces_thread_id ?? "")));
+      && (gate.plan_thread_id ? other.plan_thread_id === gate.plan_thread_id : inGate(gate, chainIds, other.thread_id)));
     const settledReviewer = ledger.newestVerdictReviewer(ids);
     const decision = gateDecision<ManagedRow>({
       gate, row: store.get, startRefusal: null, verdictAt: ledger.newestVerdictAt(ids)?.at ?? null, settledReviewer: settledReviewer ? store.get(settledReviewer) : undefined, writers, terminal,
@@ -160,7 +169,7 @@ export function createNextAction(ctx: Ctx) {
       case "pass": {
         // An implementation-lane Spec Writer that replaced a target completes on this pass too.
         const writers = store.all().filter((other) => other.role === "worker" && isWriter(other.kind) && !schedule.sideLane(other) && !terminal(other.state)
-          && ledger.taskChain(other.thread_id).some((id) => ids.includes(id))).map((other) => other.thread_id);
+          && inGate(gate, new Set(ids), other.thread_id)).map((other) => other.thread_id);
         const completes = [...ids.filter((id) => store.get(id)?.state !== "complete"), ...writers].map((id) => `chief_complete (threadId: ${id})`).join("; ");
         // The advisory re-review asked for changes: they do not reopen the passed gate. Advisory means the reviewer launched after the fix run
         // (a replacement initial reviewer predates it and keeps the plain line). The chat-fix call needs the fix run's open PR; a branch-only gate has none.
