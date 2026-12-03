@@ -17,4 +17,4 @@ pr-agent gave no definitive result in 98 reviews from 2026-11-26 on. Most review
 - A wrong helper finding can block the gate. The worker then needs a fix round.
 - A review can cost up to five threads: the reviewer and four helpers. No per-role cost data exists to measure this.
 - Helpers are read-only by prompt text only. They share one checkout with the reviewer, and no code guard enforces read-only.
-- Supersedes [Translate pr-agent output without re-verification](2026-11-06-pr-agent-no-reverify.md).
+- Supersedes [Translate pr-agent output without re-verification](2026-11-06-pr-agent-no-reverify.md). Superseded in part by [Evidence lens picks and lens-only helpers](2026-12-03-evidence-lens-picks-lens-only-helpers.md).

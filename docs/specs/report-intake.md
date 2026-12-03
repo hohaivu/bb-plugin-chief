@@ -102,7 +102,7 @@ The transaction runs these steps in order:
 | Architect `active` with `epicReview: true` | `plan_review` becomes `requested`. See [architect.md](architect.md). |
 | Architect `active` with `waitingOnUser: true` | `waiting_on_user` is 1. Every later report stores 0. |
 | Worker or reviewer with `fails` | The merged `fails` JSON. A report without `fails` keeps the stored value. |
-| Reviewer | `findings` JSON. Every reviewer report replaces it. A report without findings clears it. |
+| Reviewer | `findings` JSON, with each finding's optional `source`. Every reviewer report replaces it. A report without findings clears it. |
 | Ready with `regression` true and verdict `request_changes` | `regression` is 1. |
 
 The `chief_report` input has no `testsPassed` field, and no rule reads one. The column `tests_passed` stays in the database as a legacy column that nothing writes. Reason: the gate passes on the fix run's ready report, so no test field decides. A chat fix completes on a ready report plus a clean docs inspection (`src/runtime/completion.ts`). Reason: the report is the worker's evidence.
@@ -165,6 +165,7 @@ Each contract carries its reason.
 - A task planner's reports keep their existing admission. Reason: the epic gate covers only epic Architects.
 - A report refused by validation or eligibility writes nothing. This covers every `checkReport` line, a `chief` caller, and a `complete`, `archived`, or `deleted` row. A pending row is not inserted. Reason: a refusal must change nothing.
 - The intake decodes JSON strings of `plan`, `fails`, and `findings` before validation. Reason: the validation reads the decoded value.
+- A finding's `source` is optional. When present, it must be `reviewer` or a lens id from `LENSES`. Any other value refuses the report. Reason: the verdict file names the lens that found each finding.
 - The intake stores accepted findings with `file`, `message`, and `fix` trimmed. Reason: not stated in the code.
 - One transaction holds these writes. Reason: a crash before the full alert still leaves Chief a pointer.
   - The report columns with seq and rev.
@@ -182,6 +183,7 @@ Each contract carries its reason.
   6. The guarded attach.
   7. The delivery.
 - A reviewer verdict has `verdict-<seq>.md` as its full report. The intake never writes `report-<seq>.md` for it. Reason: its verdict file is the full report.
+- `findingLines` shows ` [<lens id>]` after the location of a finding with a lens `source`. A `reviewer` or absent source shows nothing. Reason: the verdict file shows which lens found each finding.
 - The attach is guarded by `report_seq`, and `report_path` also by `result_rev`. The attach always runs. Reason: see the baseline contract.
 
 ### Invariants
