@@ -183,7 +183,8 @@ Each contract carries its reason.
   6. The guarded attach.
   7. The delivery.
 - A reviewer verdict has `verdict-<seq>.md` as its full report. The intake never writes `report-<seq>.md` for it. Reason: its verdict file is the full report.
-- `findingLines` shows ` [<lens id>]` after the location of a finding with a lens `source`. A `reviewer` or absent source shows nothing. Reason: the verdict file shows which lens found each finding.
+- `findingLines` shows ` [<lens id>]` after the location only when the stored `source` is exactly a `LENSES` id. A `reviewer` source, an absent source and any other stored value show nothing. Reason: the verdict file shows which lens found each finding.
+- `findingLines` never fails on a stored value. Reason: findings stored before the `source` rule are not checked again, and a fix brief renders them too.
 - The attach is guarded by `report_seq`, and `report_path` also by `result_rev`. The attach always runs. Reason: see the baseline contract.
 
 ### Invariants

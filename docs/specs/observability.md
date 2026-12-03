@@ -235,7 +235,8 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 | Logs | The items of the `bbLogs` adapter. |
 | Triage | A last line that tells Chief to plan any fix as normal work (`chief_plan`). |
 
-- `review_lenses` is an activity kind (`ACTIVITY_KINDS` in `src/observe/sources.ts`). The scorecard counts it. It never appears in the failure items, recurring patterns or threads with failures. Reason: the pick records show later whether the reviewer misses lenses that matter.
+- `review_lenses` is an activity kind (`ACTIVITY_KINDS` in `src/observe/sources.ts`). The scorecard counts it. It never appears in the failure items, recurring patterns or threads with failures.
+- The event detail query skips `review_lenses` rows before its raw-row cap (5,000) and its item cap. A pick row never takes the place of a failure. Reason: the pick records show later whether the reviewer misses lenses that matter, and they must not hide a real failure.
 - The report has at most 60,000 characters. When it is longer, the builder cuts whole items from the end of the longest section.
 - The builder scrubs the whole report with pattern scrubbing only.
 - The run first deletes the `chief_events` rows older than 90 days. Reason: the ledger stays bounded. The delete runs even when no Chief exists.

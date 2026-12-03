@@ -25,8 +25,9 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 | Entry point | File | Role |
 | --- | --- | --- |
 | `loadLenses()` | `src/review/lenses.ts` | Returns the lenses whose rules file is readable, in fixed order. |
-| `helperPrompt({targets, context, lens, offered})` | `src/review/lenses.ts` | Returns the content of one lens-only helper file. Its header comes from `src/prompts/review/helper-header.md`. |
-| `lensSection(lenses, dir, execution, cmd)` | `src/review/lenses.ts` | Returns the prompt lines under `## Review helpers`. Its text comes from `src/prompts/review/helper-rules.md`. Code fills the lens names and the spawn lines from `cmd.spawnHelper`. |
+| `helperPrompt({targets, context, slice, lens, offered})` | `src/review/lenses.ts` | Returns the content of one lens-only helper file. Its header comes from `src/prompts/review/helper-header.md`. `slice` says whether the impact slice section exists, which adds the slice rule. |
+| `lensSection(lenses, dir, execution, cmd)` | `src/review/lenses.ts` | Returns the prompt lines under `## Review helpers`. Its text comes from `src/prompts/review/helper-rules.md`. Code fills the lens names, the lens ids and the spawn lines from `cmd.spawnHelper`. |
+| `lensPicks(result)` | `src/review/lenses.ts` | Returns the helper and reviewer picks parsed from a result's `Lenses:` lines, or null without that line. It is pure. |
 | `modelFlags(execution)` | `src/host/bb.ts` | Returns the `--provider` and `--model` flags of a model pick. |
 | `reviewContext(input)` | `src/review/reviewStart.ts` | Returns the context text. It is a pure function. |
 | `computeImpactSlice` | `src/review/impactSlice.ts` | Returns the impact slice, the changed paths (`changed`) and the docs history (`docsHistory`). |
@@ -66,7 +67,7 @@ CHANGED: the invariant prefix of `reviewerPrompt` holds the gate rule, the docs-
 
 ### Brief
 
-`reviewBrief` returns `{prompt, context, targets, helperContext}`. It reads nothing else.
+`reviewBrief` returns `{prompt, context, targets, helperContext, helperSlice}`. It reads nothing else.
 
 - A single-worker review names the pull request and its pinned head, with the `git fetch` and `git checkout --detach` command.
 - A plan review (more than one target) says: give one verdict for all targets, and name the branch of each finding.
@@ -76,7 +77,9 @@ CHANGED: the invariant prefix of `reviewerPrompt` holds the gate rule, the docs-
 - The subject header counts target lines: `N pull requests` when all are pinned, `N branches` when none is, and `N pull requests and M branches without a pinned pull request` for a mix. It never calls an unpinned group a pull request.
 - The context holds the worker brief, the recorded commands, the report pointers, the earlier workers, the previous review, the plan files, the waivers, the impact slice, and the guideline files.
 - `targets` holds the target lines without fetch or checkout steps.
-- `helperContext` holds the slice rule, when an impact slice has entries, then the `## Impact slice` and `## Guideline files` sections. It is empty when none of these exists.
+- `helperContext` holds only the `## Impact slice` and `## Guideline files` sections. It is empty when neither exists.
+- `helperSlice` is true when the `## Impact slice` section exists, including a slice whose entries are all skipped. The helper file then gets the slice rule after its guideline rule.
+- The reviewer prompt adds the slice rule only when a slice has entries. Reason: not stated in the code.
 - The prompt has no `## Context` list.
 - When the context is not empty and its file is written, the brief names the absolute path of `review-context.md`. The read-in-full policy sits in the prefix of `reviewerPrompt`, not in the brief. The prompt has no wait rule.
 - When the context file is not written, the prompt ends with `## review-context.md` and the context inline.
@@ -181,14 +184,16 @@ A first gate review may spawn lens helpers. Each helper reviews one lens, and th
 
 ### Lenses
 
+The Scope of each lens is the `## Scope` section of its rules file. The rules file owns the Scope. The table summarizes each Scope and its exclusions.
+
 | Lens | ID | Picked when, with evidence |
 | --- | --- | --- |
-| UX | `ux` | A changed `file:line` in a user-facing screen, text, CLI output or error message. Agent prompts, briefs, agent alert text, tests, docs, benchmark output and logs do not count. |
-| Code Simplicity | `simplicity` | A changed `file:line` that adds a module, an abstraction or an option. Generated code, lock files, fixtures and deleted code do not count. |
-| Edge Cases | `edge-cases` | A changed `file:line` that adds parsing, state, concurrency, limit, time, money or migration logic. A rename, a move or a pure refactor with no new branch does not count. |
-| Security | `security` | A changed `file:line` that touches auth, secrets, outside input, shell, paths, network or permissions. A path or command built only from constants or trusted config, and test fixtures or temp files in the task folder, do not count. |
+| UX | `ux` | A changed `file:line` in the Scope: user-visible flows the diff changes, such as screens, user-facing text, CLI output and error messages. Agent prompts, briefs, agent alert text, tests, docs, benchmark output and logs do not count. |
+| Code Simplicity | `simplicity` | A changed `file:line` in the Scope: the structure of the code the diff adds or changes, including a structural rewrite of existing code. Generated code, lock files, fixtures and deleted code do not count. |
+| Edge Cases | `edge-cases` | A changed `file:line` in the Scope: inputs and states that the diff makes reachable, such as a replaced parser branch. A rename, a move or a pure refactor with no new branch does not count. |
+| Security | `security` | A changed `file:line` in the Scope: code the diff changes that touches auth, secrets, outside input, shell commands, file paths, network or permissions. A path or command built only from constants or trusted config, and test fixtures or temp files in the task folder, do not count. |
 
-The reviewer picks a lens only with evidence: at least one changed `file:line` inside that lens's Scope. The reviewer reads the changed code before it picks, because `--stat` is not enough. The reviewer picks no lens for a docs-only, test-only or config-only change, or for a diff under about 50 changed lines. There is no count cap beyond one helper per lens, so a review has at most four helpers. The reviewer checks a lens with a small in-scope part itself. A helper is for a large in-scope part.
+The reviewer picks a lens only with evidence: at least one changed `file:line` inside that lens's Scope. Before it picks, the reviewer reads the `## Scope` section of each offered lens in its helper file, the file named in its spawn command. Then it applies the exclusions. The reviewer reads the changed code before it picks, because `--stat` is not enough. The reviewer picks no lens for a docs-only, test-only or config-only change, or for a diff under about 50 changed lines. There is no count cap beyond one helper per lens, so a review has at most four helpers. The reviewer checks a lens with a small in-scope part itself. A helper is for a large in-scope part.
 
 Each rules file `src/prompts/lenses/<id>.md` has four headings in this order: Scope, Check, Owned by others and Do not report. The code reads the files at review start from `dist/prompts/lenses/`, then from `src/prompts/lenses/`. The build copies the whole `src/prompts/` folder. A lens whose file cannot be read is not offered.
 
@@ -214,6 +219,7 @@ Reason: each problem has one owner, so two lenses do not report the same problem
    - Each finding has a `file` of 1 to 300 characters, a `message` of 1 to 1000 characters and a `severity` of `blocking` or `nit`.
    - Each finding has an optional `line` that is an integer of 1 or more, and an optional `fix` that is a string of at most 1000 characters.
    - `verdict` is `request_changes` if and only if a finding is blocking. `result` is a string. `regression`, when present, is a boolean.
+   - With more than one target in `## Targets`, each finding's message starts with `[<branch>] `, the branch of a listed target. Reason: the reviewer cannot otherwise tell which target a finding belongs to.
    A `{"blocked": …}` block, no block, or any block that breaks these rules fails that lens.
 7. The reviewer reviews each failed lens itself, after every helper is idle, in `error` or confirmed stopped.
 8. The reviewer uses valid helper findings as given. It does not re-check them in the code.
@@ -233,9 +239,12 @@ Reason: each problem has one owner, so two lenses do not report the same problem
 ### Helper files
 
 - The code writes one file `review-helper-<id>.md` for each lens that loads. It writes the files to the attempt folder before the launch.
-- A file holds, in order: the header, the shared evidence rules (`src/prompts/review/evidence-rules.md`), `## Targets`, `## Lens: <name>` with the lens rules, the guideline rule (`src/prompts/review/guideline-rule.md`), then the slice rule and the `## Impact slice` and `## Guideline files` sections when they exist.
+- A file holds, in order: the header, the shared evidence rules (`src/prompts/review/evidence-rules.md`), `## Targets`, `## Lens: <name>` with the lens rules, the guideline rule (`src/prompts/review/guideline-rule.md`), the slice rule when the `## Impact slice` section exists, then the `## Impact slice` and `## Guideline files` sections when they exist.
 - A file holds no reviewer prompt, worker brief, previous review, contracts, test audit, native-design check, spec gate, docs ownership, worker reports or wave files. Reason: a helper reviews one lens, not the whole change.
 - The header, from `src/prompts/review/helper-header.md`, tells the helper to review only its lens. It forbids `chief_*` calls, thread spawns, file edits, commits, pushes and git commands that change the shared checkout.
+- The header names the other offered lenses, not the eventual picks. Reason: the helper files are written before the reviewer picks.
+- The header scopes the shared evidence rules. The bug-fix regression check, the test audit and worker verification are for the reviewer only, and never authorize a helper finding. Reason: the reviewer alone owns these checks.
+- With more than one target, the header requires each finding's message to start with the branch of its target. See the flow, step 6.
 - The header tells the helper to skip the brief's `git fetch` and `git checkout` steps. The helper reads each target through explicit refs: `git diff <base>...<sha>`, `git show <sha>:<path>` and `git log <sha>`. Reason: the shared checkout holds one pinned head, so other targets are not in its working tree.
 - The helper ends with a fenced `json` block with `verdict`, `findings`, `result` and optional `regression`. A blocked helper ends with a `{"blocked": …}` block instead.
 - Each write uses `writeStorage` with 3 attempts. After 3 failures one Chief alert with key `review-<n>/<attempt>/review-helper-<id>:<worker>` says that the reviewer reviews the lens itself.
