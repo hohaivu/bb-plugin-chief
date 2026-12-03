@@ -633,9 +633,10 @@ describe("Chief backend", () => {
   });
 
   test.each([
-    ["legacy", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }]],
-    ["explicit dependsOn", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }]],
-  ])("a single-chain %s plan holds the one whole-plan review while wave 1 is still active", async (_label, plan) => {
+    ["legacy", true],
+    ["explicit dependsOn", false],
+  ])("a single-chain %s plan holds the one whole-plan review while wave 1 is still active", async (_label, legacy) => {
+    const plan = [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }];
     const state = await setup();
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
@@ -643,6 +644,12 @@ describe("Chief backend", () => {
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "Two waves.", plan }, { threadId: planner.threadId, projectId: "proj_1" });
     await approvePlan(state, chief.threadId, planner.threadId);
+    if (legacy) {
+      // Intake now refuses a missing dependsOn; a plan stored before that rule has none, so strip it from the stored row.
+      const row = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
+      const waves = (JSON.parse(row.plan_waves) as Record<string, unknown>[]).map(({ dependsOn: _drop, ...rest }) => rest);
+      state.db.prepare(`UPDATE managed_threads SET plan_waves=? WHERE thread_id=?`).run(JSON.stringify(waves), planner.threadId);
+    }
     // Rows of a plan written before chains shared a branch: wave 2 is stacked on wave 1's own branch, wave 1 still active.
     await legacyWave(state, chief.threadId, planner.threadId, 1, "feature/a");
     const w2 = await legacyWave(state, chief.threadId, planner.threadId, 2, "feature/b");

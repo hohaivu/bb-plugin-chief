@@ -268,7 +268,7 @@ export function checkPlan(plan: string | unknown[]): string[] {
   // The heading must be in some wave, so it is demanded whenever no readable body has it, even if another body is unreadable.
   if (!bodies.some((body) => body !== undefined && /^[ \t]*#{1,6}[ \t]+what we(?:'re|’re| are) not doing/im.test(body))) {
     errors.push(`plan lacks a "## What we're NOT doing" Markdown heading (any level, not bold text) in some wave; add one.${typeof plan === "string" && plan.startsWith("[")
-      ? " If you meant to send several waves, pass plan as an actual array of {body}, not a JSON string." : ""}`);
+      ? " If you meant to send several waves, pass plan as an actual array of {body, dependsOn}, not a JSON string: dependsOn [] for a chain head, [k] for a wave that continues wave k." : ""}`);
   }
   bodies.forEach((body, index) => {
     if (body !== undefined && !contractsOf(body)) errors.push(`plan wave ${index + 1} lacks a "## Contracts to verify" Markdown heading listing the invariants its worker must keep and its reviewer will check (a heading, not bold text); add one.`);

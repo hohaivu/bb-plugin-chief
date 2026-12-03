@@ -309,6 +309,18 @@ describe("await order by role", () => {
     expect(w.log.slice(-4)).toEqual(["actionLine", "reportStamp", "attachReportFiles", "alertChief"]);
     expect(w.log.filter((entry) => entry === "recordedCommands")).toEqual([]);
   });
+
+  test("a valid-body plan wave without dependsOn is refused before any plan file or plan_waves write", async () => {
+    let writes = 0;
+    const w = world({ writePlan: async () => { writes += 1; return [{ path: "/plans/plan-1.md" }]; } });
+    w.seed("p1", "planner");
+    const plan = [{ body: `${wave(1)}\n\n## What we're NOT doing\n- x`, dependsOn: [] }, { body: wave(2) }];
+
+    await expect(w.intake.report("p1", { state: "ready", plan, result: "Planned." }, "proj")).rejects.toThrow("plan wave 2 dependsOn is missing");
+
+    expect(writes).toBe(0);
+    expect(w.rowOf("p1")).toMatchObject({ report_seq: 0, plan_waves: null });
+  });
 });
 
 const PLAN = [
@@ -602,8 +614,9 @@ describe("checkPlan: every array-plan wave states dependsOn", () => {
   });
 
   test("each wave without dependsOn gets its own line and no follow-on design, stackOn or shared-parent line", () => {
-    const errors = checkPlan([W(1, { design: true }), W(2), W(3, { dependsOn: [], stackOn: 2 })]);
-    expect(missing(errors).map((line) => line.slice(0, 32))).toEqual(["plan wave 1 dependsOn is missing", "plan wave 2 dependsOn is missing"]);
+    // Old defaults (wave 4 on wave 3) would add three follow-ons: design wave 2 has no child, stackOn on a non-head, wave 3 with two children.
+    const errors = checkPlan([W(1), W(2, { dependsOn: [], design: true }), W(3, { dependsOn: [] }), W(4, { stackOn: 1 }), W(5, { dependsOn: [3] })]);
+    expect(missing(errors).map((line) => line.slice(0, 32))).toEqual(["plan wave 1 dependsOn is missing", "plan wave 4 dependsOn is missing"]);
     expect(errors).toHaveLength(2);
   });
 
