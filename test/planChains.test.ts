@@ -22,7 +22,7 @@ describe("worker flows", () => {
       await approvePlan(state, chiefThreadId, planner.threadId);
       return planner;
     }
-    const linear = (long = "Wave 1 keeps its invariant") => [{ body: withContracts(1, long) }, { body: wave(2) }, { body: wave(3) }];
+    const linear = (long = "Wave 1 keeps its invariant") => [{ body: withContracts(1, long), dependsOn: [] }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [2] }];
     const forge = (state: State, chiefThreadId: string, planThreadId: string, waveNo: number) =>
       tool(state, "chief_forge_init", { title: `Wave ${waveNo} work`, planThreadId, wave: waveNo }, chiefThreadId) as Promise<string>;
     const envOf = (state: State, threadId: string) => state.live.get(threadId)!.environmentId;
@@ -81,7 +81,7 @@ describe("worker flows", () => {
     test("a linear plan of N waves runs on one branch, one pull request and one worker worktree", async () => {
       const state = await setup();
       const chief = await start(state);
-      const planner = await chainPlan(state, chief.threadId, [{ body: withContracts(1, "ok") }, { body: wave(2) }, { body: wave(3) }, { body: wave(4) }]);
+      const planner = await chainPlan(state, chief.threadId, [{ body: withContracts(1, "ok"), dependsOn: [] }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [2] }, { body: wave(4), dependsOn: [3] }]);
       await delegateWave(state, chief.threadId, planner.threadId, 1, { branch: "feature/chain", prUrl: PR_A, issueUrl: "https://github.com/o/r/issues/9" });
       const workers = [workerOn(state, planner.threadId, 1).thread_id as string];
       for (const n of [2, 3]) {
@@ -102,7 +102,7 @@ describe("worker flows", () => {
     test("two independent heads each get their own branch, pull request and worktree; a replacement across chains is refused before any spawn", async () => {
       const state = await setup();
       const chief = await start(state);
-      const planner = await chainPlan(state, chief.threadId, [{ body: withContracts(1, "ok") }, { body: wave(2) }, { body: wave(3), dependsOn: [] }, { body: wave(4), dependsOn: [3] }]);
+      const planner = await chainPlan(state, chief.threadId, [{ body: withContracts(1, "ok"), dependsOn: [] }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [] }, { body: wave(4), dependsOn: [3] }]);
       await delegateWave(state, chief.threadId, planner.threadId, 1, { branch: "feature/a", prUrl: PR_A });
       const a = workerOn(state, planner.threadId, 1).thread_id as string;
       await forge(state, chief.threadId, planner.threadId, 3);
@@ -146,7 +146,7 @@ describe("worker flows", () => {
 
     // Contracts (stacked-branch worktrees, wave 2): a head with stackOn: k builds on wave k's chain. Its base is fixed by the plan, and it starts once wave k's worker is ready.
     describe("stacked chains", () => {
-      const STACKED = () => [{ body: withContracts(1, "ok") }, { body: wave(2) }, { body: wave(3), dependsOn: [], stackOn: 1 }, { body: wave(4), dependsOn: [3] }];
+      const STACKED = () => [{ body: withContracts(1, "ok"), dependsOn: [] }, { body: wave(2), dependsOn: [1] }, { body: wave(3), dependsOn: [], stackOn: 1 }, { body: wave(4), dependsOn: [3] }];
       /** An approved stacked plan; wave 1 is delegated on feature/a when `delegateParent`. */
       async function stackedPlan(state: State, chiefThreadId: string, delegateParent = true) {
         const planner = await chainPlan(state, chiefThreadId, STACKED());

@@ -208,7 +208,7 @@ describe("Chief backend", () => {
     expect(state.spawned.at(-1)?.title).toBe("Plan · X");
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
-      state: "ready", result: "Two waves", plan: [{ body: PLAN_FIXTURE }, { body: wave(2) }],
+      state: "ready", result: "Two waves", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     await state.harness.behavior.callAgentTool("chief_consult", {
       planThreadId: planner.threadId, title: "Consult · X", mission: "Review the plan",
@@ -250,7 +250,7 @@ describe("Chief backend", () => {
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
-      state: "ready", result: "Change totals.ts", plan: [{ body: PLAN_FIXTURE }],
+      state: "ready", result: "Change totals.ts", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
 
     const reported = state.sent.at(-1).input[0].text;
@@ -305,7 +305,7 @@ describe("Chief backend", () => {
     const worker = (await status(state)).threads.find((row) => row.role === "worker")!;
 
     await expect(state.harness.behavior.callAgentTool("chief_report", {
-      state: "ready", result: "Done", plan: [{ body: PLAN_FIXTURE }, { body: wave(2) }],
+      state: "ready", result: "Done", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [1] }],
     }, { threadId: worker.threadId, projectId: "proj_1" })).rejects.toThrow(/plan is only for a planner's ready report \(role is worker\)/);
   });
 
@@ -322,10 +322,10 @@ describe("Chief backend", () => {
       state: "ready",
       result: "Three waves: schema, migration, then delegation.",
       plan: [
-        { body: PLAN_FIXTURE },
-        { body: wave(2, "Migrate the data.") },
-        { body: wave(3, "Wire up delegation.") },
-        { body: wave(4) },
+        { body: PLAN_FIXTURE, dependsOn: [] },
+        { body: wave(2, "Migrate the data."), dependsOn: [1] },
+        { body: wave(3, "Wire up delegation."), dependsOn: [2] },
+        { body: wave(4), dependsOn: [3] },
       ],
     }, { threadId: planner.threadId, projectId: "proj_1" });
 
@@ -354,10 +354,10 @@ describe("Chief backend", () => {
 
     const persisted = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
     expect(JSON.parse(persisted.plan_waves)).toEqual([
-      { path: path1, contracts: "- Totals stay non-negative", feature: false, reshape: false, title: "Plan" },
-      { path: path2, contracts: "- Wave 2 keeps its invariant", feature: false, reshape: false, title: "Wave 2" },
-      { path: path3, contracts: "- Wave 3 keeps its invariant", feature: false, reshape: false, title: "Wave 3" },
-      { path: path4, contracts: "- Wave 4 keeps its invariant", feature: false, reshape: false, title: "Wave 4" },
+      { path: path1, contracts: "- Totals stay non-negative", dependsOn: [], feature: false, reshape: false, title: "Plan" },
+      { path: path2, contracts: "- Wave 2 keeps its invariant", dependsOn: [1], feature: false, reshape: false, title: "Wave 2" },
+      { path: path3, contracts: "- Wave 3 keeps its invariant", dependsOn: [2], feature: false, reshape: false, title: "Wave 3" },
+      { path: path4, contracts: "- Wave 4 keeps its invariant", dependsOn: [3], feature: false, reshape: false, title: "Wave 4" },
       { path: planFile(state, planner.threadId, 5), contracts: expect.stringContaining("- Totals stay non-negative\n- Wave 2 keeps its invariant\n- Wave 3 keeps its invariant\n- Wave 4 keeps its invariant\n"), feature: false, reshape: false, dependsOn: [4], title: "Simplify pass" },
     ]);
   });
@@ -375,9 +375,9 @@ describe("Chief backend", () => {
       state: "ready",
       result: "Two waves, JSON-encoded.",
       plan: JSON.stringify([
-        { body: PLAN_FIXTURE },
-        { body: wave(2, "Migrate the data.") },
-        { body: wave(3) },
+        { body: PLAN_FIXTURE, dependsOn: [] },
+        { body: wave(2, "Migrate the data."), dependsOn: [1] },
+        { body: wave(3), dependsOn: [2] },
       ]),
     }, { threadId: planner.threadId, projectId: "proj_1" });
 
@@ -393,9 +393,9 @@ describe("Chief backend", () => {
 
     const persisted = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
     expect(JSON.parse(persisted.plan_waves)).toEqual([
-      { path: path1, contracts: "- Totals stay non-negative", feature: false, reshape: false, title: "Plan" },
-      { path: path2, contracts: "- Wave 2 keeps its invariant", feature: false, reshape: false, title: "Wave 2" },
-      { path: path3, contracts: "- Wave 3 keeps its invariant", feature: false, reshape: false, title: "Wave 3" },
+      { path: path1, contracts: "- Totals stay non-negative", dependsOn: [], feature: false, reshape: false, title: "Plan" },
+      { path: path2, contracts: "- Wave 2 keeps its invariant", dependsOn: [1], feature: false, reshape: false, title: "Wave 2" },
+      { path: path3, contracts: "- Wave 3 keeps its invariant", dependsOn: [2], feature: false, reshape: false, title: "Wave 3" },
       { path: planFile(state, planner.threadId, 4), contracts: expect.stringContaining("- Totals stay non-negative\n- Wave 2 keeps its invariant\n- Wave 3 keeps its invariant\n"), feature: false, reshape: false, dependsOn: [3], title: "Simplify pass" },
     ]);
   });
@@ -412,7 +412,7 @@ describe("Chief backend", () => {
     await expect(state.harness.behavior.callAgentTool("chief_report", {
       state: "ready",
       result: "One bad wave, JSON-encoded.",
-      plan: JSON.stringify([{ body: "" }]),
+      plan: JSON.stringify([{ body: "", dependsOn: [] }]),
     }, { threadId: planner.threadId, projectId: "proj_1" })).rejects.toThrow(/plan wave 1 body is empty/);
   });
 
@@ -425,7 +425,7 @@ describe("Chief backend", () => {
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     const waves = Array.from({ length: 8 }, (_, index) => ({
-      body: index === 0 ? PLAN_FIXTURE : wave(index + 1),
+      body: index === 0 ? PLAN_FIXTURE : wave(index + 1), dependsOn: index ? [index] : [],
     }));
 
     await state.harness.behavior.callAgentTool("chief_report", {
@@ -455,7 +455,7 @@ describe("Chief backend", () => {
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     const tooManyWaves = Array.from({ length: 9 }, (_, index) => ({
-      body: index === 0 ? PLAN_FIXTURE : wave(index + 1),
+      body: index === 0 ? PLAN_FIXTURE : wave(index + 1), dependsOn: index ? [index] : [],
     }));
 
     const sentBefore = state.sent.length;
@@ -467,11 +467,11 @@ describe("Chief backend", () => {
   });
 
   test.each([
-    ["rejects", "no wave has a What we're NOT doing section", [{ body: wave(1, "Do a thing.") }, { body: wave(2, "Do another thing.") }]],
-    ["rejects", "What we're NOT doing appears only in prose", [{ body: wave(1, "We have not added a What we're NOT doing section to this plan.") }]],
-    ["rejects", "What we are not doing follows a hash across a newline", [{ body: "# Plan\n#\nWhat we are not doing is documented elsewhere." }]],
+    ["rejects", "no wave has a What we're NOT doing section", [{ body: wave(1, "Do a thing."), dependsOn: [] }, { body: wave(2, "Do another thing."), dependsOn: [1] }]],
+    ["rejects", "What we're NOT doing appears only in prose", [{ body: wave(1, "We have not added a What we're NOT doing section to this plan."), dependsOn: [] }]],
+    ["rejects", "What we are not doing follows a hash across a newline", [{ body: "# Plan\n#\nWhat we are not doing is documented elsewhere.", dependsOn: [] }]],
     ["rejects", "a string plan's What we are not doing follows a hash across a newline", "# Plan\n#\nWhat we are not doing is documented elsewhere."],
-    ["accepts", "What we are not doing is a markdown heading", [{ body: wave(1, "\n## What we are not doing\n- No extra scope.") }]],
+    ["accepts", "What we are not doing is a markdown heading", [{ body: wave(1, "\n## What we are not doing\n- No extra scope."), dependsOn: [] }]],
   ])("%s a planner's ready report when %s", async (outcome, _name, plan) => {
     const state = await setup();
     const chief = await start(state);
@@ -497,10 +497,10 @@ describe("Chief backend", () => {
   });
 
   test.each([
-    ["rejects", "wave 2 has no Contracts to verify heading", [{ body: PLAN_FIXTURE }, { body: "# Wave 2\nWrite the code." }], /plan wave 2 lacks a "## Contracts to verify"/],
-    ["rejects", "Contracts to verify is bold text", [{ body: "# Plan\n\n**Contracts to verify**\n- x\n\n## What we're NOT doing\n- x" }, { body: wave(2) }], /plan wave 1 lacks a "## Contracts to verify"/],
-    ["rejects", "the Contracts to verify section is empty", [{ body: "# Plan\n\n## Contracts to verify\n\n## What we're NOT doing\n- x" }, { body: wave(2) }], /plan wave 1 lacks a "## Contracts to verify"/],
-    ["accepts", "Contracts to verify is a ### heading", [{ body: "# Plan\n\n### Contracts to verify\n- x\n\n## What we're NOT doing\n- x" }], undefined],
+    ["rejects", "wave 2 has no Contracts to verify heading", [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: "# Wave 2\nWrite the code.", dependsOn: [1] }], /plan wave 2 lacks a "## Contracts to verify"/],
+    ["rejects", "Contracts to verify is bold text", [{ body: "# Plan\n\n**Contracts to verify**\n- x\n\n## What we're NOT doing\n- x", dependsOn: [] }, { body: wave(2), dependsOn: [1] }], /plan wave 1 lacks a "## Contracts to verify"/],
+    ["rejects", "the Contracts to verify section is empty", [{ body: "# Plan\n\n## Contracts to verify\n\n## What we're NOT doing\n- x", dependsOn: [] }, { body: wave(2), dependsOn: [1] }], /plan wave 1 lacks a "## Contracts to verify"/],
+    ["accepts", "Contracts to verify is a ### heading", [{ body: "# Plan\n\n### Contracts to verify\n- x\n\n## What we're NOT doing\n- x", dependsOn: [] }], undefined],
   ])("%s a planner's ready report when %s", async (outcome, _name, plan, error) => {
     const state = await setup();
     const chief = await start(state);
@@ -538,13 +538,13 @@ describe("Chief backend", () => {
     const planner = await plannerOf(state, chief.threadId);
     await state.harness.behavior.callAgentTool("chief_report", {
       state: "ready", result: "Four waves",
-      plan: [{ body: PLAN_FIXTURE, feature: true }, { body: wave(2), reshape: true }, { body: wave(3), feature: true, reshape: true }, { body: wave(4) }],
+      plan: [{ body: PLAN_FIXTURE, dependsOn: [], feature: true }, { body: wave(2), dependsOn: [1], reshape: true }, { body: wave(3), dependsOn: [2], feature: true, reshape: true }, { body: wave(4), dependsOn: [3] }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     expect(persistedWaves(state, planner.threadId)).toEqual([
-      { path: planFile(state, planner.threadId, 1), contracts: "- Totals stay non-negative", feature: true, reshape: false, title: "Plan" },
-      { path: planFile(state, planner.threadId, 2), contracts: "- Wave 2 keeps its invariant", feature: false, reshape: true, title: "Wave 2" },
-      { path: planFile(state, planner.threadId, 3), contracts: "- Wave 3 keeps its invariant", feature: true, reshape: true, title: "Wave 3" },
-      { path: planFile(state, planner.threadId, 4), contracts: "- Wave 4 keeps its invariant", feature: false, reshape: false, title: "Wave 4" },
+      { path: planFile(state, planner.threadId, 1), contracts: "- Totals stay non-negative", dependsOn: [], feature: true, reshape: false, title: "Plan" },
+      { path: planFile(state, planner.threadId, 2), contracts: "- Wave 2 keeps its invariant", dependsOn: [1], feature: false, reshape: true, title: "Wave 2" },
+      { path: planFile(state, planner.threadId, 3), contracts: "- Wave 3 keeps its invariant", dependsOn: [2], feature: true, reshape: true, title: "Wave 3" },
+      { path: planFile(state, planner.threadId, 4), contracts: "- Wave 4 keeps its invariant", dependsOn: [3], feature: false, reshape: false, title: "Wave 4" },
       expect.objectContaining({ path: planFile(state, planner.threadId, 5), feature: false, reshape: false, dependsOn: [4], title: "Simplify pass" }),
     ]);
   });
@@ -555,7 +555,7 @@ describe("Chief backend", () => {
     const chief = await start(state);
     const planner = await plannerOf(state, chief.threadId);
     const opts = { threadId: planner.threadId, projectId: "proj_1" };
-    await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "Two waves", plan: JSON.stringify([{ body: PLAN_FIXTURE, feature: true, reshape: true }, { body: wave(2) }]) }, opts);
+    await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "Two waves", plan: JSON.stringify([{ body: PLAN_FIXTURE, dependsOn: [], feature: true, reshape: true }, { body: wave(2), dependsOn: [1] }]) }, opts);
     expect(persistedWaves(state, planner.threadId)).toMatchObject([{ feature: true, reshape: true }, { feature: false, reshape: false }, { feature: false, reshape: false, title: "Simplify pass" }]);
     await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "One wave", plan: PLAN_FIXTURE }, opts);
     expect(persistedWaves(state, planner.threadId)).toEqual([{ path: join(dirname(planFile(state, planner.threadId, 1)), "plan.md"), contracts: "- Totals stay non-negative", title: "Plan" }]);
@@ -577,7 +577,7 @@ describe("Chief backend", () => {
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     const planner = await plannerOf(state, chief.threadId);
-    await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "Two waves", plan: [{ body: PLAN_FIXTURE, ...flags }] }, { threadId: planner.threadId, projectId: "proj_1" });
+    await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "Two waves", plan: [{ body: PLAN_FIXTURE, dependsOn: [], ...flags }] }, { threadId: planner.threadId, projectId: "proj_1" });
     const delegated = await state.harness.behavior.runCli(["delegate", "--title", "Fix checkout totals", "--mission", "Do it", "--plan-thread", planner.threadId, "--wave", "1", ...FORGED, "--json"], opts);
     const worker = JSON.parse(delegated.stdout!) as { threadId: string };
     await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: "Done\n\n## Deviations from plan\nNone" }, { threadId: worker.threadId, projectId: "proj_1" });
@@ -597,7 +597,7 @@ describe("Chief backend", () => {
     await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
-      state: "ready", result: "One wave", plan: [{ body: PLAN_FIXTURE }],
+      state: "ready", result: "One wave", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     const delegated = await state.harness.behavior.runCli([
       "delegate", "--title", "Fix checkout totals", "--mission", "M".repeat(5_000),

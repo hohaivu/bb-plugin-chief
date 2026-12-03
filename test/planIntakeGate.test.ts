@@ -25,7 +25,7 @@ async function newPlanner(state: State, chiefId: string, extra: string[] = []) {
   return (await status(state)).threads.find((row) => row.role === "planner" && !before.has(row.threadId))!;
 }
 const report = (state: State, threadId: string, params: Record<string, unknown>) => state.harness.behavior.callAgentTool("chief_report", params, CTX(threadId));
-const waves = (count: number, extra: (n: number) => object = () => ({})) => Array.from({ length: count }, (_, i) => ({ body: i === 0 ? PLAN_FIXTURE : wave(i + 1), ...extra(i + 1) }));
+const waves = (count: number, extra: (n: number) => object = () => ({})) => Array.from({ length: count }, (_, i) => ({ body: i === 0 ? PLAN_FIXTURE : wave(i + 1), dependsOn: i ? [i] : [], ...extra(i + 1) }));
 
 describe("plan intake: wave count and the test flag", () => {
   test.each([
@@ -134,7 +134,7 @@ describe("plan intake: the Simplify pass wave", () => {
   // Regression: a copied "## Extra" heading ends the generated contract section, dropping later contracts and the fixed rules.
   test("a level-1 contract section with a level-2 subheading keeps every contract in the stored wave and its file", async () => {
     const mixed = "# Wave 2\n\n# Contracts to verify\n- First\n## Extra\n- Second";
-    const { list, file } = await stored([{ body: PLAN_FIXTURE }, { body: mixed }]);
+    const { list, file } = await stored([{ body: PLAN_FIXTURE, dependsOn: [] }, { body: mixed, dependsOn: [1] }]);
     for (const item of ["Totals stay non-negative", "- First", "### Extra\n- Second"]) {
       expect(list[2]!.contracts).toContain(item);
       expect(file(3)).toContain(item);
@@ -148,7 +148,7 @@ describe("plan intake: the Simplify pass wave", () => {
   // Regression: the demotion also rewrites a fenced literal, so the copy requires different output than the planner's contract.
   test("a true nested heading drops a level while a fenced literal of the same level stays as written", async () => {
     const fenced = "# Wave 2\n\n# Contracts to verify\n## Nested\n- Output is exactly:\n```md\n## Required section\n```";
-    const { list, file } = await stored([{ body: PLAN_FIXTURE }, { body: fenced }]);
+    const { list, file } = await stored([{ body: PLAN_FIXTURE, dependsOn: [] }, { body: fenced, dependsOn: [1] }]);
     for (const text of [list[2]!.contracts as string, file(3)]) {
       expect(text).toContain("### Nested");
       expect(text).toContain("```md\n## Required section\n```");

@@ -289,7 +289,7 @@ describe("review-context.md: one read line or one inline copy", () => {
 });
 
 describe("checkPlan: feature and reshape flags", () => {
-  const W = (n: number, extra: object = {}) => ({ body: `${wave(n)}\n\n## What we're NOT doing\n- x`, ...extra });
+  const W = (n: number, extra: object = {}) => ({ body: `${wave(n)}\n\n## What we're NOT doing\n- x`, dependsOn: n === 1 ? [] : [n - 1], ...extra });
 
   // Contract: feature and reshape are booleans with spec's error shape, and never on a design wave; a plan with no such key gets the errors it always got.
   // Regression: accepting a string flag lets a wave that never reads as a feature gate the review.

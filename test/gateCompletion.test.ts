@@ -129,7 +129,7 @@ describe("skipReview", () => {
 
   test("is refused on a design wave", async () => {
     const world = await gateWorld();
-    const planner = await plan(world.state, world.chief, [{ body: PLAN_FIXTURE, design: true }, { body: wave(2), dependsOn: [1] }]);
+    const planner = await plan(world.state, world.chief, [{ body: PLAN_FIXTURE, dependsOn: [], design: true }, { body: wave(2), dependsOn: [1] }]);
     await delegateWave(world.state, world.chief, planner.threadId, 1);
     const designer = world.state.db.prepare(`SELECT thread_id FROM managed_threads WHERE plan_thread_id=? AND role='worker'`).get(planner.threadId) as { thread_id: string };
     await world.ready(designer.thread_id);

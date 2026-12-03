@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { bbCommands } from "../src/host/bb";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { contractsOf, createReportIntake, sectionOf, type ReportIntakeAdapters } from "../src/report/reportIntake";
+import { checkPlan, contractsOf, createReportIntake, sectionOf, type ReportIntakeAdapters } from "../src/report/reportIntake";
 import { createReviewLedger } from "../src/review/reviewLedger";
 import { createPlanReview } from "../src/plan/planReview";
 import { BUSY_STATUSES } from "../src/runtime/constants";
 import { MIGRATIONS } from "../src/db/migrations";
+import { heads, parentOf, simplifyWave } from "../src/plan/waveSchedule";
+import { wave } from "./harness";
 import type { ManagedRow, ReportParams } from "../src/types";
 import { createThreadStore, type ThreadInsert } from "../src/db/threadStore";
 import { createObserve } from "../src/observe/events";
@@ -310,8 +312,8 @@ describe("await order by role", () => {
 });
 
 const PLAN = [
-  { body: "# Plan\n\n## Contracts to verify\n- Totals stay non-negative\n\n## What we're NOT doing\n- x" },
-  { body: "# Wave 2\n\n## Contracts to verify\n- Totals exposed" },
+  { body: "# Plan\n\n## Contracts to verify\n- Totals stay non-negative\n\n## What we're NOT doing\n- x", dependsOn: [] },
+  { body: "# Wave 2\n\n## Contracts to verify\n- Totals exposed", dependsOn: [1] },
 ];
 
 describe("a refusal writes nothing", () => {
@@ -587,5 +589,40 @@ describe("review_lenses event and finding source", () => {
     expect(file).toContain("- a.ts:3 [security] — wrong");
     expect(file).toContain("- a.ts:4 — wrong");
     expect(file).toContain("- a.ts:5 — wrong");
+  });
+});
+
+describe("checkPlan: every array-plan wave states dependsOn", () => {
+  const W = (n: number, extra: object = {}) => ({ body: `${wave(n)}\n\n## What we're NOT doing\n- x`, ...extra });
+  const missing = (errors: string[]) => errors.filter((line) => /^plan wave \d+ dependsOn is missing/.test(line));
+
+  // Regression: an omitted dependsOn silently chains the wave after the previous one, so planners never choose parallel heads.
+  test("a wave without dependsOn is refused and the line names it", () => {
+    expect(missing(checkPlan([W(1, { dependsOn: [] }), W(2)])).map((line) => line.slice(0, 32))).toEqual(["plan wave 2 dependsOn is missing"]);
+  });
+
+  test("each wave without dependsOn gets its own line and no follow-on design, stackOn or shared-parent line", () => {
+    const errors = checkPlan([W(1, { design: true }), W(2), W(3, { dependsOn: [], stackOn: 2 })]);
+    expect(missing(errors).map((line) => line.slice(0, 32))).toEqual(["plan wave 1 dependsOn is missing", "plan wave 2 dependsOn is missing"]);
+    expect(errors).toHaveLength(2);
+  });
+
+  test("a string plan has no dependsOn and is accepted", () => {
+    expect(checkPlan(`${wave(1)}\n\n## What we're NOT doing\n- x`)).toEqual([]);
+  });
+
+  test("two explicit heads are accepted and the Simplify pass builds on the last one", () => {
+    const waves = [W(1, { dependsOn: [] }), W(2, { dependsOn: [] })];
+    expect(checkPlan(waves)).toEqual([]);
+    const linked = waves.map((w) => ({ ...w, contracts: contractsOf(w.body) }));
+    expect(heads(linked)).toEqual([1, 2]);
+    expect(simplifyWave(linked, "origin/HEAD")?.dependsOn).toEqual([2]);
+  });
+
+  // Backward compatibility: stored plans from before this rule keep reading an omitted dependsOn as the previous wave.
+  test("a stored wave list without dependsOn still chains wave n on wave n-1", () => {
+    const stored = [{}, {}, {}];
+    expect([1, 2, 3].map((n) => parentOf(stored, n))).toEqual([null, 1, 2]);
+    expect(heads(stored)).toEqual([1]);
   });
 });

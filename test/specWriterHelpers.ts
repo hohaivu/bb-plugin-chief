@@ -5,7 +5,7 @@ import { approvePlan, start, wave } from "./harness";
 export const SPEC_DELTA = "## Spec delta\n- docs/specs/totals.md: CHANGED totals never go negative";
 /** An implementation wave that runs a Spec Writer before its worker. */
 export const NOT_DOING = "\n\n## What we're NOT doing\n- x";
-export const specImpl = (n = 1, extra: object = {}) => ({ body: wave(n, `Build the totals.\n\n${SPEC_DELTA}`) + NOT_DOING, spec: true, ...extra });
+export const specImpl = (n = 1, extra: object = {}) => ({ body: wave(n, `Build the totals.\n\n${SPEC_DELTA}`) + NOT_DOING, spec: true, dependsOn: n === 1 ? [] : [n - 1], ...extra });
 export const lastAlert = (state: State) => state.sent.at(-1).input[0].text as string;
 export const roster = async (state: State, chiefThreadId: string) => String(await tool(state, "chief_roster", { includeComplete: true }, chiefThreadId));
 export const skipSpecs = (state: State, chiefThreadId: string, planThreadId: string, reason = "docs are unchanged") =>
@@ -85,7 +85,7 @@ export const section = (prompt: string, heading: string) => (prompt.split(`\n## 
 // root is normalized. On 6d288a2 the baseline heading is plain text, so `baseImpl` is a plain spec wave there.
 export const BASELINE = "## Spec baseline\n- docs/specs/totals.md (new): totals.ts `computeTotal`";
 /** A spec wave whose body names a new spec file's baseline. */
-export const baseImpl = (n = 1, extra: object = {}) => ({ body: wave(n, `Build the totals.\n\n${SPEC_DELTA}\n\n${BASELINE}`) + NOT_DOING, spec: true, ...extra });
+export const baseImpl = (n = 1, extra: object = {}) => ({ body: wave(n, `Build the totals.\n\n${SPEC_DELTA}\n\n${BASELINE}`) + NOT_DOING, spec: true, dependsOn: n === 1 ? [] : [n - 1], ...extra });
 
 // ---- Docs work list world (wave 8 tests) ----
 export const CHAIN_B = "feature/chain-b";
@@ -96,7 +96,7 @@ export type DocsNotes = Partial<Record<"w1" | "w2" | "w3" | "w4" | "w5" | "w6", 
  * Chain B: wave 5 (spec), wave 6 (plain). Every implementation row reports ready and idle, then the plan's one Spec Writer s5 runs on wave 5
  * (the last spec wave, chain B) and owns every wave. s5 reports ready and idle, then blocked last when `blockB` is set (a string is its blocker text). */
 export async function docsChains(state: State, notes: DocsNotes = {}, blockB: boolean | string = false) {
-  const waves = [specImpl(1), { body: wave(2) + NOT_DOING }, specImpl(3), { body: wave(4) + NOT_DOING }, specImpl(5, { dependsOn: [] }), { body: wave(6) + NOT_DOING }];
+  const waves = [specImpl(1), { body: wave(2) + NOT_DOING, dependsOn: [1] }, specImpl(3), { body: wave(4) + NOT_DOING, dependsOn: [3] }, specImpl(5, { dependsOn: [] }), { body: wave(6) + NOT_DOING, dependsOn: [5] }];
   const { chief, planner } = await specPlan(state, waves);
   const P = planner.threadId;
   const done = (id: string, note?: string) => readyIdle(state, id, note === undefined ? READY : `${READY}\n\n## Docs needed\n${note}`);

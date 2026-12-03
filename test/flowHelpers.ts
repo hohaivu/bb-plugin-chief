@@ -10,7 +10,7 @@ export const rowOf = (state: State, threadId: string) => state.db.prepare(`SELEC
 export const setLive = (state: State, threadId: string, status: string) => state.live.set(threadId, { ...state.live.get(threadId)!, status } as any);
 
 /** A planner whose ready report carries `waves` (default: one implementation wave). Two implementation waves need an advisor review before delegation: approvePlan. */
-export async function plan(state: State, chiefThreadId: string, waves: object[] = [{ body: PLAN_FIXTURE }]) {
+export async function plan(state: State, chiefThreadId: string, waves: object[] = [{ body: PLAN_FIXTURE, dependsOn: [] }]) {
   await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], ctxOf(state, chiefThreadId));
   const planner = (await status(state)).threads.filter((row) => row.role === "planner" && row.chiefThreadId === chiefThreadId).at(-1)!;
   await report(state, planner.threadId, { state: "ready", result: "Waves written.", plan: waves });
@@ -29,7 +29,7 @@ export const planWaves = (state: State, planThreadId: string) =>
   (state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planThreadId) as { plan_waves: string }).plan_waves;
 
 /** An implementation wave: wave 1 is the plan fixture, every other wave a plain wave body. */
-export const planWave = (n: number, extra: object = {}) => ({ body: n === 1 ? PLAN_FIXTURE : wave(n), ...extra });
+export const planWave = (n: number, extra: object = {}) => ({ body: n === 1 ? PLAN_FIXTURE : wave(n), dependsOn: n === 1 ? [] : [n - 1], ...extra });
 /** Chief reviews `targetId`; its reviewer reports `verdict`. Returns the alert Chief received. */
 export async function reviewed(state: State, chiefThreadId: string, targetId: string, verdict: "approve" | "request_changes", extra: object = {}) {
   await tool(state, "chief_review", { workerThreadId: targetId, ...extra }, chiefThreadId);

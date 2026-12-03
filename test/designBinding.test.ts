@@ -267,7 +267,7 @@ describe("approved design binding", () => {
       const chief = await start(state);
       await state.harness.behavior.callAgentTool("chief_plan", { title: "Sessions", mission: "Plan it", undesignedReason: "small fix" }, { threadId: chief.threadId, projectId: "proj_1" });
       const planner = plannerRows(state).at(-1)!.thread_id;
-      await report(state, planner, { state: "ready", result: "Waves written.", plan: [{ body: PLAN_FIXTURE }, { body: "# Wave 2\n\n## Contracts to verify\n- Wave 2 keeps its invariant" }] });
+      await report(state, planner, { state: "ready", result: "Waves written.", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: "# Wave 2\n\n## Contracts to verify\n- Wave 2 keeps its invariant", dependsOn: [1] }] });
       await approvePlan(state, chief.threadId, planner);
       const script = await tool(state, "chief_forge_init", { title: "Wave 1 work", planThreadId: planner, wave: 1 }, chief.threadId) as string;
       // Intake appends the Simplify pass wave 3 to this 2-wave plan; the planner waves keep the design-free shape 16bbc52 produced.
