@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { PLAN_FIXTURE, chiefReview, delegate, disposeAll, execFileMock, ghHead, rowOf, setup, start, status, wave } from "./harness";
+import { PLAN_FIXTURE, chiefReview, planFile, delegate, disposeAll, execFileMock, ghHead, rowOf, setup, start, status, wave } from "./harness";
+import { readFileSync } from "node:fs";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
 
@@ -29,7 +30,7 @@ describe("plan intake: wave count and the test flag", () => {
   test.each([
     ["a one-wave string", PLAN_FIXTURE, 1],
     ["a one-wave array", waves(1), 1],
-    ["an eight-wave array", waves(8), 8],
+    ["an eight-wave array (plus the Simplify pass)", waves(8), 9],
   ] as [string, string | object[], number][])("%s is accepted", async (_name, plan, count) => {
     const state = await setup();
     const chief = await start(state);
@@ -56,6 +57,55 @@ describe("plan intake: wave count and the test flag", () => {
   });
 });
 
+// Contract (plan-chains.md Simplify pass wave): an array plan with 2+ implementation waves stores one more wave, on the highest-numbered chain tip,
+// whose plan file repeats that chain's non-design contracts; other plans are stored as the planner wrote them.
+// Regression: the wave is skipped, lands on the wrong chain, copies another chain's contracts, or is added to a 1-implementation-wave plan.
+describe("plan intake: the Simplify pass wave", () => {
+  async function stored(plan: string | object[]) {
+    const state = await setup();
+    const chief = await start(state);
+    const planner = await newPlanner(state, chief.threadId);
+    await report(state, planner.threadId, { state: "ready", result: "Planned.", plan });
+    const list = JSON.parse(rowOf(state, planner.threadId).plan_waves) as Record<string, unknown>[];
+    return { list, file: (n: number) => readFileSync(planFile(state, planner.threadId, n), "utf8") };
+  }
+
+  test("two implementation waves gain wave 3 on wave 2, with both waves' contracts and no other flags", async () => {
+    const { list, file } = await stored(waves(2));
+    expect(list).toHaveLength(3);
+    const { path: _path, contracts, ...rest } = list[2]!;
+    expect(rest).toEqual({ title: "Simplify pass", dependsOn: [2], feature: false, reshape: false });
+    expect(contracts).toContain("Totals stay non-negative");
+    expect(contracts).toContain("Wave 2 keeps its invariant");
+    expect(file(3)).toContain("Wave 2 keeps its invariant");
+    expect(file(3)).toMatch(/git diff origin\/\S+\.\.\.HEAD/);
+  });
+
+  test("one design wave and one implementation wave gain nothing", async () => {
+    expect((await stored(waves(2, (n) => (n === 1 ? { design: true } : {})))).list).toHaveLength(2);
+  });
+
+  test("with two chains the wave follows the highest tip and copies only its chain's contracts", async () => {
+    const { list } = await stored(waves(4, (n) => (n === 3 ? { dependsOn: [] } : {})));
+    expect(list).toHaveLength(5);
+    expect(list[4]!.dependsOn).toEqual([4]);
+    expect(list[4]!.contracts).toContain("Wave 3 keeps its invariant");
+    expect(list[4]!.contracts).toContain("Wave 4 keeps its invariant");
+    expect(list[4]!.contracts).not.toContain("Totals stay non-negative");
+    expect(list[4]!.contracts).not.toContain("Wave 2 keeps");
+  });
+
+  test("when the highest tip is not the last chain written, the wave still depends on the highest tip", async () => {
+    const { list } = await stored(waves(3, (n) => (n === 2 ? { dependsOn: [] } : n === 3 ? { dependsOn: [1] } : {})));
+    expect(list[3]!.dependsOn).toEqual([3]);
+    expect(list[3]!.contracts).not.toContain("Wave 2 keeps");
+  });
+
+  test("a string plan stores one wave", async () => {
+    expect((await stored(PLAN_FIXTURE)).list).toHaveLength(1);
+  });
+});
+
 describe("plan intake: plan_review", () => {
   test.each([
     ["one wave", waves(1)],
@@ -77,7 +127,7 @@ describe("plan intake: plan_review", () => {
     const planner = await newPlanner(state, chief.threadId);
     await report(state, planner.threadId, { state: "ready", result: "Planned.", plan: waves(2), complex: true });
     expect(rowOf(state, planner.threadId).plan_review).toBeNull();
-    expect(JSON.parse(rowOf(state, planner.threadId).plan_waves)).toHaveLength(2);
+    expect(JSON.parse(rowOf(state, planner.threadId).plan_waves)).toHaveLength(3);
   });
 
   test("a `complex` key on a non-planner report is not refused either", async () => {

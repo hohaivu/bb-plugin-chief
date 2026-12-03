@@ -37,8 +37,10 @@ describe("Spec Writer role", () => {
     };
     const w1Worker = await go(1, { branch: CHAIN, prUrl: CHAIN_PR });
     const w2Worker = await go(2, { replaces: w1Worker.id });
+    // Wave 3 is intake's Simplify pass: the chain's tip.
+    const tip = await go(3, { replaces: w2Worker.id });
     const writer = await go(2, { kind: "spec-writer" });
-    return { chief, planner, w1Worker, w2Worker, writer };
+    return { chief, planner, w1Worker, w2Worker, tip, writer };
   }
 
   // Contract (bypass): a wave Chief bypassed with chief_skip_specs is listed with its reason under `## Bypassed Spec Writer steps` in review-context, and its
@@ -79,12 +81,12 @@ describe("Spec Writer role", () => {
   test("the spec gate lists items (1)-(5) and the nit line, and item (6) only for a baseline plan", async () => {
     const plain = await setup();
     const noBaseline = await mixedChain(plain, [specImpl(1), specImpl(2)]);
-    const plainItems = gateOf((await reviewPrompt(plain, noBaseline.chief.threadId, noBaseline.w2Worker.id)).prompt);
+    const plainItems = gateOf((await reviewPrompt(plain, noBaseline.chief.threadId, noBaseline.tip.id)).prompt);
     expect(numbers(plainItems)).toEqual(["(1)", "(2)", "(3)", "(4)", "(5)", "nit"]);
 
     const state = await setup();
     const chain = await mixedChain(state, [specImpl(1), baseImpl(2)]);
-    const items = gateOf((await reviewPrompt(state, chain.chief.threadId, chain.w2Worker.id)).prompt);
+    const items = gateOf((await reviewPrompt(state, chain.chief.threadId, chain.tip.id)).prompt);
     expect(numbers(items)).toEqual(["(1)", "(2)", "(3)", "(4)", "(5)", "(6)", "nit"]);
   });
 
@@ -122,9 +124,12 @@ describe("Spec Writer role", () => {
     await readyIdle(state, w1.id);
     const w2 = await hop(state, chief.threadId, planner.threadId, 2, independent ? { branch: "feature/b", prUrl: PR_B } : { replaces: w1.id });
     await readyIdle(state, w2.id);
+    // Wave 3 is intake's Simplify pass on the highest tip, wave 2.
+    const w3 = await hop(state, chief.threadId, planner.threadId, 3, { replaces: w2.id });
+    await readyIdle(state, w3.id);
     const writer = await hop(state, chief.threadId, planner.threadId, 2, { kind: "spec-writer" });
     expect(/baseline/i.test(writer.prompt)).toBe(expected);
-    for (const row of [w1, w2]) expect(row.prompt).not.toMatch(/baseline/i);
+    for (const row of [w1, w2, w3]) expect(row.prompt).not.toMatch(/baseline/i);
   });
 
   // Contract (bypass): chief_skip_specs on a plan with a baseline wave starts no Spec Writer; no worker prompt carries a baseline and the review has no
@@ -137,8 +142,10 @@ describe("Spec Writer role", () => {
     await readyIdle(state, w1.id);
     const w2 = await hop(state, chief.threadId, planner.threadId, 2, { replaces: w1.id });
     await readyIdle(state, w2.id);
-    for (const row of [w1, w2]) expect(row.prompt).not.toMatch(/baseline/i);
-    const { prompt } = await reviewPrompt(state, chief.threadId, w2.id);
+    const w3 = await hop(state, chief.threadId, planner.threadId, 3, { replaces: w2.id });
+    await readyIdle(state, w3.id);
+    for (const row of [w1, w2, w3]) expect(row.prompt).not.toMatch(/baseline/i);
+    const { prompt } = await reviewPrompt(state, chief.threadId, w3.id);
     expect(prompt).not.toContain("Block only on:\n(1)");
   });
 
@@ -194,8 +201,8 @@ describe("Spec Writer role", () => {
     const { planner } = await specPlan(state, [baseImpl(1), boldOnly, { body: wave(3) + NOT_DOING, dependsOn: [] }, specImpl(4, { dependsOn: [] })]);
     const stored = JSON.parse(planWaves(state, planner.threadId));
     expect(stored[0].baseline).toBe(true);
-    for (const index of [1, 2, 3]) expect(stored[index]).not.toHaveProperty("baseline");
-    expect(stored.map((entry: any) => entry.spec)).toEqual([true, true, undefined, true]);
+    for (const index of [1, 2, 3, 4]) expect(stored[index]).not.toHaveProperty("baseline");
+    expect(stored.map((entry: any) => entry.spec)).toEqual([true, true, undefined, true, undefined]);
   });
 
   // Contract (legacy row): a plan stored before the baseline flag has no `baseline` key; its body still has the heading, and no baseline line renders for its Spec Writer.

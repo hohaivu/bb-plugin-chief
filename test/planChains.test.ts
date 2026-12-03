@@ -33,8 +33,8 @@ describe("worker flows", () => {
       const chief = await start(state);
       const planner = await chainPlan(state, chief.threadId, linear("a".repeat(3_000)), "S".repeat(3_000));
       const script = await forge(state, chief.threadId, planner.threadId, 1);
-      expect(script).toContain("Plan — chain of waves 1, 2, 3 of 3");
-      expect(script.match(/<summary>Wave \d of 3/g)).toHaveLength(3);
+      expect(script).toContain("Plan — chain of waves 1, 2, 3, 4 of 4");
+      expect(script.match(/<summary>Wave \d of 4/g)).toHaveLength(4);
       // Each contract is clipped at 2,000 characters (the last is the ellipsis) and the plan summary at 1,500.
       const contract = script.match(/### Contracts to verify\n(a[^\n]*|- a[^\n]*)\n/)![1]!;
       expect(contract).toHaveLength(2_000);
@@ -182,7 +182,7 @@ describe("worker flows", () => {
         await readyIdle(state, workerOn(state, planner.threadId, 1).thread_id);
         const script = await forge(state, chief.threadId, planner.threadId, 3);
         expect(baseLine(script)).toBe("'feature/a'");
-        expect(script).toContain("Plan — chain of waves 3, 4 of 4");
+        expect(script).toContain("Plan — chain of waves 3, 4, 5 of 5");
         const equal = await tool(state, "chief_forge_init", { title: "Wave 3 work", planThreadId: planner.threadId, wave: 3, base: "feature/a" }, chief.threadId) as string;
         expect(baseLine(equal)).toBe("'feature/a'");
         const error = await tool(state, "chief_forge_init", { title: "Wave 3 work", planThreadId: planner.threadId, wave: 3, base: "develop" }, chief.threadId).then(() => null, (e: Error) => e.message);

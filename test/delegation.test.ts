@@ -265,9 +265,9 @@ describe("Chief backend", () => {
     expect(result.exitCode).toBe(0);
     const worker = JSON.parse(result.stdout!) as { threadId: string };
 
-    expect(state.spawned.at(-1).prompt).toContain(`Plan file (wave 1 of 2): ${path1}`);
-    expect(section(state.spawned.at(-1).prompt, "Wave")).toContain("Wave 1 of 2");
-    expect(section(state.spawned.at(-1).prompt, "Contracts to verify")).toContain(`Plan file (wave 1 of 2): ${path1}`);
+    expect(state.spawned.at(-1).prompt).toContain(`Plan file (wave 1 of 3): ${path1}`);
+    expect(section(state.spawned.at(-1).prompt, "Wave")).toContain("Wave 1 of 3");
+    expect(section(state.spawned.at(-1).prompt, "Contracts to verify")).toContain(`Plan file (wave 1 of 3): ${path1}`);
     expect(state.spawned.at(-1).prompt).not.toContain("- Totals stay non-negative");
 
     const row = state.db.prepare(`SELECT plan_thread_id, plan_wave FROM managed_threads WHERE thread_id=?`).get(worker.threadId) as any;
@@ -316,8 +316,26 @@ describe("Chief backend", () => {
 
     await expect(state.harness.behavior.callAgentTool("chief_delegate", {
       title: "Wave 5 work", mission: "Correct and verify totals",
-      planThreadId: planner.threadId, wave: 5,
+      planThreadId: planner.threadId, wave: 4,
     }, { threadId: chief.threadId, projectId: "proj_1" })).rejects.toThrow(/out of range/);
+  });
+
+  // Contract: intake's Simplify pass makes an 8-wave plan hold 9 waves, so chief_delegate's schema accepts wave 9 and admitDelegation still refuses wave 10.
+  // Regression: the schema keeps max(MAX_WAVES) and the last wave of a full plan can never be delegated.
+  test("wave 9 of a full plan with its Simplify pass passes the schema", async () => {
+    const state = await setup();
+    const chief = await start(state);
+    const opts = { threadId: chief.threadId, projectId: "proj_1" };
+    await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);
+    const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
+    await state.harness.behavior.callAgentTool("chief_report", {
+      state: "ready", result: "Eight waves.", plan: [{ body: PLAN_FIXTURE }, ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({ body: wave(n) }))],
+    }, { threadId: planner.threadId, projectId: "proj_1" });
+    await approvePlan(state, chief.threadId, planner.threadId);
+    const delegateWave = (n: number) => state.harness.behavior.callAgentTool("chief_delegate", { title: `Wave ${n} work`, mission: "Do it", planThreadId: planner.threadId, wave: n }, opts);
+    const nine = await delegateWave(9).then(() => "", (error: Error) => error.message);
+    expect(nine).not.toMatch(/arguments are invalid/);
+    await expect(delegateWave(10)).rejects.toThrow(/arguments are invalid/);
   });
 
   test("rejects delegating from another Chief's planner", async () => {
@@ -351,8 +369,8 @@ describe("Chief backend", () => {
     expect(replaceResult.exitCode).toBe(0);
     const freshWorker = JSON.parse(replaceResult.stdout!) as { threadId: string };
 
-    expect(state.spawned.at(-1).prompt).toContain(`Plan file (wave 1 of 2): ${path1}`);
-    expect(section(state.spawned.at(-1).prompt, "Contracts to verify")).toContain(`Plan file (wave 1 of 2): ${path1}`);
+    expect(state.spawned.at(-1).prompt).toContain(`Plan file (wave 1 of 3): ${path1}`);
+    expect(section(state.spawned.at(-1).prompt, "Contracts to verify")).toContain(`Plan file (wave 1 of 3): ${path1}`);
     expect(state.spawned.at(-1).prompt).not.toContain("- Totals stay non-negative");
     const freshRow = state.db.prepare(`SELECT plan_thread_id, plan_wave FROM managed_threads WHERE thread_id=?`).get(freshWorker.threadId) as any;
     expect(freshRow).toEqual({ plan_thread_id: planner.threadId, plan_wave: 1 });
@@ -440,10 +458,21 @@ describe("Chief backend", () => {
     const worker3 = JSON.parse(w3Result.stdout!) as { threadId: string };
 
     await state.harness.behavior.callAgentTool("chief_report", {
-      state: "ready", result: `Wave 3 of 3 done${NO_DEVIATIONS}`,
+      state: "ready", result: `Wave 3 of 4 done${NO_DEVIATIONS}`,
     }, { threadId: worker3.threadId, projectId: "proj_1" });
     alert = state.sent.at(-1).input[0].text as string;
-    expect(alert).toContain(`chief_review (workerThreadId: ${worker3.threadId})`);
+    // Intake's Simplify pass is wave 4, on wave 3's chain.
+    expect(alert).toContain(`chief_delegate (planThreadId: ${planner.threadId}, wave: 4, replaces: ${worker3.threadId})`);
+    expect(alert).not.toContain("chief_review");
+    const worker4 = JSON.parse((await state.harness.behavior.runCli([
+      "delegate", "--title", "Fix checkout totals", "--mission", "Simplify",
+      "--plan-thread", planner.threadId, "--wave", "4", "--replaces", worker3.threadId, "--json",
+    ], { threadId: chief.threadId, projectId: "proj_1" })).stdout!) as { threadId: string };
+    await state.harness.behavior.callAgentTool("chief_report", {
+      state: "ready", result: `Wave 4 of 4 done${NO_DEVIATIONS}`,
+    }, { threadId: worker4.threadId, projectId: "proj_1" });
+    alert = state.sent.at(-1).input[0].text as string;
+    expect(alert).toContain(`chief_review (workerThreadId: ${worker4.threadId})`);
   });
 
   test("persists dependsOn and lists every independent head wave for parallel delegation", async () => {
@@ -459,7 +488,7 @@ describe("Chief backend", () => {
       plan: [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [] }, { body: wave(3), dependsOn: [1] }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     const row = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
-    expect(JSON.parse(row.plan_waves).map((w: any) => w.dependsOn)).toEqual([undefined, [], [1]]);
+    expect(JSON.parse(row.plan_waves).map((w: any) => w.dependsOn)).toEqual([undefined, [], [1], [3]]);
     // Three implementation waves need their one advisor review before any is delegated; its approval releases the heads.
     await approvePlan(state, chief.threadId, planner.threadId);
     const alert = state.sent.at(-1).input[0].text as string;
@@ -525,7 +554,7 @@ describe("Chief backend", () => {
       plan: [{ body: PLAN_FIXTURE }, { body: wave(2), dependsOn: [], stackOn: 1 }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     const row = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
-    expect(JSON.parse(row.plan_waves).map((w: any) => w.stackOn)).toEqual([undefined, 1]);
+    expect(JSON.parse(row.plan_waves).map((w: any) => w.stackOn)).toEqual([undefined, 1, undefined]);
   });
 
   test("parallel independent waves review once per branch only after every wave is ready", async () => {
@@ -547,7 +576,7 @@ describe("Chief backend", () => {
     const w1 = await delegateWave(1, "feature/a");
     const w2 = await delegateWave(2, "feature/b");
     let roster = String(await state.harness.behavior.callAgentTool("chief_roster", {}, opts));
-    expect(roster).toContain("waves: 0/2 done, wave 1 starting, wave 2 starting");
+    expect(roster).toContain("waves: 0/3 done, wave 1 starting, wave 2 starting");
     expect(roster).toContain(`: ${path2} (independent)`);
     const gitWorkflow = section(state.spawned.at(-1).prompt, "Git workflow");
     expect(gitWorkflow).toContain("feature/b");
@@ -562,11 +591,19 @@ describe("Chief backend", () => {
 
     await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: `Wave 2 done${NO_DEVIATIONS}` }, { threadId: w2.threadId, projectId: "proj_1" });
     alert = state.sent.at(-1).input[0].text as string;
+    // The Simplify pass (wave 3) continues the highest tip, wave 2.
+    expect(alert).toContain(`chief_delegate (planThreadId: ${planner.threadId}, wave: 3, replaces: ${w2.threadId})`);
+    expect(alert).not.toContain("chief_review");
+    const w3 = JSON.parse((await state.harness.behavior.runCli([
+      "delegate", "--title", "Wave 3 work", "--mission", "Simplify", "--plan-thread", planner.threadId, "--wave", "3", "--replaces", w2.threadId, "--json",
+    ], opts)).stdout!) as { threadId: string };
+    await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: `Wave 3 done${NO_DEVIATIONS}` }, { threadId: w3.threadId, projectId: "proj_1" });
+    alert = state.sent.at(-1).input[0].text as string;
     expect(alert).toContain("chief_review (workerThreadId: ");
 
     await state.harness.behavior.callAgentTool("chief_complete", { threadId: w1.threadId, ...CLOSE_OUT }, opts);
     expect(state.db.prepare(`SELECT state FROM managed_threads WHERE thread_id=?`).get(planner.threadId)).toEqual({ state: "ready" });
-    await state.harness.behavior.callAgentTool("chief_complete", { threadId: w2.threadId, ...CLOSE_OUT }, opts);
+    await state.harness.behavior.callAgentTool("chief_complete", { threadId: w3.threadId, ...CLOSE_OUT }, opts);
     await vi.waitFor(() => expect(state.db.prepare(`SELECT state FROM managed_threads WHERE thread_id=?`).get(planner.threadId)).toEqual({ state: "complete" }));
   });
 
@@ -639,7 +676,7 @@ describe("Chief backend", () => {
       "--plan-thread", planner.threadId, "--wave", "1", "--json",
     ], opts)).stdout!) as { threadId: string };
     let roster = String(await state.harness.behavior.callAgentTool("chief_roster", {}, opts));
-    expect(roster).toContain("waves: 0/3 done, wave 1 starting");
+    expect(roster).toContain("waves: 0/4 done, wave 1 starting");
 
     await state.harness.behavior.callAgentTool("chief_report", {
       state: "ready", result: `Wave 1 of 3 done${NO_DEVIATIONS}`,
@@ -649,7 +686,7 @@ describe("Chief backend", () => {
       "--plan-thread", planner.threadId, "--wave", "2", "--replaces", w1.threadId, "--json",
     ], opts)).stdout!) as { threadId: string };
     roster = String(await state.harness.behavior.callAgentTool("chief_roster", {}, opts));
-    expect(roster).toContain("waves: 1/3 done, wave 2 starting");
+    expect(roster).toContain("waves: 1/4 done, wave 2 starting");
 
     await state.harness.behavior.callAgentTool("chief_report", {
       state: "ready", result: `Wave 2 of 3 done${NO_DEVIATIONS}`,
@@ -659,13 +696,13 @@ describe("Chief backend", () => {
       "--plan-thread", planner.threadId, "--wave", "3", "--replaces", w2.threadId, "--json",
     ], opts)).stdout!) as { threadId: string };
     roster = String(await state.harness.behavior.callAgentTool("chief_roster", {}, opts));
-    expect(roster).toContain("waves: 2/3 done, wave 3 starting");
+    expect(roster).toContain("waves: 2/4 done, wave 3 starting");
 
     await state.harness.behavior.callAgentTool("chief_report", {
       state: "ready", result: `Wave 3 of 3 done${NO_DEVIATIONS}`,
     }, { threadId: w3.threadId, projectId: "proj_1" });
     roster = String(await state.harness.behavior.callAgentTool("chief_roster", {}, opts));
-    expect(roster).toContain("waves: 2/3 done, wave 3 ready");
+    expect(roster).toContain("waves: 2/4 done, wave 3 ready");
   });
 
   test("keeps the Git workflow section and the pull request link when only a pull request was created", async () => {

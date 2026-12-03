@@ -388,10 +388,10 @@ describe("Chief backend", () => {
     const worker = JSON.parse(result.stdout!) as { threadId: string };
 
     const roster = String(await state.harness.behavior.callAgentTool("chief_roster", {}, opts));
-    expect(roster).toContain("waves: 0/2 done, wave 1 starting");
-    expect(roster).toContain(`wave 1 of 2: ${path1}`);
-    expect(roster).toContain(`wave 2 of 2: ${path2}`);
-    expect(roster).toContain(`wave: 1 of 2 (plan ${planner.threadId})`);
+    expect(roster).toContain("waves: 0/3 done, wave 1 starting");
+    expect(roster).toContain(`wave 1 of 3: ${path1}`);
+    expect(roster).toContain(`wave 2 of 3: ${path2}`);
+    expect(roster).toContain(`wave: 1 of 3 (plan ${planner.threadId})`);
     expect(roster).toContain(worker.threadId);
   });
 
