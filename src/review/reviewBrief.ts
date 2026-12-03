@@ -13,7 +13,7 @@ const CONTEXT_FILE = prompt("review/reviewer-context-file.md");
 /** Shared with the lens helper files (src/review/lenses.ts): one source for each rule. */
 export const EVIDENCE_RULES = prompt("review/evidence-rules.md");
 export const GUIDELINE_RULE = prompt("review/guideline-rule.md");
-export const SLICE_RULE = "Use the impact slice only as reference for contract mismatches (a callee's real signature or contract, a caller's expectations); never report a finding on a slice line.";
+const SLICE_RULE = "Use the impact slice only as reference for contract mismatches (a callee's real signature or contract, a caller's expectations); never report a finding on a slice line.";
 
 
 /** Shared reviewer prompt: REVIEW_ONLY and the chief_report/verdict contract are
@@ -197,7 +197,8 @@ function contextSections(input: ReviewBriefInput) {
   const sections = [briefSection, recordedSection, reportSection, earlierSection, previousSection, planSection, sideWriterSection, specWaiverSection, sliceSection, guidelineSection].filter((lines) => lines.length);
   return { briefSection, recordedSection, reportSection, earlierSection, withEarlier,
     context: sections.map((lines) => lines.join("\n")).join("\n\n"),
-    helperContext: [sliceSection, guidelineSection].filter((lines) => lines.length).map((lines) => lines.join("\n")).join("\n\n"),
+    // A lens helper gets only the slice (with its rule, under the reviewer's condition) and the guideline files.
+    helperContext: [slices.some((slice) => slice.entries) ? [SLICE_RULE] : [], sliceSection, guidelineSection].filter((lines) => lines.length).map((lines) => lines.join("\n")).join("\n\n"),
   };
 }
 
@@ -207,7 +208,7 @@ export function reviewContext(input: ReviewBriefInput): string {
 }
 
 /** The prompt a worker's reviewer starts from, plus the context it names (review-context.md, written before the launch),
- * and the lens helper parts: `targets` (one line per pull request or branch, without fetch/checkout steps) and `helperContext` (impact slice and guideline files only). Pure. */
+ * and the lens helper parts: `targets` (one line per pull request or branch, without fetch/checkout steps) and `helperContext` (the slice rule, impact slice and guideline files only). Pure. */
 export function reviewBrief(input: ReviewBriefInput): { prompt: string; context: string; targets: string; helperContext: string } {
   const { worker, targets, wavePaths, chain, contractLines, previous, specWaiverLines = [], specWaves = [], sideWriters = [], writers = [], specUnplanned = false, specBaseline = false, contextPath = null, docs = true } = input;
   const specGate = specWaves.length > 0 || specUnplanned;

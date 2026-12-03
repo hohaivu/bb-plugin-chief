@@ -430,7 +430,8 @@ describe("lens helpers: a first gate review offers one helper per written lens f
       const targets = targetsOf(file);
       containsAll(targets, pr(1), headOf("feature/one").sha);
       expect(targets).not.toContain("git fetch");
-      expect(file).toBe(`${helperPrompt({ targets, context: helperContext, lens, offered: lenses })}\n`);
+      expect(file.startsWith(helperPrompt({ targets, context: "", lens, offered: lenses }))).toBe(true);
+      expect(file.endsWith(`${helperContext}\n`)).toBe(true);
       expect(file).not.toContain(plain);
     }
   });

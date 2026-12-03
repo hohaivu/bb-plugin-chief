@@ -2,7 +2,7 @@ import { commandValues, fill, readPrompt, template } from "../prompts";
 import type { HostCommands } from "../host/port";
 import { FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MAX_FINDINGS } from "../reportLimits";
 import type { ModelSelection } from "../types";
-import { EVIDENCE_RULES, GUIDELINE_RULE, SLICE_RULE } from "./reviewBrief";
+import { EVIDENCE_RULES, GUIDELINE_RULE } from "./reviewBrief";
 
 
 /** Read at load so a missing file stops the plugin from loading; filled per review. */
@@ -27,7 +27,7 @@ export function loadLenses(): Lens[] {
 }
 
 /** The content of `review-helper-<id>.md`, lens-only: the header (naming the other offered lenses), the shared evidence rules, the targets,
- * the lens rules, the guideline rule, then the slice rule and the helper context (impact slice and guideline files) when they exist. */
+ * the lens rules, the guideline rule, then the helper context (slice rule, impact slice and guideline files) when it exists. */
 export function helperPrompt(input: { targets: string; context: string; lens: { name: string; text: string }; offered: { name: string }[] }): string {
   const { targets, context, lens } = input;
   const others = input.offered.map((offered) => offered.name).filter((name) => name !== lens.name).join(", ") || "none";
@@ -37,7 +37,6 @@ export function helperPrompt(input: { targets: string; context: string; lens: { 
   }, "review/helper-header.md");
   return [
     header, "", EVIDENCE_RULES, "", "## Targets", targets, "", `## Lens: ${lens.name}`, lens.text, "", GUIDELINE_RULE,
-    ...(context.includes("## Impact slice") ? [SLICE_RULE] : []),
     ...(context ? ["", context] : []),
   ].join("\n");
 }
