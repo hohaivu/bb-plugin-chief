@@ -77,6 +77,58 @@ describe("store at 10k rows", () => {
   });
 });
 
+describe("store raw-write equivalence", () => {
+  const setup = () => {
+    const { bb, harness } = sdkTesting.createFakePluginHost({ pluginId: "store-raw" });
+    disposals.push(() => harness.lifecycle.dispose());
+    const db = bb.storage.database();
+    bb.storage.migrate(db, MIGRATIONS);
+    const insert = db.prepare(`INSERT INTO managed_threads (thread_id, role, project_id, chief_thread_id, title, state, status, created_at, updated_at) VALUES (?, 'worker', 'proj_1', 'thr_chief', ?, 'active', 'idle', ?, ?)`);
+    insert.run("thr_a", "A", 1, 1);
+    insert.run("thr_b", "B", 2, 2);
+    insert.run("thr_c", "C", 3, 3);
+    const store = createThreadStore<ManagedRow>(db, { onReload: () => {} });
+    const oracle = () => db.prepare(`SELECT * FROM managed_threads ORDER BY created_at ASC, rowid ASC`).all();
+    return { db, store, oracle };
+  };
+
+  test("a moved row, a tied timestamp with a lower rowid and a renamed id match SQL after one refresh, keeping other rows", () => {
+    const { db, store, oracle } = setup();
+    const b = store.get("thr_b");
+    db.prepare(`UPDATE managed_threads SET created_at=9 WHERE thread_id='thr_a'`).run();
+    store.refresh();
+    expect(store.all()).toEqual(oracle());
+    expect(store.get("thr_b")).toBe(b);
+    db.prepare(`INSERT INTO managed_threads (rowid, thread_id, role, project_id, chief_thread_id, title, state, status, created_at, updated_at) VALUES (0, 'thr_tie', 'worker', 'proj_1', 'thr_chief', 'T', 'active', 'idle', 9, 9)`).run();
+    store.refresh();
+    expect(store.all()).toEqual(oracle());
+    db.prepare(`UPDATE managed_threads SET thread_id='thr_c2' WHERE thread_id='thr_c'`).run();
+    store.refresh();
+    expect(store.all()).toEqual(oracle());
+    expect(store.get("thr_c")).toBeUndefined();
+    expect(store.get("thr_b")).toBe(b);
+  });
+
+  test("every write takes a higher rev whatever rev it supplies, also after a rollback and on the upsert path", () => {
+    const { db, store, oracle } = setup();
+    const rev = (id: string) => (db.prepare(`SELECT rev FROM managed_threads WHERE thread_id=?`).get(id) as { rev: number }).rev;
+    store.recordState("thr_b", "active", "busy", 5);
+    const high = rev("thr_b");
+    db.prepare(`UPDATE managed_threads SET title='revised', rev=0 WHERE thread_id='thr_b'`).run();
+    expect(rev("thr_b")).toBeGreaterThan(high);
+    store.refresh();
+    expect(store.get("thr_b")!.title).toBe("revised");
+    expect(() => db.transaction(() => { db.prepare(`UPDATE managed_threads SET title='lost' WHERE thread_id='thr_a'`).run(); throw new Error("rollback"); })()).toThrow("rollback");
+    db.prepare(`UPDATE managed_threads SET title='kept' WHERE thread_id='thr_a'`).run();
+    store.refresh();
+    expect(store.get("thr_a")!.title).toBe("kept");
+    db.prepare(`INSERT INTO managed_threads (thread_id, role, project_id, chief_thread_id, title, state, status, created_at, updated_at) VALUES ('thr_a', 'worker', 'proj_1', 'thr_chief', 'up', 'active', 'idle', 1, 1) ON CONFLICT(thread_id) DO UPDATE SET title=excluded.title`).run();
+    store.refresh();
+    expect(store.get("thr_a")!.title).toBe("up");
+    expect(store.all()).toEqual(oracle());
+  });
+});
+
 describe("cleanup at 10k rows", () => {
   test("eligibility and task pull requests over every eligible row stay linear", () => {
     const rows: CleanupRow[] = [];
@@ -147,5 +199,21 @@ describe("observeCleanup at scale", () => {
     expect(lookupUrls(world)[0]).toBe("https://github.com/acme/shop/pull/999");
     expect(lookupUrls(world).length).toBe(10);
     expect(job(world, fresh)).toBeDefined();
+  });
+
+  test("after a restart a queued archive job still gets its merge proof against a saturated backlog of open PRs", async () => {
+    const world = await gateWorld({ cleanup: true });
+    const now = Date.now();
+    const old = await approved(world, "Queued", "https://github.com/acme/shop/pull/500", now - 200 * MIN);
+    world.state.db.prepare(`INSERT INTO cleanup_jobs (thread_id, chief_thread_id, project_id, step, step_at, created_at, updated_at) VALUES (?, ?, 'proj_1', 'archive', ?, ?, ?)`)
+      .run(old, world.chief, now, now, now);
+    for (let i = 0; i < 30; i++) await approved(world, `Open ${i}`, `https://github.com/acme/shop/pull/${600 + i}`, now - i * MIN);
+    world.git.prState = "OPEN";
+    world.git.prStates.set("https://github.com/acme/shop/pull/500", "MERGED");
+    await world.state.supervisorCycle();
+    const urls = lookupUrls(world);
+    expect(urls[0]).toBe("https://github.com/acme/shop/pull/500");
+    expect(urls.length).toBe(10);
+    expect(urls).toContain("https://github.com/acme/shop/pull/600"); // the newest candidate still progresses
   });
 });

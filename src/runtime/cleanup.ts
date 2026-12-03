@@ -22,6 +22,8 @@ export function createCleanup(ctx: Ctx) {
   const MERGE_RECHECK_MS = 5 * 60_000;
   const MERGE_CACHE_MAX = 500;
   const MERGE_LOOKUPS_PER_PASS = 10;
+  /** Of those, how many existing archive/branch jobs may spend first on their merge recheck; what they leave goes to new candidates. */
+  const JOB_LOOKUP_SHARE = 5;
   const mergeCache = new Map<string, { merged: boolean; head: string | null; at: number }>();
   let lookupsLeft = 0;
   /** The cached or freshly asked merge answer, or null when unknown (lookup budget spent, forge failed, or re-ask not due). */
@@ -112,12 +114,21 @@ export function createCleanup(ctx: Ctx) {
     if (!ctx.state.cleanupActive || signal?.aborted) return;
     let eligible = new Set<string>();
     let index = cleanupIndex([]);
-    lookupsLeft = MERGE_LOOKUPS_PER_PASS;
+    lookupsLeft = JOB_LOOKUP_SHARE;
     try {
       index = cleanupIndex(store.all());
       eligible = cleanupEligible(index, (id) => ledger.targets(id).map((target) => target.worker_thread_id));
       // A thread with a job in any step would be a no-op enqueue: skip it before it spends a lookup. Newest finished first, so old open PRs cannot starve new ones.
       const queued = new Set((db.prepare(`SELECT thread_id FROM cleanup_jobs`).all() as { thread_id: string }[]).map((job) => job.thread_id));
+      // Phase 1: oldest archive/branch jobs warm their merge answers within their share, so new candidates cannot starve them.
+      const proving = db.prepare(`SELECT thread_id FROM cleanup_jobs WHERE step IN ('archive','branch') ORDER BY created_at ASC, rowid ASC`).all() as { thread_id: string }[];
+      for (const job of proving) {
+        if (signal?.aborted || lookupsLeft <= 0) break;
+        await prsMerged(job.thread_id, index, null, signal);
+      }
+      if (signal?.aborted) return;
+      lookupsLeft += MERGE_LOOKUPS_PER_PASS - JOB_LOOKUP_SHARE;
+      // Phase 2: enqueue.
       const pending = [...eligible].filter((id) => !queued.has(id)).sort((a, b) => store.get(b)!.updated_at - store.get(a)!.updated_at);
       const insert = db.prepare(`INSERT OR IGNORE INTO cleanup_jobs (thread_id, chief_thread_id, project_id, step, step_at, created_at, updated_at) VALUES (?, ?, ?, 'archive', ?, ?, ?)`);
       const now = Date.now();

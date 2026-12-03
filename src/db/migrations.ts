@@ -574,13 +574,18 @@ export const MIGRATIONS = [
     `DROP TABLE IF EXISTS tracker_units`,
     // Planner row: the wave number of the Simplify pass intake appended to its stored schedule, or NULL (none, or stored before this column).
     `ALTER TABLE managed_threads ADD COLUMN plan_simplify_wave INTEGER`,
-    // The store's delta reload reads only the rows whose rev passed its mark: every insert and update takes the table's max rev + 1.
+    // The store's delta reload reads only the rows whose rev passed its mark: every insert and update takes the next value of a
+    // high-water mark the table never lowers, whatever rev the writer supplied. recursive_triggers is off, so the triggers' own UPDATE does not re-fire them.
     `ALTER TABLE managed_threads ADD COLUMN rev INTEGER NOT NULL DEFAULT 0`,
     `CREATE INDEX managed_threads_rev ON managed_threads (rev)`,
+    `CREATE TABLE managed_threads_rev_mark (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL)`,
+    `INSERT INTO managed_threads_rev_mark (id, rev) VALUES (1, 0)`,
     `CREATE TRIGGER managed_threads_rev_insert AFTER INSERT ON managed_threads BEGIN
-      UPDATE managed_threads SET rev=(SELECT COALESCE(MAX(rev),0)+1 FROM managed_threads) WHERE rowid=NEW.rowid;
+      UPDATE managed_threads_rev_mark SET rev=rev+1;
+      UPDATE managed_threads SET rev=(SELECT rev FROM managed_threads_rev_mark) WHERE rowid=NEW.rowid;
     END`,
-    `CREATE TRIGGER managed_threads_rev_update AFTER UPDATE ON managed_threads WHEN NEW.rev = OLD.rev BEGIN
-      UPDATE managed_threads SET rev=(SELECT COALESCE(MAX(rev),0)+1 FROM managed_threads) WHERE rowid=NEW.rowid;
+    `CREATE TRIGGER managed_threads_rev_update AFTER UPDATE ON managed_threads BEGIN
+      UPDATE managed_threads_rev_mark SET rev=rev+1;
+      UPDATE managed_threads SET rev=(SELECT rev FROM managed_threads_rev_mark) WHERE rowid=NEW.rowid;
     END`,
 ];
