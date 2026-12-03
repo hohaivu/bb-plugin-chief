@@ -525,3 +525,44 @@ describe("sectionOf", () => {
     expect(contractsOf(body)).toBe(expected);
   });
 });
+
+describe("review_lenses event and finding source", () => {
+  const run = async (role: ManagedRow["role"], params: ReportParams) => {
+    const events: { kind: string; detail?: string | null }[] = [];
+    const w = world({ event: (kind, _row, detail) => { events.push({ kind, detail }); } });
+    w.seedReviewer();
+    if (role !== "reviewer") w.seed("x1", role);
+    const accepted = await w.intake.report(role === "reviewer" ? "r1" : "x1", params, "proj").catch((error: Error) => error.message);
+    return { w, accepted, lenses: events.filter((event) => event.kind === "review_lenses") };
+  };
+  const LINES = "Done.\nLenses:\nSecurity: helper, auth.ts:3\nUX: reviewer\nNope: helper";
+
+  test("a ready reviewer report with a Lenses line writes one review_lenses row with the picks", async () => {
+    const { lenses } = await run("reviewer", { ...APPROVE, result: LINES });
+    expect(lenses).toHaveLength(1);
+    expect(JSON.parse(lenses[0]!.detail!)).toEqual({ helper: ["security"], reviewer: ["ux"] });
+  });
+
+  test.each([
+    { name: "no Lenses line", role: "reviewer" as const, params: APPROVE },
+    { name: "a refused report", role: "reviewer" as const, params: { ...APPROVE, result: LINES, findings: [{ ...finding, severity: "nit" as const, source: "bogus" }] } },
+    { name: "a worker", role: "worker" as const, params: { state: "ready" as const, result: LINES } },
+  ])("$name writes no review_lenses row", async ({ role, params }) => {
+    expect((await run(role, params)).lenses).toEqual([]);
+  });
+
+  test("source bogus is refused with a per-field error and nothing saved", async () => {
+    const { w, accepted } = await run("reviewer", { ...APPROVE, findings: [{ ...finding, severity: "nit", source: "bogus" }] });
+    expect(accepted).toContain("findings[0].source is \"bogus\"");
+    expect(w.rowOf("r1").findings).toBeNull();
+  });
+
+  test("a lens source is stored trimmed and shown in the verdict line; reviewer and absent show nothing", async () => {
+    const { w } = await run("reviewer", { ...REQUEST_CHANGES, findings: [{ ...finding, source: " security " }, { ...finding, line: 4, source: "reviewer" }, { ...finding, line: 5 }] });
+    expect(JSON.parse(w.rowOf("r1").findings as string).map((entry: { source?: string }) => entry.source)).toEqual(["security", "reviewer", undefined]);
+    const file = w.writes[0]!.content;
+    expect(file).toContain("- a.ts:3 [security] — wrong");
+    expect(file).toContain("- a.ts:4 — wrong");
+    expect(file).toContain("- a.ts:5 — wrong");
+  });
+});

@@ -8,6 +8,7 @@ import { ACTION_ROOM, FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, LE
 import type { FailEntry, ManagedRow, ReportFinding, ReportParams } from "../types";
 import type { ThreadInsert, ThreadStore } from "../db/threadStore";
 import { ALERT_MARKER_ROOM, COMMAND_EXCERPT, MAX_ALERT_LENGTH, clip, failedCommand, fitLines, recordedLines, type RecordedCommand } from "../core/text";
+import { LENSES, lensPicks } from "../review/lenses";
 import { waveTitle } from "../plan/waveSchedule";
 import type { createPlanReview } from "../plan/planReview";
 import type { HostCommands } from "../host/port";
@@ -49,10 +50,13 @@ export { LESSON_MAX, MAX_CARRIED_FAILS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPOR
 
 type WaveInput = { body: string; dependsOn?: number[]; stackOn?: number; design?: boolean; spec?: boolean; feature?: boolean; reshape?: boolean };
 
+/** Allowed finding `source` values. */
+const SOURCES: string[] = ["reviewer", ...LENSES.map((lens) => lens.id)];
+
 /** One Markdown bullet per finding of the given severity, never clipped. */
 export function findingLines(list: ReportFinding[], severity: ReportFinding["severity"]) {
   return list.filter((entry) => entry.severity === severity)
-    .map((entry) => `- ${entry.file}${entry.line ? `:${entry.line}` : ""} — ${entry.message}${entry.fix ? ` (fix: ${entry.fix})` : ""}`);
+    .map((entry) => `- ${entry.file}${entry.line ? `:${entry.line}` : ""}${entry.source && entry.source !== "reviewer" ? ` [${entry.source}]` : ""} — ${entry.message}${entry.fix ? ` (fix: ${entry.fix})` : ""}`);
 }
 
 /** The untrimmed text under the first heading named `name` (any level), up to the next heading of the same or higher level. Undefined without the heading. */
@@ -164,6 +168,7 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & {
         text("message", 1, FINDING_MESSAGE_MAX);
         text("fix", 0, FINDING_FIX_MAX);
         if (entry.line !== undefined && !(Number.isInteger(entry.line) && (entry.line as number) >= 1)) errors.push(`findings[${index}].line is ${JSON.stringify(entry.line)}; send a 1-based integer or omit it.`);
+        if (entry.source !== undefined && !(typeof entry.source === "string" && SOURCES.includes(entry.source.trim()))) errors.push(`findings[${index}].source is ${JSON.stringify(entry.source)}; allowed ${SOURCES.join(", ")}, or omit it.`);
         if (entry.severity !== "blocking" && entry.severity !== "nit") errors.push(`findings[${index}].severity is ${JSON.stringify(entry.severity)}; allowed "blocking" or "nit".`);
       });
       const blocking = list.filter((item) => (item as { severity?: unknown } | null)?.severity === "blocking").length;
@@ -531,7 +536,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
       fails = JSON.stringify([...kept, ...incoming].slice(-MAX_CARRIED_FAILS));
     }
     // checkReport proved the shape; only a reviewer's ready report carries findings.
-    const findingList = (reportFindings as ReportFinding[] | undefined)?.map((entry) => ({ ...entry, file: entry.file.trim(), message: entry.message.trim(), ...(entry.fix !== undefined ? { fix: entry.fix.trim() } : {}) }));
+    const findingList = (reportFindings as ReportFinding[] | undefined)?.map((entry) => ({ ...entry, file: entry.file.trim(), message: entry.message.trim(), ...(entry.fix !== undefined ? { fix: entry.fix.trim() } : {}), ...(entry.source !== undefined ? { source: entry.source.trim() } : {}) }));
     const regressionFlag = params.state === "ready" && params.regression === true && verdict === "request_changes";
     const now = Date.now();
     // A reviewer's active_cycle counts every resume, not rejection rounds — a
@@ -574,6 +579,10 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         for (const workerId of covered.length ? covered : row.worker_thread_id ? [row.worker_thread_id] : []) {
           event("request_changes", store.get(workerId) ?? { thread_id: workerId, project_id: row.project_id });
         }
+      }
+      if (row.role === "reviewer" && params.state === "ready" && verdict && event) {
+        const picks = lensPicks(params.result ?? "");
+        if (picks) event("review_lenses", row, JSON.stringify(picks));
       }
       if (row.role === "reviewer" && params.state === "ready" && verdict) {
         enqueueVerdictComments(row, reserved.report_seq, verdict, findingList, params.result, params.recommendation);

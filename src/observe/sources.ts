@@ -34,7 +34,7 @@ export const EXCERPT_CHARS = 300;
 const ADAPTER_DEADLINE_MS = 120_000;
 const MAX_RAW = 5_000;
 /** Kinds that describe activity, not a failure: a pattern of these is no problem. */
-export const ACTIVITY_KINDS = new Set(["tokens", "steps"]);
+export const ACTIVITY_KINDS = new Set(["tokens", "steps", "review_lenses"]);
 
 type Raw = { at: number; threadId?: string; kind: string; count?: number; text: string; key?: string };
 

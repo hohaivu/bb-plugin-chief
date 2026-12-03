@@ -1,6 +1,6 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
-import { helperPrompt, LENSES, lensSection, loadLenses } from "../src/review/lenses";
+import { helperPrompt, LENSES, lensPicks, lensSection, loadLenses } from "../src/review/lenses";
 import { EVIDENCE_RULES, GUIDELINE_RULE, reviewBrief, type ReviewBriefInput } from "../src/review/reviewBrief";
 import { nativeLines } from "./harness";
 import { disposals, headOf, pr, world } from "./reviewWorld";
@@ -94,4 +94,16 @@ test("lensSection checks final findings against the intake message limit after a
   const lastCap = lines.findLastIndex((line) => line.includes(String(MAX_FINDINGS)));
   expect(atLimit.length).toBeGreaterThanOrEqual(2);
   expect(atLimit.at(-1)).toBeGreaterThan(lastCap);
+});
+
+describe("lensPicks", () => {
+  test.each([
+    { name: "no Lenses line", result: "Ships.\nSecurity: helper", picks: null },
+    { name: "none", result: "Lenses: none: docs only", picks: { helper: [], reviewer: [] } },
+    { name: "mixed, LENSES order", result: "Lenses:\n  Security: helper, a.ts:1\nUX: reviewer\nEdge Cases: helper", picks: { helper: ["edge-cases", "security"], reviewer: ["ux"] } },
+    { name: "unknown name ignored", result: "Lenses:\nPerf: helper\nCode Simplicity: reviewer", picks: { helper: [], reviewer: ["simplicity"] } },
+    { name: "duplicate counted once", result: "Lenses:\nUX: helper\nUX: reviewer", picks: { helper: ["ux"], reviewer: [] } },
+  ])("$name", ({ result, picks }) => {
+    expect(lensPicks(result)).toEqual(picks);
+  });
 });

@@ -94,6 +94,7 @@ export const reportFinding = z.object({
   severity: z.enum(["blocking", "nit"]),
   message: z.string().trim().describe("1-1000 characters"),
   fix: z.string().trim().optional().describe("at most 1000 characters"),
+  source: z.string().trim().optional().describe("Gate review with helpers only: reviewer, or the id of the lens whose helper found it"),
 });
 export type ReportFinding = z.infer<typeof reportFinding>;
 export const findingsParam = z.union([z.string().trim(), z.array(reportFinding)]).optional().describe(

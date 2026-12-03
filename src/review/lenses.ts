@@ -49,8 +49,23 @@ export function lensSection(lenses: { id: string; name: string }[], dir: string,
   const id = "<helper id>";
   return fill(HELPER_RULES, {
     waitHelper: cmd.wait(id, 540), showHelper: cmd.show(id, true), stopHelper: cmd.stop(id), outputHelper: cmd.output(id), archiveHelper: cmd.archive(id),
-    lenses: lenses.map((lens) => lens.name).join(", "),
+    lenses: lenses.map((lens) => lens.name).join(", "), lensIds: lenses.map((lens) => lens.id).join(", "),
     spawnCommands: lenses.map(spawn).join("\n"),
     maxFindings: String(MAX_FINDINGS), fileMax: String(FINDING_FILE_MAX), messageMax: String(FINDING_MESSAGE_MAX), fixMax: String(FINDING_FIX_MAX),
   }, "review/helper-rules.md", commandValues(cmd)).split("\n");
+}
+
+/** The reviewer's lens picks from its result: the lines after the first `Lenses:` line that start `<lens name>: helper|reviewer`. Null without a `Lenses:` line. Ids in `LENSES` order, each once (first match wins). */
+export function lensPicks(result: string): { helper: string[]; reviewer: string[] } | null {
+  const lines = result.split("\n").map((line) => line.trim());
+  const start = lines.findIndex((line) => line.startsWith("Lenses:"));
+  if (start < 0) return null;
+  const picked = new Map<string, "helper" | "reviewer">();
+  for (const line of lines.slice(start + 1)) {
+    const lens = LENSES.find(({ name }) => line.startsWith(`${name}: `));
+    const kind = lens && /^(helper|reviewer)\b/.exec(line.slice(lens.name.length + 2))?.[1] as "helper" | "reviewer" | undefined;
+    if (lens && kind && !picked.has(lens.id)) picked.set(lens.id, kind);
+  }
+  const of = (kind: string) => LENSES.filter(({ id }) => picked.get(id) === kind).map(({ id }) => id);
+  return { helper: of("helper"), reviewer: of("reviewer") };
 }
