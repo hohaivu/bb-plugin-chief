@@ -641,17 +641,23 @@ describe("checkPlan: every array-plan wave states dependsOn", () => {
 });
 
 describe("late report after completion", () => {
-  test("a completion landing after the state check leaves the thread complete and the report is refused", async () => {
-    const w: ReturnType<typeof world> = world({
-      lookupRow: async (id) => {
-        const row = { ...w.store.get(id)! }; // the snapshot report() checks: still active
-        w.db.prepare(`UPDATE managed_threads SET state='complete' WHERE thread_id=?`).run(id); // chief_complete lands now
-        return { row };
-      },
+  // Fails without the terminal-state guard in reserveReport: the report would overwrite the complete row.
+  test("a completion landing while a planner's plan is written leaves the thread complete and the report is refused", async () => {
+    let reached!: () => void;
+    const atWritePlan = new Promise<void>((resolve) => { reached = resolve; });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const w = world({
+      writePlan: async () => { reached(); await gate; return [{ path: "/plans/plan-1.md" }, { path: "/plans/plan-2.md" }]; },
     });
-    w.seed("w1", "worker");
+    w.seed("p1", "planner");
 
-    await expect(w.intake.report("w1", { state: "ready", result: "Done." }, "proj")).rejects.toThrow("already finished");
-    expect(w.rowOf("w1")).toMatchObject({ state: "complete", report_seq: 0 });
+    const report = w.intake.report("p1", { state: "ready", plan: PLAN, result: "Planned." }, "proj");
+    await atWritePlan;
+    w.store.markComplete({ status: "done", result: null, note: null, now: 1, threadId: "p1", cleanupApprovedAt: null, reviewSkipped: null });
+    release();
+
+    await expect(report).rejects.toThrow("already finished");
+    expect(w.rowOf("p1")).toMatchObject({ state: "complete", report_seq: 0 });
   });
 });

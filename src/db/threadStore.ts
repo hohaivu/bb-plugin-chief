@@ -1,4 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { TERMINAL_STATES } from "../types";
 
 type Database = ReturnType<BbPluginApi["storage"]["database"]>;
 
@@ -332,11 +333,11 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
       const reserved = db.prepare(`UPDATE managed_threads SET state=?, result=?, summary=?, blocker=?, recommendation=?, verdict=?,
         plan_waves = COALESCE(?, plan_waves), plan_simplify_wave = CASE WHEN ? IS NULL THEN plan_simplify_wave ELSE ? END, regression=?, report_path=NULL, fails = COALESCE(?, fails), findings=?, waiting_on_user=?, report_seq = report_seq + 1, stall_resets = CASE WHEN ?='active' THEN stall_resets ELSE 0 END,
         last_report_state=?, owner_approval=NULL, owner_approved_at=NULL,
-        active_since = CASE WHEN ?='active' THEN active_since ELSE NULL END, updated_at=? WHERE thread_id=? AND state NOT IN ('complete','archived','deleted') RETURNING report_seq, result_rev`).get(
+        active_since = CASE WHEN ?='active' THEN active_since ELSE NULL END, updated_at=? WHERE thread_id=? AND state NOT IN (?, ?, ?) RETURNING report_seq, result_rev`).get(
         report.state, report.result, report.summary, report.blocker,
         report.recommendation, report.verdict,
         report.planWaves, report.planWaves, report.simplifyWave, report.regression, report.fails, report.findings, report.waitingOnUser,
-        report.state, report.state, report.state, report.now, report.threadId,
+        report.state, report.state, report.state, report.now, report.threadId, ...TERMINAL_STATES,
       ) as { report_seq: number; result_rev: number } | undefined; // undefined: the thread reached a terminal state first
       wrote();
       return reserved;
