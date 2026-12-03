@@ -185,6 +185,25 @@ describe("a chat fix after a closed gate", () => {
     expect(world.row(worker.threadId).state).toBe("complete");
   });
 
+  test("a newer gate's docs repair belongs to that gate only: the closed gate stays passed while the new gate waits on its repair", async () => {
+    const world = await gateWorld();
+    const { worker } = await withFindings(world, [DOCS]);
+    const first = await world.delegateTo(renderedDelegation(await world.refusal(world.complete(worker.threadId))));
+    await world.ready(first.threadId);
+    await world.complete(worker.threadId);
+    await world.complete(first.threadId);
+    const { chat } = await chatFix(world, worker.threadId);
+    await world.call("chief_review", { workerThreadId: chat });
+    world.setIdle(world.gate().reviewer_thread_id);
+    await world.verdict(world.gate().reviewer_thread_id, "request_changes", { findings: [DOCS] });
+    const repairCall = renderedDelegation(await world.refusal(world.complete(chat)));
+    expect(repairCall).toEqual({ replaces: chat, kind: "spec-writer" });
+    const repair = await world.delegateTo(repairCall);
+    running(world, repair.threadId);
+    expect(String(await world.call("chief_inspect", { threadId: worker.threadId }))).not.toContain(repair.threadId);
+    expect(await world.refusal(world.complete(chat))).toContain(`waiting on spec-writer ${repair.threadId}`);
+  });
+
   test("a second chief_review while the reviewer runs starts no second reviewer", async () => {
     const world = await gateWorld();
     const { chat } = await chatFix(world);

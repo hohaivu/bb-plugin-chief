@@ -94,11 +94,15 @@ export function gateDecision<Row extends ProgressRow>(input: {
   if (!!docsFindings.length && repair?.state === "blocked") return { kind: "escalate", why: `docs repair ${repair.thread_id} is blocked (${(repair.blocker ?? "no blocker given").slice(0, 200)}): answer its blocker with chief_continue (threadId: ${repair.thread_id}), or escalate` };
   if (docsWait) return { kind: "wait", who: [repair!] };
   if (multiDocs) return multiEscalate;
-  // A planned gate's repair needs a side-lane writer. An unplanned gate has none: the Spec Writer replaces the tip of its docs-repair chain
-  // (the newest live writer no other writer replaced: an earlier repair stays live on the branch), else its ready fix run, else its first target.
-  const tip = input.writers.filter((writer) => !input.terminal(writer.state) && !input.writers.some((other) => other.replaces_thread_id === writer.thread_id))
+  // A planned gate's repair needs a side-lane writer. An unplanned gate replaces the tip of its docs-repair chain (the newest live
+  // repair writer no other writer replaced; a gate target is never a repair), else its ready fix run, else its first writer target or first target.
+  // A complete fix run is settled evidence, not a carrier: with no live repair it escalates rather than name a complete row.
+  const targetIds = new Set(gate.targets.map((target) => target.threadId));
+  const tip = input.writers.filter((writer) => !targetIds.has(writer.thread_id) && !input.terminal(writer.state) && !input.writers.some((other) => other.replaces_thread_id === writer.thread_id))
     .reduce<Row | undefined>((newest, writer) => (!newest || writer.created_at > newest.created_at ? writer : newest), undefined);
-  const replaces = gateWriters[0] ?? (gate.plan_thread_id ? undefined : tip ?? (fixer && done(fixer) ? fixer : row(gate.targets[0]!.threadId)));
+  if (gate.plan_thread_id) { const replaces = gateWriters[0]; return replaces ? { kind: "docsRepair", replaces } : { kind: "escalate", why: `the review found docs findings and no side-lane Spec Writer of this gate can repair them` }; }
+  if (!tip && fixer?.state === "complete") return { kind: "escalate", why: `the review found docs findings, fix run ${fixer.thread_id} is complete and no live docs repair of this gate holds the branch` };
+  const replaces = tip ?? (fixer ? fixer : gateWriters[0] ?? row(gate.targets[0]!.threadId));
   return replaces ? { kind: "docsRepair", replaces } : { kind: "escalate", why: `the review found docs findings and no side-lane Spec Writer of this gate can repair them` };
 }
 
