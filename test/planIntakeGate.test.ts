@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { PLAN_FIXTURE, chiefReview, planFile, delegate, disposeAll, execFileMock, ghHead, rowOf, setup, start, status, wave } from "./harness";
 import { readFileSync } from "node:fs";
+import { successorOf, type WaveLink } from "../src/plan/waveSchedule";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { provideSdk } from "./sdk";
 
@@ -89,6 +90,17 @@ describe("plan intake: the Simplify pass wave", () => {
     for (const i of [0, 1, 2]) expect(list[i]!.contracts).toBe(base[i]!.contracts);
     expect(list[0]!.contracts).toContain("Totals stay non-negative");
     expect(list[2]!.contracts).toContain("Wave 2 keeps its invariant");
+  });
+
+  // Regression: an unknown `absent: true` key on a JSON-encoded wave 2 reached the graph, so the pass hung off wave 1 and dropped wave 2's contracts.
+  test("a JSON-encoded plan's unknown absent key keeps the authored chain and the pass after wave 2", async () => {
+    const { list } = await stored(JSON.stringify(waves(2, (n) => (n === 2 ? { absent: true } : {}))));
+    expect(list).toHaveLength(3);
+    expect(list[1]!.absent).toBeUndefined();
+    expect(list[1]!.contracts).toContain("Wave 2 keeps its invariant");
+    expect(list[2]!.dependsOn).toEqual([2]);
+    expect(list[2]!.contracts).toContain("Wave 2 keeps its invariant");
+    expect(successorOf(list as WaveLink[], 2)).toBe(3);
   });
 
   test("one design wave and one implementation wave gain nothing", async () => {
