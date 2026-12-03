@@ -142,8 +142,8 @@ A horizontal plan runs in this order:
 4. Each block worker edits only its own files and runs build and typecheck only.
 5. Chief delegates the integrate wave with `dependsOn` that names one block wave.
 6. The integrate worker runs `chief_log`. A block counts as delivered when `chief_log` shows `delivered` on its wave. That mark needs a latest worker that is ready, idle after a ready report, or complete, and whose last report is ready. For each block wave that is not delivered, the integrate worker reports blocked with `waiting on block waves N`. Otherwise it merges the other block branches, wires the blocks and runs the system tests.
-7. One review gate follows the integrate chain. Its targets are the latest worker of each wave that is not complete, plus the worker that opened the gate.
-8. The first target owns the gate's one fix run. In a horizontal plan, the first target is the tip worker of the integrate chain (see Horizontal Shape). Otherwise the targets keep wave order. A wiring defect goes to that first target.
+7. One review gate follows the integrate chain (see Horizontal Shape). Its targets are the latest worker of each wave that is not complete, plus the worker that opened the gate.
+8. The first target owns the gate's one fix run. In a horizontal plan, the first target is the latest worker of the highest-numbered integrate-chain continuation that is not complete (see Horizontal Shape). Otherwise the targets keep wave order. A wiring defect goes to that first target.
 9. A completed block is not a target. Its code is in the integrate head.
 
 The plugin adds no code guard against an early integrate wave. It may start before the other block waves are ready and then reports blocked.
@@ -230,8 +230,12 @@ Shared worktree cleanup coordinates action ownership:
 - `chief_log` shows the branch of each wave. Reason: the integrate worker merges the block branches by name.
 - `chief_log` shows `delivered` on a block wave only when its latest worker is settled and its last report is ready. Settled means ready, idle after a ready report, or complete. Reason: the integrate worker merges only the code that a block reported ready.
 - `reviewTargetsFor` gives the one review gate the latest worker of each wave that is not complete, and the worker that opened the gate. Reason: the gate reviews every block that still has open code.
-- `reviewTargetsFor` treats a plan as horizontal when two or more chain heads stack on the same wave, at least one continuation wave exists, and every continuation wave lies on one chain. A continuation wave is a wave with a parent wave. Reason: that is the block shape, where one chain merges the blocks.
-- In a horizontal plan, `reviewTargetsFor` puts first the latest worker row in the implementation lane of the highest-numbered continuation wave that has a row. Otherwise `reviewTargetsFor` keeps wave order. Reason: the first target owns the gate's one fix run, and the tip of the integrate chain must own the wiring fix.
+- `reviewTargetsFor` treats a plan as horizontal when two or more chain heads have the same `stackOn` target, at least one continuation wave exists, and every continuation wave lies on one chain. Reason: that is the block shape, where one chain merges the blocks.
+- A continuation wave is a wave with a parent wave whose chain head has `stackOn`. It continues a stacked block chain. A wave on an unstacked chain, such as the contract chain, is not a continuation. Reason: only a stacked block chain needs a merge wave.
+- `reviewTargetsFor` reads the horizontal shape from the planner's waves only. The Simplify pass wave never makes a plan horizontal. Reason: the pass always depends on a chain tip, so counting it would make a plan with no integrate wave horizontal.
+- The integrate chain is the chain of the planner's continuation waves. The Simplify pass wave joins it when it depends on that chain's tip, and the lead rule then counts it as a continuation. Reason: the gate must still lead on the integrate chain after the pass extends it.
+- In a horizontal plan, `reviewTargetsFor` puts first the latest worker of the highest-numbered integrate-chain continuation whose latest worker is not complete. Otherwise `reviewTargetsFor` keeps wave order. Reason: the first target owns the gate's one fix run, and the tip of the integrate chain must own the wiring fix.
+- A continuation whose latest worker is complete does not lead, unless that worker opened the gate. Reason: a replaced worker is complete, and its successor on the same branch carries its code.
 - The tip worker of the integrate chain is the one owner of the gate's first target in a horizontal plan. It is the latest worker of the continuation wave that the rule above picks. It stays a target while its wave is not complete or when it opened the gate. Reason: the tip head carries the code of its parent block.
 - A completed block drops out of the targets. Its code is in the integrate head. The integrate branch continues one block, and the integrate worker merges the other blocks. Reason: the integrate head is the reviewed code for all blocks.
 - A wiring defect that the gate finds goes to the first target as the fix run. Reason: the first target owns the wiring.
@@ -300,6 +304,7 @@ Shared worktree cleanup coordinates action ownership:
 - The worker reads other chains' diffs through `chief_log` for reuse. It edits only its own branch. Reason: another chain's branch belongs to its own worker.
 - The worker runs `/simplify` when the skill is listed. Otherwise it follows the restated steps in the body. Reason: the built-in skill may not be listed on every managed thread.
 - `chief_delegate` accepts `wave` up to `MAX_WAVES + 1`. `checkPlan` still caps planner waves at `MAX_WAVES`. Reason: the Simplify pass wave is the last stored wave of a full plan.
+- The Simplify pass wave does not make a plan horizontal. Its effect on the review lead is in [Horizontal Shape](#horizontal-shape). Reason: the horizontal test reads the planner's waves only.
 
 ### Blocked Alerts
 
