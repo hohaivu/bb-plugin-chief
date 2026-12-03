@@ -147,7 +147,7 @@ describe("docsCommits", () => {
       git(work, "checkout", "-q", "-b", "task");
       commit(work, "src/x.ts", "x");
       git(work, "push", "-q", "origin", "task");
-      expect(await read(work, { branch: "task", sha: git(work, "rev-parse", "HEAD"), base: "no-such-base" })).toEqual({ skipped: "could not fetch origin/no-such-base" });
+      expect(await read(work, { branch: "task", sha: git(work, "rev-parse", "HEAD"), base: "no-such-base" })).toEqual({ skipped: "could not fetch origin/no-such-base and origin/task" });
     });
     test("the pull request head sha is unknown", async () => {
       const { work, commit } = repos();
