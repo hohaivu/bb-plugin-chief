@@ -8,11 +8,11 @@ Planners did not plan a cleanup pass. A prompt-only rule cannot guarantee one.
 
 ## Decision
 
-- Intake appends one Simplify pass wave to each array plan with 2 or more implementation waves. It depends on the highest-numbered chain tip.
-- Chief has no tool to skip the pass.
+- Intake appends one Simplify pass wave to each array plan with 2 or more implementation waves. It depends on the highest-numbered chain tip. Chief has no tool to skip it.
 - `MAX_WAVES` caps the planner waves only. The stored list can hold one more wave.
 - The pass body orders `/simplify` when the skill is listed. It restates the steps for other providers.
-- Rejected: a planner-prompt rule (not guaranteed), a pass after the horizontal contract wave (too little code, and every block would restack), and one pass per chain (cost).
+- The review gate finds the pass by the planner row column `plan_simplify_wave`, not by its title.
+- Rejected: a planner-prompt rule (not guaranteed), a pass after the horizontal contract wave (too little code, and every block would restack), one pass per chain (cost), and a title match (a planner's own wave can carry the title).
 
 ## Consequence
 

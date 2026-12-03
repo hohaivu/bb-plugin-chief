@@ -64,7 +64,7 @@ Callers interact with these entry points:
 - `successorOf(waves, n)`: returns the successor wave number of wave `n`, or null for a chain tip.
 - `heads(waves)`: returns every chain head in the plan.
 - `tips(waves)`: returns every chain tip in the plan.
-- `simplifyWave(waves, base)`: returns the Simplify pass wave of a plan with 2 or more implementation waves, or null. The result holds its prompt body, its `dependsOn` and its `feature` and `reshape` flags.
+- `simplifyWave(waves, base)`: returns the Simplify pass wave of a plan with 2 or more implementation waves, or null. The result holds its prompt body, its `contracts`, its `dependsOn` and its `feature` and `reshape` flags.
 - `admitDelegation(request)`: admits or rejects a delegation request for a wave. The admission names the lane, `side` or `implementation`.
 - `sideLane(row)`: returns true for a side-lane Spec Writer. It is the only lane predicate.
 - `chainOwner(planThreadId, chain)`: returns the latest implementation-lane row of a chain. It never returns a side-lane Spec Writer.
@@ -232,7 +232,7 @@ Shared worktree cleanup coordinates action ownership:
 - `reviewTargetsFor` gives the one review gate the latest worker of each wave that is not complete, and the worker that opened the gate. Reason: the gate reviews every block that still has open code.
 - `reviewTargetsFor` treats a plan as horizontal when two or more chain heads have the same `stackOn` target, at least one continuation wave exists, and every continuation wave lies on one chain. Reason: that is the block shape, where one chain merges the blocks.
 - A continuation wave is a wave with a parent wave whose chain head has `stackOn`. It continues a stacked block chain. A wave on an unstacked chain, such as the contract chain, is not a continuation. Reason: only a stacked block chain needs a merge wave.
-- `reviewTargetsFor` reads the horizontal shape from the planner's waves only. The Simplify pass wave never makes a plan horizontal. Reason: the pass always depends on a chain tip, so counting it would make a plan with no integrate wave horizontal.
+- `reviewTargetsFor` reads the horizontal shape from the planner's waves only. The Simplify pass wave never makes a plan horizontal. It reads the waves before the pass, found by `plan_simplify_wave` (see Simplify Pass Wave). Reason: the pass always depends on a chain tip, so counting it would make a plan with no integrate wave horizontal.
 - The integrate chain is the chain of the planner's continuation waves. The Simplify pass wave joins it when it depends on that chain's tip, and the lead rule then counts it as a continuation. Reason: the gate must still lead on the integrate chain after the pass extends it.
 - In a horizontal plan, `reviewTargetsFor` puts first the latest worker of the highest-numbered integrate-chain continuation whose latest worker is not complete. Otherwise `reviewTargetsFor` keeps wave order. Reason: the first target owns the gate's one fix run, and the tip of the integrate chain must own the wiring fix.
 - A continuation whose latest worker is complete does not lead, unless that worker opened the gate. Reason: a replaced worker is complete, and its successor on the same branch carries its code.
@@ -305,6 +305,13 @@ Shared worktree cleanup coordinates action ownership:
 - The worker runs `/simplify` when the skill is listed. Otherwise it follows the restated steps in the body. Reason: the built-in skill may not be listed on every managed thread.
 - `chief_delegate` accepts `wave` up to `MAX_WAVES + 1`. `checkPlan` still caps planner waves at `MAX_WAVES`. Reason: the Simplify pass wave is the last stored wave of a full plan.
 - The Simplify pass wave does not make a plan horizontal. Its effect on the review lead is in [Horizontal Shape](#horizontal-shape). Reason: the horizontal test reads the planner's waves only.
+- Intake records the Simplify pass wave number in the planner row column `plan_simplify_wave`. Intake writes this column with `plan_waves`. A plan with an appended pass stores its wave number. A plan with no appended pass stores NULL. A report with no plan keeps the stored value. Reason: the review gate needs the pass identity without reading any title.
+- The review gate reads `plan_simplify_wave`, not the wave title, to separate the planner's waves from the pass. It treats the waves before that wave number as authored. Reason: a planner may title its own wave `Simplify pass`.
+- A stored plan with no `plan_simplify_wave` value counts all of its waves as authored. Reason: a plan stored before the column, or with no pass, has no pass to separate.
+  - Known limit: a plan stored before the column keeps its appended pass as authored, and no backfill changes it. Reason: a backfill would rewrite stored plans.
+- Contracts copied into the Simplify pass wave are demoted only outside fenced code blocks. A level-1 or level-2 heading becomes level 3 when it is a `#` or `##` followed by a space or tab. A line inside a fence stays as written. Reason: a copied heading must not end the body's contracts section, and a fenced line is literal content.
+- The Simplify pass wave stores its own contracts: the text under the `## Contracts to verify` heading of its body, to the end of the body. Reason: a section scan stops at a fenced heading, so the scan would cut a fenced literal from the stored contract.
+  - Known limit: a fence opens and closes at any line that starts with ``` or ~~~, and fence length and character are not matched. Upgrade when a planner nests fences of the same kind.
 
 ### Blocked Alerts
 
