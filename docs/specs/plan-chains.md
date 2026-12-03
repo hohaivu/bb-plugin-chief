@@ -51,7 +51,7 @@ Seven modules own the plan chains domain:
 
 1. `src/plan/waveSchedule.ts` owns graph traversal, wave relationships, wave absence, the lane predicate `sideLane`, `writerPending`, the plan base of a chain head (`planBase`), and the Simplify pass wave (`simplifyWave`).
 2. `src/plan/planLifecycle.ts` owns delegation admission, role progression, and waivers.
-3. `src/runtime/delegation.ts` owns `startWorker`, which launches workers and Spec Writers. It also owns `bindDesign` for initial binding and `approvedDesign` for read-only lookup by Architect ID and report sequence. `src/tools/forgeInit.ts` owns forge initialization. `src/runtime/cleanup.ts` owns cleanup steps and the merge cache. `src/forge/cleanup.ts` owns `taskPullRequests`.
+3. `src/runtime/delegation.ts` owns `startWorker`, which launches workers and Spec Writers. It also owns `bindDesign` for initial binding and `approvedDesign` for read-only lookup by Architect ID and report sequence. `src/tools/forgeInit.ts` owns forge initialization. `src/runtime/cleanup.ts` owns cleanup steps and the merge cache. `src/forge/cleanup.ts` owns `cleanupIndex` and `taskPullRequests`.
 4. `src/plan/planProgress.ts` owns progress checks, review readiness, legacy restack rules, and `gateDecision`.
 5. `src/runtime/nextAction.ts` and `src/runtime/completion.ts` own the text of the next call and the completion rules. `src/runtime/host.ts` (`chiefCoreRules`) owns the core rule that sends follow-up work to a fresh worker, with its one in-place exception.
 6. `src/research/delegationBrief.ts` owns the worker brief. `src/review/reviewStart.ts` owns review launch preparation and brief generation.
@@ -416,7 +416,7 @@ The five role skills and `CAMPAIGN.md` no longer exist. The [decision on role ru
 
 ### Merge Proof Before Cleanup
 
-- `taskPullRequests` in `src/forge/cleanup.ts` returns the pull request URLs that decide a row. An empty set means the row has no pull request. Reason: cleanup uses the same links as `cleanupEligible`.
+- `taskPullRequests` in `src/forge/cleanup.ts` returns the pull request URLs that decide a row. An empty set means the row has no pull request. It reads links through `cleanupIndex`. Reason: cleanup uses the same links as `cleanupEligible`.
   - A worker gives its own `pr_url` and the `pr_url` of its successor chain.
   - A reviewer gives the `pr_url` of each covered target. It uses `review_targets.pr_url`, or else the target row's `pr_url`.
   - An advisor gives the `pr_url` of its worker, or of the workers of its plan.
@@ -429,6 +429,13 @@ The five role skills and `CAMPAIGN.md` no longer exist. The [decision on role ru
   - The cache keeps a merged answer. It holds at most 500 entries and evicts the oldest first. Reason: bounds the cache size.
   - Any other answer is asked again no sooner than 5 minutes later, for each pull request. Other answers are open, closed without merge, and failed (`prMerged` returns null). Reason: a failed answer keeps the row and its branch.
 - At most 10 forge lookups run in each `observeCleanup` pass. Lookups past the limit wait for a later pass. Reason: bounds the forge calls of one pass.
+  - A pass runs two phases in order.
+  - Phase 1 gives existing `archive` and `branch` jobs at most 5 lookups (`JOB_LOOKUP_SHARE`), oldest job first. Reason: a queued job needs a fresh merge answer, and new candidates must not starve it.
+  - Phase 2 enqueues new candidates with the rest of the 10. It also gets any part of the 5 that phase 1 leaves unused.
+  - Phase 2 asks eligible threads with no `cleanup_jobs` row in any step, newest first by `updated_at`. Reason: old rows with open pull requests no longer starve new ones.
+  - Phase 2 spends no lookup on a thread that has a `cleanup_jobs` row. Reason: its enqueue would be a no-op, and it would only spend the pass's lookups.
+  - The job loop that moves each open job one step draws on the same budget. A job without an answer waits for a later pass.
+- `cleanupIndex` (`src/forge/cleanup.ts`) is built once per pass. `cleanupEligible` and `taskPullRequests` read links through it. Reason: per-row scans made a pass O(n²).
 - A pull request closed without merge keeps its rows and its job until Chief archives them by hand, or until a later merge. Reason: until merge the task stays live.
 - A row with no pull request on itself or its links keeps the timing of the earlier cleanup. Reason: rows without a pull request must not change.
 - Branch deletion keeps every safety check: `ownedBranch`, `deleteSafeBranch`, and the origin check that holds every commit. Reason: merge proof adds a gate and removes no check.
