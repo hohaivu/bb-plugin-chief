@@ -416,7 +416,7 @@ The five role skills and `CAMPAIGN.md` no longer exist. The [decision on role ru
 
 ### Merge Proof Before Cleanup
 
-- `taskPullRequests` in `src/forge/cleanup.ts` returns the pull request URLs that decide a row. An empty set means the row has no pull request. Reason: cleanup uses the same links as `cleanupEligible`.
+- `taskPullRequests` in `src/forge/cleanup.ts` returns the pull request URLs that decide a row. An empty set means the row has no pull request. It reads links through `cleanupIndex`. Reason: cleanup uses the same links as `cleanupEligible`.
   - A worker gives its own `pr_url` and the `pr_url` of its successor chain.
   - A reviewer gives the `pr_url` of each covered target. It uses `review_targets.pr_url`, or else the target row's `pr_url`.
   - An advisor gives the `pr_url` of its worker, or of the workers of its plan.
@@ -429,8 +429,12 @@ The five role skills and `CAMPAIGN.md` no longer exist. The [decision on role ru
   - The cache keeps a merged answer. It holds at most 500 entries and evicts the oldest first. Reason: bounds the cache size.
   - Any other answer is asked again no sooner than 5 minutes later, for each pull request. Other answers are open, closed without merge, and failed (`prMerged` returns null). Reason: a failed answer keeps the row and its branch.
 - At most 10 forge lookups run in each `observeCleanup` pass. Lookups past the limit wait for a later pass. Reason: bounds the forge calls of one pass.
-- `observeCleanup` skips an eligible thread that already has a `cleanup_jobs` row in any step. Reason: its enqueue is a no-op, and it would otherwise spend the pass's lookups.
-- `observeCleanup` asks eligible threads newest first by `updated_at`. Reason: old rows with open pull requests no longer starve new ones.
+  - A pass runs two phases in order.
+  - Phase 1 gives existing `archive` and `branch` jobs at most 5 lookups (`JOB_LOOKUP_SHARE`), oldest job first. Reason: a queued job needs a fresh merge answer, and new candidates must not starve it.
+  - Phase 2 enqueues new candidates with the rest of the 10. It also gets any part of the 5 that phase 1 leaves unused.
+  - Phase 2 asks eligible threads with no `cleanup_jobs` row in any step, newest first by `updated_at`. Reason: old rows with open pull requests no longer starve new ones.
+  - Phase 2 spends no lookup on a thread that has a `cleanup_jobs` row. Reason: its enqueue would be a no-op, and it would only spend the pass's lookups.
+  - The job loop that moves each open job one step draws on the same budget. A job without an answer waits for a later pass.
 - `cleanupIndex` (`src/forge/cleanup.ts`) is built once per pass. `cleanupEligible` and `taskPullRequests` read links through it. Reason: per-row scans made a pass O(n²).
 - A pull request closed without merge keeps its rows and its job until Chief archives them by hand, or until a later merge. Reason: until merge the task stays live.
 - A row with no pull request on itself or its links keeps the timing of the earlier cleanup. Reason: rows without a pull request must not change.
