@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { PLAN_FIXTURE, chiefReview, planFile, delegate, disposeAll, execFileMock, ghHead, rowOf, setup, start, status, wave } from "./harness";
+import { NO_DEVIATIONS, PLAN_FIXTURE, approvePlan, chiefReview, planFile, delegate, disposeAll, execFileMock, ghHead, rowOf, setup, start, status, wave } from "./harness";
 import { readFileSync } from "node:fs";
 import { successorOf, type WaveLink } from "../src/plan/waveSchedule";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
@@ -68,7 +68,7 @@ describe("plan intake: the Simplify pass wave", () => {
     const planner = await newPlanner(state, chief.threadId);
     await report(state, planner.threadId, { state: "ready", result: "Planned.", plan });
     const list = JSON.parse(rowOf(state, planner.threadId).plan_waves) as Record<string, unknown>[];
-    return { list, file: (n: number) => readFileSync(planFile(state, planner.threadId, n), "utf8") };
+    return { list, state, chief, planner, file: (n: number) => readFileSync(planFile(state, planner.threadId, n), "utf8") };
   }
 
   test("two implementation waves gain wave 3 on wave 2, with both waves' contracts and no other flags", async () => {
@@ -94,13 +94,21 @@ describe("plan intake: the Simplify pass wave", () => {
 
   // Regression: an unknown `absent: true` key on a JSON-encoded wave 2 reached the graph, so the pass hung off wave 1 and dropped wave 2's contracts.
   test("a JSON-encoded plan's unknown absent key keeps the authored chain and the pass after wave 2", async () => {
-    const { list } = await stored(JSON.stringify(waves(2, (n) => (n === 2 ? { absent: true } : {}))));
+    const { list, state, chief, planner } = await stored(JSON.stringify(waves(2, (n) => (n === 2 ? { absent: true } : {}))));
     expect(list).toHaveLength(3);
     expect(list[1]!.absent).toBeUndefined();
     expect(list[1]!.contracts).toContain("Wave 2 keeps its invariant");
     expect(list[2]!.dependsOn).toEqual([2]);
     expect(list[2]!.contracts).toContain("Wave 2 keeps its invariant");
     expect(successorOf(list as WaveLink[], 2)).toBe(3);
+    // The real wave-2 ready handoff routes to the Simplify pass, continuing wave 2's worker.
+    await approvePlan(state, chief.threadId, planner.threadId);
+    const cli = async (args: string[]) => JSON.parse((await state.harness.behavior.runCli(["delegate", "--title", "Totals", "--mission", "Do it", "--plan-thread", planner.threadId, ...args, "--json"], CTX(chief.threadId))).stdout!) as { threadId: string };
+    const w1 = await cli(["--wave", "1", "--branch", "feature/totals"]);
+    await report(state, w1.threadId, { state: "ready", result: `Wave 1 done${NO_DEVIATIONS}` });
+    const w2 = await cli(["--wave", "2", "--replaces", w1.threadId]);
+    await report(state, w2.threadId, { state: "ready", result: `Wave 2 done${NO_DEVIATIONS}` });
+    expect(state.sent.at(-1).input[0].text).toContain(`wave: 3, replaces: ${w2.threadId}`);
   });
 
   test("one design wave and one implementation wave gain nothing", async () => {
