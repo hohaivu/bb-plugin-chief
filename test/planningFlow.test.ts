@@ -339,10 +339,15 @@ describe("Chief backend", () => {
 
     const reported = state.sent.at(-1).input[0].text;
     expect(reported).toContain("Plan: 5 wave(s)");
-    expect(reported).not.toMatch(/Wave \d of 4:/);
-    for (const path of [path1, path2, path3, path4]) expect(reported).not.toContain(path);
+    expect(reported).not.toMatch(/Wave \d of [45]:/);
+    const path5 = planFile(state, planner.threadId, 5);
+    for (const path of [path1, path2, path3, path4, path5]) expect(reported).not.toContain(path);
     // Mirrored into Chief's storage so Chief can echo inline-vis previews.
     expect(await readFile(join(state.storageRoot, chief.threadId, "plans", planner.threadId, "plan-2.md"), "utf8")).toBe(`${wave(2, "Migrate the data.")}\n`);
+    const plan5 = await readFile(path5, "utf8");
+    expect(plan5).toContain("- Wave 4 keeps its invariant");
+    expect(await readFile(join(state.storageRoot, chief.threadId, "plans", planner.threadId, "plan-5.md"), "utf8")).toBe(plan5);
+    expect(reported).toContain(`::inline-vis{source="thread-storage" file="plans/${planner.threadId}/plan-5.md"}`);
     expect(reported).toContain(`::inline-vis{source="thread-storage" file="plans/${planner.threadId}/plan-1.md"}`);
     expect(reported).not.toContain("chief_consult");
     expect(reported).toContain(`chief_forge_init (planThreadId: ${planner.threadId}, wave: 1)`);

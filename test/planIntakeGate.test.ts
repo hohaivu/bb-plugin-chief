@@ -101,6 +101,16 @@ describe("plan intake: the Simplify pass wave", () => {
     expect(list[3]!.contracts).not.toContain("Wave 2 keeps");
   });
 
+  // Regression: a copied "## Extra" heading ends the generated contract section, dropping later contracts and the fixed rules.
+  test("a level-1 contract section with a level-2 subheading keeps every contract in the stored wave and its file", async () => {
+    const mixed = "# Wave 2\n\n# Contracts to verify\n- First\n## Extra\n- Second";
+    const { list, file } = await stored([{ body: PLAN_FIXTURE }, { body: mixed }]);
+    for (const item of ["Totals stay non-negative", "- First", "- Second", "No file under docs/"]) {
+      expect(list[2]!.contracts).toContain(item);
+      expect(file(3)).toContain(item);
+    }
+  });
+
   test("a string plan stores one wave", async () => {
     expect((await stored(PLAN_FIXTURE)).list).toHaveLength(1);
   });
