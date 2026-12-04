@@ -339,4 +339,38 @@ describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () 
     expect(line).not.toContain("null");
     for (const part of ["main", "sha1".padEnd(12, "0")]) expect(line).toContain(part);
   });
+  // Contract: PR wording (gh/glab, description, comment rule) follows prUrl, never pin status; the named worker's brief and report survive a plan review.
+  // Regression: counting pinned groups as pull requests sent an all-branch plan review to gh/glab and dropped the supplied brief and report.
+  const prWording = /gh pr view|glab mr view|pull request description|Comments on the pull request|no pull request/;
+  const withText = (input: ReviewBriefInput) => ({ ...input, contextPath: null, worker: { ...input.worker, brief: "BRIEF-TEXT", reported: "REPORT-TEXT" } });
+  test("single target: no PR inspection or comment rule", () => {
+    const { prompt } = reviewBrief(withText(brief([branchOnly("thr_a")])));
+    expect(prompt).not.toMatch(prWording);
+  });
+  test("all-branch plan review: counts branches, no PR wording, keeps the named worker's brief and report", () => {
+    const input = withText(brief([branchOnly("thr_a"), pinned("thr_b", PR2, { prUrl: null })]));
+    const { prompt, context } = reviewBrief(input);
+    expect(headerCounts(prompt)).toEqual({ numbers: [2], pullRequests: false, branches: true });
+    expect(prompt).not.toMatch(prWording);
+    expect(targetLines(prompt)).toHaveLength(2);
+    for (const text of ["BRIEF-TEXT", "REPORT-TEXT", "/r/thr_a.md", "/r/thr_b.md"]) expect(context).toContain(text);
+    expect(context.indexOf("REPORT-TEXT")).toBeGreaterThan(context.indexOf("## The report of worker thr_a"));
+    expect(context.indexOf("REPORT-TEXT")).toBeLessThan(context.indexOf("## The report of worker thr_b"));
+  });
+  test("mixed plan review: forge command and comment rule for the pull request only", () => {
+    const { prompt } = reviewBrief(withText(brief([branchOnly("thr_a"), pinned("thr_c", PR2)])));
+    expect(headerCounts(prompt)).toEqual({ numbers: [1, 1], pullRequests: true, branches: true });
+    expect(prompt).toMatch(/gh pr view/);
+    expect(prompt).toContain("Comments on the pull request");
+    const lines = targetLines(prompt);
+    expect(lines.find((l) => l.includes("thr_a"))).not.toMatch(/pull request|https:/);
+    expect(lines.find((l) => l.includes("thr_c"))).toContain(PR2);
+  });
+  test("PR-only plan review keeps its PR wording", () => {
+    const { prompt, context } = reviewBrief(withText(brief([pinned("thr_a", PR1), pinned("thr_c", PR2)])));
+    expect(headerCounts(prompt)).toEqual({ numbers: [2], pullRequests: true, branches: false });
+    expect(prompt).toMatch(/gh pr view/);
+    expect(prompt).toContain("pull request description");
+    expect(context).not.toContain("BRIEF-TEXT");
+  });
 });

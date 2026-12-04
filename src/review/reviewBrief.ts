@@ -24,8 +24,10 @@ export function reviewerPrompt(opts: {
   chiefThreadId: string | null;
   focus?: string;
   provenance: string[];
-  /** True when the review is pinned to a pull request's head commit instead of a worktree. */
+  /** True when the review is pinned to a head commit instead of a worktree. */
   pinned?: boolean;
+  /** True when a reviewed target is a pull request (its description is a brief). */
+  pullRequest?: boolean;
   /** Verification gaps Chief accepted before the review; rendered as Manual Verification, never a finding alone. */
   acceptedGaps?: string;
   /** The native-design check applies (a feature wave, unplanned work or a branch review). Default true. */
@@ -55,7 +57,9 @@ export function reviewerPrompt(opts: {
       "Chief accepted these gaps before this review. They are not missing verification evidence: list each under Manual Verification in result, and never make a finding of a listed gap alone.",
     ] : []),
     opts.pinned
-      ? "Inspect the pinned pull request commit and the pull request description; do not rely only on the worker's claims."
+      ? opts.pullRequest
+        ? "Inspect the pinned pull request commit and the pull request description; do not rely only on the worker's claims."
+        : "Inspect the pinned commit; do not rely only on the worker's claims."
       : "Inspect the actual worktree and evidence; do not rely only on the worker's claims.",
     ...opts.provenance,
   ].join("\n");
@@ -138,11 +142,14 @@ function contextSections(input: ReviewBriefInput) {
   // A pinned pull request's description is its brief; a branch-only pin (no prUrl) keeps the worker brief and report.
   const head = worker.prUrl ? worker.head : null;
   const many = targets.length > 1;
-  const briefSection = worker.brief && !head && !many ? ["## The brief this work was given", worker.brief] : [];
+  // In a plan review only a branch-only named worker keeps its brief and report: a pull request's description stands in for them.
+  const own = !worker.prUrl;
+  const briefSection = worker.brief && (many ? own : !head) ? ["## The brief this work was given", worker.brief] : [];
   const recordedSection = many ? [] : ["## Recorded commands (from the worker's event log)", ...input.recordedLines];
   const reportSection = many
     ? targets.flatMap((target) => target.hasResult ? [
       `## The report of worker ${target.threadId}`,
+      ...(own && target.threadId === worker.threadId ? [worker.reported] : []),
       ...(target.reportPath ? [`Full report: ${target.reportPath}`] : []),
       `Full report and last output: ${input.commands.chief("inspect", target.threadId)}`, "",
     ] : [])
@@ -232,7 +239,7 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
     const first = group[0]!;
     const pinned = first.head;
     if (pinned) {
-      return `- ${first.prUrl ? `${first.prUrl} (branch ${pinned.branch}` : `branch ${pinned.branch} (no pull request`}, targeting ${pinned.base}), pinned to ${pinned.sha}: ${steps ? `\`git fetch origin ${pinned.branch} && git checkout --detach ${pinned.sha}\`, then review` : "review"} ${scopeText(pinned)}. Workers: ${group.map((target) => `${kindName(target)} ${target.threadId} “${target.title}”`).join("; ")}.`;
+      return `- ${first.prUrl ? `${first.prUrl} (branch ${pinned.branch}, ` : `branch ${pinned.branch} (`}targeting ${pinned.base}), pinned to ${pinned.sha}: ${steps ? `\`git fetch origin ${pinned.branch} && git checkout --detach ${pinned.sha}\`, then review` : "review"} ${scopeText(pinned)}. Workers: ${group.map((target) => `${kindName(target)} ${target.threadId} “${target.title}”`).join("; ")}.`;
     }
     const prUrl = group.find((target) => target.prUrl)?.prUrl;
     const pb = first.planBase;
@@ -241,8 +248,10 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
       : `review \`git diff ${pb ? `origin/${pb.base}` : "<the project's default branch>"}...origin/${first.branch}\``;
     return `- branch ${first.branch}${prUrl ? ` (${prUrl})` : ""}, head not readable, not pinned: ${steps ? `\`git fetch origin ${first.branch}\`, then ` : ""}${range}. Workers: ${group.map((target) => `${kindName(target)} ${target.threadId} “${target.title}” (the verdict binds to its report ${target.reportSeq})`).join("; ")}.`;
   };
-  const pinnedGroups = [...groups.values()].filter((group) => group[0]!.head).length;
+  // PR wording follows prUrl; pin status only selects checkout and diff scope.
+  const pinnedGroups = [...groups.values()].filter((group) => group[0]!.head && group[0]!.prUrl).length;
   const branchGroups = groups.size - pinnedGroups;
+  const anyPr = Boolean(worker.prUrl) || targets.some((target) => target.prUrl);
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const groupCount = !branchGroups ? count(pinnedGroups, "pull request", "pull requests")
     : !pinnedGroups ? count(branchGroups, "branch", "branches")
@@ -255,12 +264,13 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
   const prompt = reviewerPrompt({
     commands: input.commands,
     pinned: pinnedAll,
+    pullRequest: anyPr,
     feature: input.feature,
     reshape: input.reshape,
     contextFile: Boolean(context && contextPath),
     acceptedGaps: input.acceptedGaps,
     subject: many
-      ? `Independently review the whole plan: ${groupCount}, started after every wave was ready. Review each target below, then give one verdict for all of them; request_changes if any target has a blocking finding, and name the branch each finding belongs to. Read each pull request description (gh pr view <url> --json title,body, or glab mr view <url>) as its brief, and treat nothing outside a target's pinned commit as part of its change.\n${[...groups.values()].map((group) => groupLine(group, true)).join("\n")}`
+      ? `Independently review the whole plan: ${groupCount}, started after every wave was ready. Review each target below, then give one verdict for all of them; request_changes if any target has a blocking finding, and name the branch each finding belongs to. ${anyPr ? "Read each pull request description (gh pr view <url> --json title,body, or glab mr view <url>) as its brief, and treat" : "Treat"} nothing outside a target's pinned commit as part of its change.\n${[...groups.values()].map((group) => groupLine(group, true)).join("\n")}`
       : head && !worker.prUrl
         ? `Independently review branch ${head.branch} (worker thread ${worker.threadId}: “${worker.title}”), pinned to its head commit ${head.sha} (targeting ${head.base}). First run \`git fetch origin ${head.branch} && git checkout --detach ${head.sha}\`, then review the diff of ${head.sha} against origin/${head.base}. Treat nothing outside that commit as part of the change.`
       : head
@@ -273,7 +283,7 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
       ...(briefSection.length ? [
         "", "Judge the change against that brief. A trade-off the brief mandates is not a defect — say so rather than filing it as one.",
       ] : []),
-      ...(head || many || worker.prUrl ? ["", NO_COMMENTS_RULE] : []),
+      ...(anyPr ? ["", NO_COMMENTS_RULE] : []),
       ...(contractLines.length ? [
         "", "## Contracts to verify", ...contractLines,
         `Check every item against ${pinnedAll ? "the pinned commit" : "the worktree"}${plural}. An unmet item means request_changes naming it; say which items you confirmed.`,
