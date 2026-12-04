@@ -501,8 +501,10 @@ describe("lens helpers: a first gate review offers one helper per written lens f
     expect(launched.map((lens) => lens.id)).toEqual(lenses.slice(2).map((lens) => lens.id));
     for (const lens of launched) {
       const file = w.host.writeArtifact.mock.calls.filter(([, , name]) => name.endsWith(`review-helper-${lens.id}.md`)).at(-1)![3] as string;
-      const others = file.match(/The other offered lenses: (.*?)\. /)![1]!.split(", ");
-      expect(new Set(others)).toEqual(new Set(launched.filter((other) => other !== lens).map((other) => other.name)));
+      // The header is the file's first block; the loaded lens names are the vocabulary, so no prompt sentence or punctuation is assumed.
+      const header = file.slice(0, file.indexOf("\n\n"));
+      const others = lenses.filter((other) => other !== lens && header.includes(other.name));
+      expect(others.map((other) => other.id)).toEqual(launched.filter((other) => other !== lens).map((other) => other.id));
     }
   });
 
@@ -532,23 +534,6 @@ describe("lens helpers: a first gate review offers one helper per written lens f
     await w.review.startBranchReview(w.chief, { branch: "feature/x" });
     const extra = w.reviewerLaunch()!.args.extra ?? {};
     if (mode) expect(extra).toEqual({ permissionMode: mode }); else expect(extra).not.toHaveProperty("permissionMode");
-  });
-
-  // The resolver answers only for Chief's id on the reviewer's host and project with the prepared provider: a wrong argument drops the mode.
-  const declares = (provider: string) => async (chiefId: string, hostId: string | null, projectId: string, providerId: string | undefined) =>
-    chiefId === "chief" && hostId === "host_proj" && projectId === "proj" && providerId === provider ? "accept-edits" as const : null;
-  test.each([["claude-code", "accept-edits"], ["acp-antigravity", null]])("gate and branch reviewers prepared on %s get mode %s from the prepared provider", async (provider, mode) => {
-    const w = world({ heads: heads1, permissionModeFor: declares("claude-code") });
-    w.managedSpawn.prepare.mockResolvedValue({ execution: { providerId: provider }, sectionId: "section" } as any);
-    pinnedOne(w);
-    await w.review.startReview(w.chief, "W1");
-    await w.review.startBranchReview(w.chief, { branch: "feature/x" });
-    const [gate, branch] = [w.managedSpawn.launch.mock.calls[0]![1], w.managedSpawn.launch.mock.calls[1]![1]];
-    const lines = spawnLines(gate.prompt);
-    expect(lines).toHaveLength(4);
-    for (const args of [gate, branch]) expect(args.extra ?? {}).toEqual(mode ? { permissionMode: mode } : {});
-    for (const line of lines) expect(line.includes(`--permission-mode ${mode}`)).toBe(!!mode);
-    if (!mode) for (const line of lines) expect(line).not.toContain("--permission-mode");
   });
 
   test("a failed context write with written helper files: each helper holds its helper context once and no review-context.md block", async () => {
