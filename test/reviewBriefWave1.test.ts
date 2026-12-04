@@ -318,3 +318,59 @@ describe("checkPlan: feature and reshape flags", () => {
     ]);
   });
 });
+
+describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () => {
+  // Contract: with no pull request, nothing renders "null" or a PR view command, and the worker brief and report stay in the context.
+  // Regression: gating on head instead of prUrl rendered "pull request null" and dropped the brief.
+  const branchOnly = (id: string) => pinned(id, PR1, { prUrl: null });
+  test("single target: names branch and sha, keeps the brief and report", () => {
+    const input = brief([branchOnly("thr_a")]);
+    input.worker = { ...input.worker, brief: "BRIEF-TEXT", reported: "REPORT-TEXT" };
+    const { prompt, context } = reviewBrief({ ...input, contextPath: null });
+    for (const text of [prompt, context]) { expect(text).not.toContain("null"); expect(text).not.toMatch(/gh pr view|glab mr view/); }
+    expect(prompt).toContain("feature/pr1");
+    expect(prompt).toContain("sha1".padEnd(12, "0"));
+    expect(context).toContain("BRIEF-TEXT");
+    expect(context).toContain("REPORT-TEXT");
+  });
+  test("multi target: the targets line has no null and names branch, base and sha", () => {
+    const { targets } = reviewBrief(brief([branchOnly("thr_a"), pinned("thr_c", PR2)]));
+    const line = targets.split("\n").find((l) => l.includes("feature/pr1"))!;
+    expect(line).not.toContain("null");
+    for (const part of ["main", "sha1".padEnd(12, "0")]) expect(line).toContain(part);
+  });
+  // Contract: PR wording (gh/glab, description, comment rule) follows prUrl, never pin status; the named worker's brief and report survive a plan review.
+  // Regression: counting pinned groups as pull requests sent an all-branch plan review to gh/glab and dropped the supplied brief and report.
+  const prWording = /gh pr view|glab mr view|pull request description|Comments on the pull request|no pull request/;
+  const withText = (input: ReviewBriefInput) => ({ ...input, contextPath: null, worker: { ...input.worker, brief: "BRIEF-TEXT", reported: "REPORT-TEXT" } });
+  test("single target: no PR inspection or comment rule", () => {
+    const { prompt } = reviewBrief(withText(brief([branchOnly("thr_a")])));
+    expect(prompt).not.toMatch(prWording);
+  });
+  test("all-branch plan review: counts branches, no PR wording, keeps the named worker's brief and report", () => {
+    const input = withText(brief([branchOnly("thr_a"), pinned("thr_b", PR2, { prUrl: null })]));
+    const { prompt, context } = reviewBrief(input);
+    expect(headerCounts(prompt)).toEqual({ numbers: [2], pullRequests: false, branches: true });
+    expect(prompt).not.toMatch(prWording);
+    expect(targetLines(prompt)).toHaveLength(2);
+    for (const text of ["BRIEF-TEXT", "REPORT-TEXT", "/r/thr_a.md", "/r/thr_b.md"]) expect(context).toContain(text);
+    expect(context.indexOf("REPORT-TEXT")).toBeGreaterThan(context.indexOf("## The report of worker thr_a"));
+    expect(context.indexOf("REPORT-TEXT")).toBeLessThan(context.indexOf("## The report of worker thr_b"));
+  });
+  test("mixed plan review: forge command and comment rule for the pull request only", () => {
+    const { prompt } = reviewBrief(withText(brief([branchOnly("thr_a"), pinned("thr_c", PR2)])));
+    expect(headerCounts(prompt)).toEqual({ numbers: [1, 1], pullRequests: true, branches: true });
+    expect(prompt).toMatch(/gh pr view/);
+    expect(prompt).toContain("Comments on the pull request");
+    const lines = targetLines(prompt);
+    expect(lines.find((l) => l.includes("thr_a"))).not.toMatch(/pull request|https:/);
+    expect(lines.find((l) => l.includes("thr_c"))).toContain(PR2);
+  });
+  test("PR-only plan review keeps its PR wording", () => {
+    const { prompt, context } = reviewBrief(withText(brief([pinned("thr_a", PR1), pinned("thr_c", PR2)])));
+    expect(headerCounts(prompt)).toEqual({ numbers: [2], pullRequests: true, branches: false });
+    expect(prompt).toMatch(/gh pr view/);
+    expect(prompt).toContain("pull request description");
+    expect(context).not.toContain("BRIEF-TEXT");
+  });
+});
