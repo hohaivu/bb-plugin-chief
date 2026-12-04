@@ -28,10 +28,10 @@ export function deferred<T>() {
 
 let worlds = 0;
 /** realPlan: plan P is a real planner row holding `waves`, and the plan deps are the real wave schedule and plan progress (gate actors hidden as in production), not stubs. */
-export type Options = { realPlan?: boolean; projectPath?: string | null; heads?: Record<string, PinnedHead | null>; waves?: PlanWave[]; simplifyWave?: number; gitEnv?: NodeJS.ProcessEnv; planBaseOf?: (row: ManagedRow) => { base: string } | { skipped: string } | null };
+export type Options = { realPlan?: boolean; projectPath?: string | null; heads?: Record<string, PinnedHead | null>; waves?: PlanWave[]; simplifyWave?: number; gitEnv?: NodeJS.ProcessEnv; planBaseOf?: (row: ManagedRow) => { base: string } | { skipped: string } | null; permissionModeFor?: (chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined) => Promise<"auto" | "full" | "accept-edits" | null> };
 
 /** A standalone review attempt over real SQLite and the real ThreadStore; only the host, the forge and spawn are doubles. */
-export function world({ realPlan = false, projectPath = null, heads = {}, waves = [], simplifyWave, gitEnv, planBaseOf }: Options = {}) {
+export function world({ realPlan = false, projectPath = null, heads = {}, waves = [], simplifyWave, gitEnv, planBaseOf, permissionModeFor }: Options = {}) {
   const { bb, harness } = sdk.createFakePluginHost({ pluginId: `review-start-${++worlds}` });
   disposals.push(() => harness.lifecycle.dispose());
   const db = bb.storage.database();
@@ -92,7 +92,7 @@ export function world({ realPlan = false, projectPath = null, heads = {}, waves 
     store.reload();
   }
   const review = createReviewStart<ManagedRow>({
-    db, store, ledger, managedSpawn: managedSpawn as any,
+    db, store, ledger, managedSpawn: managedSpawn as any, permissionModeFor,
     plan: realPlan ? {
       reviewRefusal: (worker) => { const block = progress.reviewBlock(worker); return block ? `The review is blocked: ${block.kind}.` : null; },
       reviewTargetsFor: schedule.reviewTargetsFor, planWavesFor: schedule.planWavesFor, planBaseOf: schedule.planBaseOf,

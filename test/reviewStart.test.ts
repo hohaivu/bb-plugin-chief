@@ -458,6 +458,54 @@ describe("lens helpers: a first gate review offers one helper per written lens f
     expect(lines.some((line) => line.includes(`review-helper-${failed}.md`))).toBe(false);
   });
 
+  test("a failed helper write leaves that lens out of every written helper file's other offered lenses", async () => {
+    const w = world({ heads: heads1 });
+    pinnedOne(w);
+    const lenses = loadLenses();
+    const failed = lenses[1]!;
+    w.host.writeArtifact.mockImplementation(async (threadId, projectId, name, _content, hostId) => {
+      if (name.endsWith(`review-helper-${failed.id}.md`)) throw new Error("disk full");
+      return `/data/${hostId}/chief/${projectId}/${threadId}/${name}`;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const run = w.review.startReview(w.chief, "W1");
+    await vi.advanceTimersByTimeAsync(12_000);
+    await run;
+    for (const lens of lenses.filter((lens) => lens !== failed)) {
+      const files = w.host.writeArtifact.mock.calls.filter(([, , name]) => name.endsWith(`review-helper-${lens.id}.md`)).map(([, , , content]) => content);
+      const offered = lenses.filter((other) => other !== failed);
+      expect(files.at(-1)!.trimEnd()).toBe(helperPrompt({ targets: targetsOf(files.at(-1)!), context: helperContextOf(w.contexts()[0]!.replace(/\n$/, "")), slice: files.at(-1)!.includes("## Impact slice"), lens, offered }));
+    }
+  });
+
+  // Contract: a reviewer and its helpers get Chief's mode exactly when permissionModeFor resolves one; omitted deps spawn as before.
+  test.each([
+    ["a declared mode", async () => "full" as const, "full"],
+    ["an undeclared mode", async () => null, null],
+    ["no permissionModeFor dep", undefined, null],
+  ])("%s: gate reviewer spawn mode and helper flags", async (_name, permissionModeFor, mode) => {
+    const w = world({ heads: heads1, permissionModeFor });
+    pinnedOne(w);
+    await w.review.startReview(w.chief, "W1");
+    const launch = w.reviewerLaunch()!;
+    const lines = spawnLines(launch.args.prompt);
+    expect(lines).toHaveLength(4);
+    if (mode) {
+      expect(launch.args.extra).toEqual({ permissionMode: mode });
+      for (const line of lines) expect(line).toContain(`--permission-mode ${mode}`);
+    } else {
+      expect(launch.args.extra ?? {}).not.toHaveProperty("permissionMode");
+      for (const line of lines) expect(line).not.toContain("--permission-mode");
+    }
+  });
+
+  test.each([["full" as const], [null]])("a branch reviewer gets mode %s exactly as permissionModeFor resolves it", async (mode) => {
+    const w = world({ permissionModeFor: async () => mode });
+    await w.review.startBranchReview(w.chief, { branch: "feature/x" });
+    const extra = w.reviewerLaunch()!.args.extra ?? {};
+    if (mode) expect(extra).toEqual({ permissionMode: mode }); else expect(extra).not.toHaveProperty("permissionMode");
+  });
+
   test("a failed context write with written helper files: each helper holds its helper context once and no review-context.md block", async () => {
     const w = world({ heads: heads1 });
     pinnedOne(w);
