@@ -158,3 +158,57 @@ describe("cleanup waits for the forge to say merged", () => {
     expect(lookups(world)).toBe(0);
   });
 });
+
+// Contracts (review-engine plan, step 1): cleanup of a reviewer archives its idle unmanaged `Review helper: ` children first, then re-checks next tick.
+describe("cleanup archives a reviewer's idle helpers", () => {
+  /** Lists live children by parent id; childSummary counts the unarchived ones. */
+  function withChildren(world: GateWorld) {
+    archiveWorks(world);
+    const { sdk } = world.state.harness;
+    const children = (parent: string) => [...world.state.live.values()].filter((t) => t.parentThreadId === parent);
+    sdk.stub("threads.list", async ({ parentThreadId }: { parentThreadId?: string }) => parentThreadId ? children(parentThreadId) : []);
+    sdk.stub("threads.childSummary", async ({ threadId }: { threadId: string }) => ({ unarchivedDescendantCount: children(threadId).filter((t) => !t.archivedAt).length }));
+  }
+  const child = (world: GateWorld, parent: string, id: string, title: string, status = "idle") => {
+    world.state.addLive(id, "proj_1", title);
+    world.state.live.set(id, { ...world.state.live.get(id)!, parentThreadId: parent, status });
+  };
+
+  test("an idle helper is archived first; a later tick archives the reviewer, with no second helper archive", async () => {
+    const world = await gateWorld({ cleanup: true });
+    const { reviewer } = await finished(world);
+    withChildren(world);
+    child(world, reviewer, "thr_helper", "Review helper: UX");
+    await cycle(world);
+    expect(world.state.archivedThreads).toContain("thr_helper");
+    expect(world.state.archivedThreads).not.toContain(reviewer);
+    await cycle(world);
+    expect(world.state.archivedThreads).toContain(reviewer);
+    expect(world.state.archivedThreads.filter((id) => id === "thr_helper")).toHaveLength(1);
+  });
+
+  test("a busy helper is not archived and holds the reviewer", async () => {
+    const world = await gateWorld({ cleanup: true });
+    const { reviewer } = await finished(world);
+    withChildren(world);
+    child(world, reviewer, "thr_helper", "Review helper: UX", "active");
+    await cycle(world);
+    await cycle(world);
+    expect(world.state.archivedThreads).not.toContain("thr_helper");
+    expect(world.state.archivedThreads).not.toContain(reviewer);
+  });
+
+  test("a non-reviewer's helper-titled child, or a reviewer's other child, is not archived", async () => {
+    const world = await gateWorld({ cleanup: true });
+    const { worker, reviewer } = await finished(world);
+    withChildren(world);
+    child(world, worker.threadId, "thr_wchild", "Review helper: UX");
+    child(world, reviewer, "thr_other", "Something else");
+    await cycle(world);
+    await cycle(world);
+    expect(world.state.archivedThreads).not.toEqual(expect.arrayContaining(["thr_wchild"]));
+    expect(world.state.archivedThreads).not.toContain("thr_other");
+    expect(world.state.archivedThreads).not.toContain(worker.threadId);
+    expect(world.state.archivedThreads).not.toContain(reviewer);
+  });
+});

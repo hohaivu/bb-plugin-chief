@@ -189,6 +189,18 @@ export function createCleanup(ctx: Ctx) {
           bounded(() => ctx.host.threads.list({ parentThreadId: id, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
           bounded(() => ctx.host.threads.list({ sourceThreadId: id, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
         ]);
+        if (row.role === "reviewer") {
+          // A reviewer whose LLM skipped archiving its idle lens helpers would otherwise hold it for 60 minutes; the next tick re-reads fresh data.
+          let archivedHelpers = 0;
+          for (const child of children) {
+            if (child.id === id || child.archivedAt !== null || child.deletedAt !== null || store.get(child.id)) continue;
+            const helper = await bounded(() => ctx.host.threads.get(child.id), CLEANUP_READ_MS, signal);
+            if (!helper.title?.startsWith("Review helper: ") || BUSY_STATUSES.has(helper.status)) continue;
+            await bounded(() => ctx.host.threads.archive(child.id), CLEANUP_CALL_MS, signal);
+            archivedHelpers++;
+          }
+          if (archivedHelpers) return;
+        }
         const liveOthers = (page: typeof children) => page.length >= 100 || page.some((other) => other.id !== id && other.archivedAt === null && other.deletedAt === null);
         if (summary.unarchivedDescendantCount > 0 || liveOthers(children) || liveOthers(forks)) {
           if (waited <= CLEANUP_WAIT_MS) return;
