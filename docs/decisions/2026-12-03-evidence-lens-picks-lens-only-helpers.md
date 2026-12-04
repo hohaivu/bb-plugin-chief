@@ -9,6 +9,7 @@ Four helpers read the whole diff each. 21 of 22 helper results were `request_cha
 ## Decision
 
 - A lens pick needs a changed `file:line` inside the lens Scope. No count cap applies beyond one helper per lens.
+- The reviewer keeps a lens for itself only under about 40 in-scope changed lines, and spawns its helper from about 40. A bar that only says "small" let reviewers keep nearly every lens.
 - A helper brief holds only its lens, the evidence rules and the context. The evidence rules come from one fragment file.
 - The reviewer keeps the gate checks and does not review a lens that a helper owns.
 - Helpers keep the reviewer's model. Each first gate review records its picks.
