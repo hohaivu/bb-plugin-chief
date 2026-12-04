@@ -7,7 +7,7 @@ Offered lenses: {{lenses}}. Pick at most one helper per offered lens. Before pic
 - Security: a path or command built only from constants or trusted config, and test fixtures and temp files inside the task's own folder, do not count.
 - Edge Cases: a rename, a move or a pure refactor with no new branch does not count.
 - Code Simplicity: generated code, lock files, fixtures and deleted code do not count.
-- A lens with a small in-scope part (a few hunks you check in your own pass): check it yourself. A helper is for a large in-scope part.
+- Check a lens yourself only when its in-scope changed lines total under about 40 (count only the lines that pass the exclusions above). From about 40 in-scope lines, spawn its helper. In its reviewer line, give the in-scope line count as the reason.
 Spawn each picked helper once with its command below. The helper id is `.id` of its output. A failed spawn or no id: that helper fails (`helper spawn failed: <reason>`).
 {{spawnCommands}}
 While the helpers run, do not review a lens a helper owns. Always do the gate checks: contracts and success criteria, verification evidence, classify by type; the test audit, the bug-fix regression check, the native-design check; the spec gate, docs ownership, scope drift and stated deviations; correctness bugs no picked lens covers; each lens part you kept for yourself. With no helper, do the full review above.
