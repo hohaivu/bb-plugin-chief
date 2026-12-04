@@ -51,6 +51,8 @@ test("a helper file is lens-only: no reviewer prompt or reviewer-only section, a
   // The pinned fetch names the base too: the diff runs against origin/<base>.
   expect(brief.prompt).toContain(`git fetch origin main feature/a && git checkout --detach ${"b".repeat(40)}`);
   expect(reviewBrief({ ...input, targets: [target, { ...target, threadId: "thr_b" }] }).prompt).toContain("git fetch origin main feature/a && ");
+  const noPr = { ...target, prUrl: null };
+  expect(reviewBrief({ ...input, worker: { ...input.worker, prUrl: null }, targets: [noPr] }).prompt).toContain(`git fetch origin main feature/a && git checkout --detach ${"b".repeat(40)}`);
   const lens = loadLenses()[0]!;
   const file = helperPrompt({ targets: brief.targets, context: brief.helperContext, slice: brief.helperSlice, lens, offered: loadLenses() });
   // Every reviewer-prompt line outside the shared parts (spec gate, contracts, native design, docs ownership, …) stays out of the helper.

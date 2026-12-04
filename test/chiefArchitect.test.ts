@@ -157,6 +157,20 @@ describe("chief_architect", () => {
         else expect(architectSpawn(state)).not.toHaveProperty("providerId");
       });
 
+      // Regression: a second Chief-mode read for the helper's provider dropped the helper flag when only that read failed.
+      test("a helper on another provider is checked against the same single read of Chief's mode", async () => {
+        const state = await setup();
+        await setArchitectPick(state, { providerId: "claude-code", model: "claude-opus-5", reasoningLevel: "high" });
+        await setHelperPick(state);
+        const chief = await roleThread(state, "chief");
+        let reads = 0;
+        state.harness.sdk.stub("threads.defaultExecutionOptions", async () => ++reads === 1 ? { permissionMode: "full" } : Promise.reject(new Error("lookup failed")));
+        await call(state, chief, ask());
+        expect(reads).toBe(1);
+        expect(architectSpawn(state)).toMatchObject({ providerId: "claude-code", permissionMode: "full" });
+        expect(helperLine(architectSpawn(state))).toContain("--permission-mode full");
+      });
+
       test("a cooling helper model refuses before any spawn", async () => {
         const state = await setup();
         await setArchitectPick(state);

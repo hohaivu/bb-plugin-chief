@@ -184,11 +184,16 @@ export function createCleanup(ctx: Ctx) {
       if (archivedAt === null) {
         if (BUSY_STATUSES.has(live.status)) return waited > CLEANUP_WAIT_MS ? finish("kept: in use") : undefined;
         // bb's archive is recursive over children, hidden forks and lifecycle dependents with no check of their own: archive only a thread whose closure is itself.
-        const [summary, children, forks] = await Promise.all([
-          bounded(() => ctx.host.threads.childSummary(id), CLEANUP_READ_MS, signal),
-          bounded(() => ctx.host.threads.list({ parentThreadId: id, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
-          bounded(() => ctx.host.threads.list({ sourceThreadId: id, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
-        ]);
+        const closure = async (threadId: string) => {
+          const [summary, children, forks] = await Promise.all([
+            bounded(() => ctx.host.threads.childSummary(threadId), CLEANUP_READ_MS, signal),
+            bounded(() => ctx.host.threads.list({ parentThreadId: threadId, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
+            bounded(() => ctx.host.threads.list({ sourceThreadId: threadId, includeHidden: true, limit: 100 }), CLEANUP_READ_MS, signal),
+          ]);
+          const liveOthers = (page: typeof children) => page.length >= 100 || page.some((other) => other.id !== threadId && other.archivedAt === null && other.deletedAt === null);
+          return { children, self: summary.unarchivedDescendantCount === 0 && !liveOthers(children) && !liveOthers(forks) };
+        };
+        const { children, self } = await closure(id);
         if (row.role === "reviewer") {
           // A reviewer whose LLM skipped archiving its idle lens helpers would otherwise hold it for 60 minutes; the next tick re-reads fresh data.
           let archivedHelpers = 0;
@@ -196,13 +201,14 @@ export function createCleanup(ctx: Ctx) {
             if (child.id === id || child.archivedAt !== null || child.deletedAt !== null || store.get(child.id)) continue;
             const helper = await bounded(() => ctx.host.threads.get(child.id), CLEANUP_READ_MS, signal);
             if (!helper.title?.startsWith("Review helper: ") || BUSY_STATUSES.has(helper.status)) continue;
+            // A helper that owns other live threads stays: its archive would take them too, and the reviewer then stays on the kept path.
+            if (!(await closure(child.id)).self) continue;
             await bounded(() => ctx.host.threads.archive(child.id), CLEANUP_CALL_MS, signal);
             archivedHelpers++;
           }
           if (archivedHelpers) return;
         }
-        const liveOthers = (page: typeof children) => page.length >= 100 || page.some((other) => other.id !== id && other.archivedAt === null && other.deletedAt === null);
-        if (summary.unarchivedDescendantCount > 0 || liveOthers(children) || liveOthers(forks)) {
+        if (!self) {
           if (waited <= CLEANUP_WAIT_MS) return;
           return finish("kept: live descendants", {
             key: "cleanup-scope-kept:alert",

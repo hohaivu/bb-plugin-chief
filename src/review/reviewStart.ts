@@ -424,19 +424,18 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const { prompt, targets: helperTargets, helperContext, helperSlice } = reviewBrief({ ...briefInput, contextPath });
       const lenses = previous ? [] : loadLenses();
       // First review only: one helper prompt file per loaded lens, before the launch; a lens whose write fails is not offered.
-      const written: (Lens & { path: string })[] = [];
-      for (const lens of lenses) {
-        const path = await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt({ targets: helperTargets, context: helperContext, slice: helperSlice, lens, offered: lenses }), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
-        if (path) written.push({ ...lens, path });
-      }
-      // A failed write drops its lens: rewrite the others once so "the other offered lenses" names only written ones.
-      if (written.length > 0 && written.length < lenses.length) {
-        const offered = [...written];
-        written.length = 0;
+      // Each file names the set it was written against, so after any failure the survivors are rewritten against the reduced set
+      // until one pass writes every lens it names (the set shrinks each round, so this ends); one pass on the healthy path.
+      let offered: Lens[] = lenses;
+      let written: (Lens & { path: string })[] = [];
+      for (;;) {
+        written = [];
         for (const lens of offered) {
           const path = await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt({ targets: helperTargets, context: helperContext, slice: helperSlice, lens, offered }), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
           if (path) written.push({ ...lens, path });
         }
+        if (written.length === 0 || written.length === offered.length) break;
+        offered = written;
       }
       const permissionMode = (worker.chief_thread_id && await deps.permissionModeFor?.(worker.chief_thread_id, hostId, worker.project_id, prepared.execution.providerId)) || null;
       const thread = await managedSpawn.launch(prepared, {

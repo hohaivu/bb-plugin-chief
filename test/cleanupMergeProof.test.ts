@@ -198,6 +198,19 @@ describe("cleanup archives a reviewer's idle helpers", () => {
     expect(world.state.archivedThreads).not.toContain(reviewer);
   });
 
+  test("an idle helper that owns a live dependent is not archived: bb would archive the dependent with it", async () => {
+    const world = await gateWorld({ cleanup: true });
+    const { reviewer } = await finished(world);
+    withChildren(world);
+    child(world, reviewer, "thr_helper", "Review helper: UX");
+    child(world, "thr_helper", "thr_dependent", "Other work", "active");
+    await cycle(world);
+    await cycle(world);
+    expect(world.state.archivedThreads).not.toContain("thr_helper");
+    expect(world.state.archivedThreads).not.toContain("thr_dependent");
+    expect(world.state.archivedThreads).not.toContain(reviewer);
+  });
+
   test("a non-reviewer's helper-titled child, or a reviewer's other child, is not archived", async () => {
     const world = await gateWorld({ cleanup: true });
     const { worker, reviewer } = await finished(world);

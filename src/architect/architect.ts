@@ -101,7 +101,7 @@ export interface ResearchDeps {
   /** Fast-forwards Chief's checkout before an Architect reads it; the warning line when it did not. Never throws. */
   freshenCheckout: (chief: ManagedRow) => Promise<string | null>;
   /** Chief's thread permission mode when the provider declares it, else null (src/runtime/settings.ts). */
-  permissionModeFor: (chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined) => Promise<PermissionMode | null>;
+  permissionModeFor: (chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined, chiefMode?: PermissionMode | null) => Promise<PermissionMode | null>;
   clip: (value: string, limit?: number) => string;
   maxResultLength: number;
 }
@@ -172,14 +172,16 @@ export function createArchitect(deps: ResearchDeps) {
     }
     const live = await host.threads.get(chief.thread_id).catch(() => null);
     const environmentId = live?.environmentId ?? null;
+    // One snapshot of Chief's mode for the whole launch: the Architect and a helper on another provider are checked against the same read.
+    const chiefMode = (await host.threads.defaults(chief.thread_id).catch(() => null))?.permissionMode ?? null;
     const hostId = (environmentId ? await environmentHostId(environmentId) : null) ?? (await projectHostId(chief.project_id)) ?? null;
     // The shared role path: the Architect pick if usable, else BB's default; throws while the target cools down.
     const managed = await managedSpawn.prepare(chief.project_id, { role: "architect", hostId });
     const { providerId } = managed.execution;
     // No explicit helper pick: the helpers run on exactly what the Architect resolved, with no second catalog lookup.
     const helperExecution = (await pickHelperExecution(hostId, chief.project_id)) ?? managed.execution;
-    const permissionMode = await permissionModeFor(chief.thread_id, hostId, chief.project_id, providerId);
-    const helperPermissionMode = helperExecution.providerId === providerId ? permissionMode : await permissionModeFor(chief.thread_id, hostId, chief.project_id, helperExecution.providerId);
+    const permissionMode = await permissionModeFor(chief.thread_id, hostId, chief.project_id, providerId, chiefMode);
+    const helperPermissionMode = helperExecution.providerId === providerId ? permissionMode : await permissionModeFor(chief.thread_id, hostId, chief.project_id, helperExecution.providerId, chiefMode);
     // A helper pick on another provider needs its own check.
     const blocked = hostId ? (providerId && await researchPreflight(hostId, providerId)) || (helperExecution.providerId && helperExecution.providerId !== providerId && await researchPreflight(hostId, helperExecution.providerId)) || null : null;
     if (blocked) throw new Error(`chief_architect did not start: ${blocked}. Pick another Architect or research helper model in Chief settings.`);

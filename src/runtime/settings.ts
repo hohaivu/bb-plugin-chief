@@ -123,9 +123,10 @@ export function createSettingsRuntime(ctx: Ctx) {
     });
   }
 
-  /** Chief's thread permission mode when the provider (else the project default) explicitly declares it; null otherwise. Fails closed: an unresolved host or provider, failed discovery or an undeclared capability gives null. */
-  async function permissionModeFor(chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined): Promise<PermissionMode | null> {
-    const mode = (await ctx.host.threads.defaults(chiefThreadId).catch(() => null))?.permissionMode ?? null;
+  /** Chief's thread permission mode when the provider (else the project default) explicitly declares it; null otherwise. Fails closed: an unresolved host or provider, failed discovery or an undeclared capability gives null.
+   * `chiefMode`, when given, is a snapshot of Chief's mode already read for this launch: one read checks several providers. */
+  async function permissionModeFor(chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined, chiefMode?: PermissionMode | null): Promise<PermissionMode | null> {
+    const mode = chiefMode !== undefined ? chiefMode : (await ctx.host.threads.defaults(chiefThreadId).catch(() => null))?.permissionMode ?? null;
     if (!mode) return null;
     const provider = providerId ?? (await ctx.host.projects.defaults(projectId).catch(() => null))?.providerId;
     if (!hostId || !provider) return null;
