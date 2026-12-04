@@ -318,3 +318,25 @@ describe("checkPlan: feature and reshape flags", () => {
     ]);
   });
 });
+
+describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () => {
+  // Contract: with no pull request, nothing renders "null" or a PR view command, and the worker brief and report stay in the context.
+  // Regression: gating on head instead of prUrl rendered "pull request null" and dropped the brief.
+  const branchOnly = (id: string) => pinned(id, PR1, { prUrl: null });
+  test("single target: names branch and sha, keeps the brief and report", () => {
+    const input = brief([branchOnly("thr_a")]);
+    input.worker = { ...input.worker, brief: "BRIEF-TEXT", reported: "REPORT-TEXT" };
+    const { prompt, context } = reviewBrief({ ...input, contextPath: null });
+    for (const text of [prompt, context]) { expect(text).not.toContain("null"); expect(text).not.toMatch(/gh pr view|glab mr view/); }
+    expect(prompt).toContain("feature/pr1");
+    expect(prompt).toContain("sha1".padEnd(12, "0"));
+    expect(context).toContain("BRIEF-TEXT");
+    expect(context).toContain("REPORT-TEXT");
+  });
+  test("multi target: the targets line has no null and names branch, base and sha", () => {
+    const { targets } = reviewBrief(brief([branchOnly("thr_a"), pinned("thr_c", PR2)]));
+    const line = targets.split("\n").find((l) => l.includes("feature/pr1"))!;
+    expect(line).not.toContain("null");
+    for (const part of ["main", "sha1".padEnd(12, "0")]) expect(line).toContain(part);
+  });
+});
