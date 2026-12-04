@@ -10,7 +10,7 @@ import type { HostCommands } from "../host/port";
 // the worker, planner and advisor prompts. Pure: startWorker, startPlan and startConsult gather the inputs
 // (live checks, DB reads) first and keep every effect. Structural row types, so this file never imports ./server.
 
-type Finding = { file: string; line?: number; severity: "blocking" | "nit"; message: string; fix?: string };
+type Finding = { file: string; line?: number; severity: "blocking" | "nit"; message: string; fix?: string; source?: string };
 
 /** What a verdict preview reads from a reviewer's row. */
 type VerdictRow = {

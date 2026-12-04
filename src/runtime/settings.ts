@@ -1,6 +1,7 @@
 import { modelSelectionSchema } from "../architect/architect";
 import { MODEL_FALLBACK, type ModelRole } from "../core/roles";
 import { type ManagedRow, type ModelSelection } from "../types";
+import type { PermissionMode } from "../host/port";
 import { clip } from "../core/text";
 import { BUILT_IN_RULES } from "./prompts";
 import type { Ctx } from "./context";
@@ -120,6 +121,17 @@ export function createSettingsRuntime(ctx: Ctx) {
       clearTimeout(timer);
       discoveryLifetime.signal.removeEventListener("abort", stop);
     });
+  }
+
+  /** Chief's thread permission mode when the provider (else the project default) explicitly declares it; null otherwise. Fails closed: an unresolved host or provider, failed discovery or an undeclared capability gives null. */
+  async function permissionModeFor(chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined): Promise<PermissionMode | null> {
+    const mode = (await ctx.host.threads.defaults(chiefThreadId).catch(() => null))?.permissionMode ?? null;
+    if (!mode) return null;
+    const provider = providerId ?? (await ctx.host.projects.defaults(projectId).catch(() => null))?.providerId;
+    if (!hostId || !provider) return null;
+    const providers = await discover(async (signal) => ctx.host.catalog.providers(hostId, signal), "Provider discovery").catch(() => null);
+    const modes = providers?.find((entry) => entry.id === provider)?.capabilities?.permissionModes as string[] | undefined;
+    return modes?.includes(mode) ? mode : null;
   }
 
   function modelCatalog(hostId: string, providerId?: string) {
@@ -305,6 +317,6 @@ export function createSettingsRuntime(ctx: Ctx) {
     return { chief, projectId };
   }
 
-  return { catalogReader, chiefForProject, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hostFallback, lifecycleOwner, owningChief, projectHost, projectHostId, projectName, projectPath, readRoleModel, readRules, spawnExecution, storedSectionId, usableSelection, writeRoleModel };
+  return { catalogReader, chiefForProject, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hostFallback, lifecycleOwner, owningChief, permissionModeFor, projectHost, projectHostId, projectName, projectPath, readRoleModel, readRules, spawnExecution, storedSectionId, usableSelection, writeRoleModel };
 }
 

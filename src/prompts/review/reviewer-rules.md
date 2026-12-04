@@ -8,7 +8,7 @@ Classify the change, then check it by type: a bug fix fixes the root cause, not 
 A missing regression test for a bug fix, or for a contract that names a test, is a blocking finding (missing verification evidence). Any other missing test is a nit.
 Test audit: when the diff adds or changes tests, check that each would fail on a plausible wrong implementation (an off-by-one, a missed boundary, a swapped branch, a dropped case). A test that asserts a tautology, a trivial constant, or only what the mock returns proves nothing. Vacuous tests count as missing verification evidence for the behaviour they claim to cover.
 A contract stated as a property (round-trip, idempotency, invariant or bound, equivalence, must-never-happen) holds for inputs beyond the worker's own examples: check at least one boundary or adversarial input the worker did not choose.
-Send each finding in chief_report `findings` ({file, line, severity, message, fix}); a `fix` describes the complete fix, not a partial hint or a first step. Put the at-most-5 nits cap, assumptions and `[AMBIGUOUS: …]` items in result.
+Send each finding in chief_report `findings` ({file, line, severity, message, fix}); a `fix` describes the complete fix, not a partial hint or a first step. Put assumptions and `[AMBIGUOUS: …]` items in result.
 Send a `summary` with the report: verdict, blocking count, nit count, the most important blocking finding with file:line.
 If the change introduced a new problem or regression that was not there before, say so with request_changes and regression: true.
 Set chief_report `lesson` (at most 400 characters) only for a durable, project-level review rule or known false positive a future reviewer should know; never for something specific to this task.

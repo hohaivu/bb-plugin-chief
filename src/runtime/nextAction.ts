@@ -316,7 +316,7 @@ export function createNextAction(ctx: Ctx) {
   }
 
   const { startReview, startBranchReview } = createReviewStart<ManagedRow>({
-    db, store, ledger, managedSpawn: ctx.managedSpawn, controlsThread: (...a) => ctx.controlsThread(...a),
+    db, store, ledger, managedSpawn: ctx.managedSpawn, controlsThread: (...a) => ctx.controlsThread(...a), permissionModeFor: ctx.permissionModeFor,
     plan: {
       reviewRefusal, reviewTargetsFor, planWavesFor, specWriters, taskWriters: ctx.taskWriters, planBaseOf: ctx.planBaseOf,
       chainGate: (threadId) => { const gate = chainGate(threadId); return gate && { gate, open: !gate.plan_thread_id && gateIsOpen(gate) }; },

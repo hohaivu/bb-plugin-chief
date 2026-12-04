@@ -17,4 +17,5 @@
 - Contracts, tests, the spec gate, docs ownership and the native-design check: the reviewer only.
 
 ## Do not report
+- A path or command built only from constants or trusted config; test fixtures and temp files inside the task's own folder.
 - Theory with no reachable input.
