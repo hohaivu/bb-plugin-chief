@@ -116,6 +116,7 @@ export interface Ctx {
   hostFallback: ReturnType<typeof createSettingsRuntime>["hostFallback"];
   lifecycleOwner: ReturnType<typeof createSettingsRuntime>["lifecycleOwner"];
   owningChief: ReturnType<typeof createSettingsRuntime>["owningChief"];
+  permissionModeFor: ReturnType<typeof createSettingsRuntime>["permissionModeFor"];
   projectHost: ReturnType<typeof createSettingsRuntime>["projectHost"];
   projectHostId: ReturnType<typeof createSettingsRuntime>["projectHostId"];
   projectName: ReturnType<typeof createSettingsRuntime>["projectName"];

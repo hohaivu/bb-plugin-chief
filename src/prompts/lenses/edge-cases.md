@@ -16,4 +16,5 @@
 - Contracts, tests, the spec gate, docs ownership and the native-design check: the reviewer only.
 
 ## Do not report
+- A rename, a move or a pure refactor with no new branch.
 - Inputs that no caller can send.

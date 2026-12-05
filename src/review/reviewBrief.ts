@@ -239,7 +239,7 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
     const first = group[0]!;
     const pinned = first.head;
     if (pinned) {
-      return `- ${first.prUrl ? `${first.prUrl} (branch ${pinned.branch}, ` : `branch ${pinned.branch} (`}targeting ${pinned.base}), pinned to ${pinned.sha}: ${steps ? `\`git fetch origin ${pinned.branch} && git checkout --detach ${pinned.sha}\`, then review` : "review"} ${scopeText(pinned)}. Workers: ${group.map((target) => `${kindName(target)} ${target.threadId} “${target.title}”`).join("; ")}.`;
+      return `- ${first.prUrl ? `${first.prUrl} (branch ${pinned.branch}, ` : `branch ${pinned.branch} (`}targeting ${pinned.base}), pinned to ${pinned.sha}: ${steps ? `\`git fetch origin ${pinned.base} ${pinned.branch} && git checkout --detach ${pinned.sha}\`, then review` : "review"} ${scopeText(pinned)}. Workers: ${group.map((target) => `${kindName(target)} ${target.threadId} “${target.title}”`).join("; ")}.`;
     }
     const prUrl = group.find((target) => target.prUrl)?.prUrl;
     const pb = first.planBase;
@@ -272,9 +272,9 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
     subject: many
       ? `Independently review the whole plan: ${groupCount}, started after every wave was ready. Review each target below, then give one verdict for all of them; request_changes if any target has a blocking finding, and name the branch each finding belongs to. ${anyPr ? "Read each pull request description (gh pr view <url> --json title,body, or glab mr view <url>) as its brief, and treat" : "Treat"} nothing outside a target's pinned commit as part of its change.\n${[...groups.values()].map((group) => groupLine(group, true)).join("\n")}`
       : head && !worker.prUrl
-        ? `Independently review branch ${head.branch} (worker thread ${worker.threadId}: “${worker.title}”), pinned to its head commit ${head.sha} (targeting ${head.base}). First run \`git fetch origin ${head.branch} && git checkout --detach ${head.sha}\`, then review the diff of ${head.sha} against origin/${head.base}. Treat nothing outside that commit as part of the change.`
+        ? `Independently review branch ${head.branch} (worker thread ${worker.threadId}: “${worker.title}”), pinned to its head commit ${head.sha} (targeting ${head.base}). First run \`git fetch origin ${head.base} ${head.branch} && git checkout --detach ${head.sha}\`, then review the diff of ${head.sha} against origin/${head.base}. Treat nothing outside that commit as part of the change.`
       : head
-        ? `Independently review pull request ${worker.prUrl} (worker thread ${worker.threadId}: “${worker.title}”), pinned to its head commit ${head.sha} (branch ${head.branch}, targeting ${head.base}). First run \`git fetch origin ${head.branch} && git checkout --detach ${head.sha}\`. The pull request description is the brief: read it (gh pr view ${worker.prUrl} --json title,body, or glab mr view ${worker.prUrl}), then review the diff of ${head.sha} against origin/${head.base}. Treat nothing outside that commit as part of the change.`
+        ? `Independently review pull request ${worker.prUrl} (worker thread ${worker.threadId}: “${worker.title}”), pinned to its head commit ${head.sha} (branch ${head.branch}, targeting ${head.base}). First run \`git fetch origin ${head.base} ${head.branch} && git checkout --detach ${head.sha}\`. The pull request description is the brief: read it (gh pr view ${worker.prUrl} --json title,body, or glab mr view ${worker.prUrl}), then review the diff of ${head.sha} against origin/${head.base}. Treat nothing outside that commit as part of the change.`
         : `Independently review the work owned by worker thread ${worker.threadId}: “${worker.title}”.`,
     chiefThreadId: input.chiefThreadId,
     focus: input.focus,

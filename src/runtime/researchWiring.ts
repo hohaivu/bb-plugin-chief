@@ -12,7 +12,7 @@ export function createResearchWiring(ctx: Ctx) {
     // Only an explicit pick resolves here; no pick returns null and the helpers reuse the Architect's resolved execution.
     helperExecution: async (hostId, projectId) => hostId && ctx.readRoleModel(hostId, "research-helper") ? ctx.spawnExecution("research-helper", hostId, projectId) : null,
     freshenCheckout: (chief) => ctx.freshenChiefCheckout(chief, "architect"), projectHost: ctx.projectHost, projectHostId: ctx.projectHostId,
-    clip, maxResultLength: MAX_RESULT_LENGTH,
+    clip, maxResultLength: MAX_RESULT_LENGTH, permissionModeFor: ctx.permissionModeFor,
   });
   return { architect };
 }

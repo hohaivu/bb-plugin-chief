@@ -43,21 +43,31 @@ export function helperPrompt(input: { targets: string; context: string; slice: b
 }
 
 /** The `## Review helpers` lines appended to a first gate review's prompt. `dir` is the absolute folder holding each offered lens's `review-helper-<id>.md`, rendered literally. */
-export function lensSection(lenses: { id: string; name: string }[], dir: string, execution: Partial<ModelSelection>, cmd: HostCommands): string[] {
+export function lensSection(lenses: Lens[], dir: string, execution: Partial<ModelSelection>, cmd: HostCommands, permissionMode?: string | null): string[] {
   const spawn = (lens: { id: string; name: string }) =>
-    cmd.spawnHelper({ execution, parentNotificationsOff: true, title: `Review helper: ${lens.name}`, promptFile: `${dir}/review-helper-${lens.id}.md` });
+    cmd.spawnHelper({ execution, permissionMode, parentNotificationsOff: true, title: `Review helper: ${lens.name}`, promptFile: `${dir}/review-helper-${lens.id}.md` });
   const id = "<helper id>";
   return fill(HELPER_RULES, {
     waitHelper: cmd.wait(id, 540), showHelper: cmd.show(id, true), stopHelper: cmd.stop(id), outputHelper: cmd.output(id), archiveHelper: cmd.archive(id),
-    lenses: lenses.map((lens) => lens.name).join(", "), lensIds: lenses.map((lens) => lens.id).join(", "),
+    lenses: lenses.map((lens) => `- ${lens.name}: Scope: ${bullets(lens.text, "Scope").join("; ")}. Not counted: ${bullets(lens.text, "Do not report").join("; ")}.`).join("\n"), lensIds: lenses.map((lens) => lens.id).join(", "),
     spawnCommands: lenses.map(spawn).join("\n"),
     ...LIMITS,
   }, "review/helper-rules.md", commandValues(cmd)).split("\n");
 }
 
+/** The `- ` bullets under `## <heading>` of a lens file, up to the next `## ` heading. */
+function bullets(text: string, heading: string): string[] {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start < 0) return [];
+  const end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
+  return lines.slice(start + 1, end < 0 ? undefined : end).filter((line) => line.startsWith("- ")).map((line) => line.slice(2).trim().replace(/\.$/, ""));
+}
+
 /** The reviewer's lens picks from its result: the lines after the first `Lenses:` line that start `<lens name>: helper|reviewer`. Null without a `Lenses:` line. Ids in `LENSES` order, each once (first match wins). */
 export function lensPicks(result: string): { helper: string[]; reviewer: string[] } | null {
-  const lines = result.split("\n").map((line) => line.trim());
+  // A leading `-`/`*` bullet and `**bold**` markup do not change a pick.
+  const lines = result.split("\n").map((line) => line.trim().replace(/^[-*]\s+/, "").replace(/\*\*/g, ""));
   const start = lines.findIndex((line) => line.startsWith("Lenses:"));
   if (start < 0) return null;
   const picked = new Map<string, "helper" | "reviewer">();

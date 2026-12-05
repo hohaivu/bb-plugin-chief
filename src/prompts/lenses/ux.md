@@ -16,5 +16,6 @@
 - Contracts, tests, the spec gate, docs ownership and the native-design check: the reviewer only.
 
 ## Do not report
+- Agent prompts, briefs, alert text read by agents, tests, docs, benchmark output and logs.
 - Choices of taste only.
 - Flows the diff does not touch.

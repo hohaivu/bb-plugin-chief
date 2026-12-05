@@ -48,6 +48,11 @@ test("a helper file is lens-only: no reviewer prompt or reviewer-only section, a
     impactSlices: [{ threadId: "thr_a", branch: "feature/a", lines: ["src/x.ts:3 caller"], entries: 1, guidelines: ["AGENTS.md"] }],
   };
   const brief = reviewBrief(input);
+  // The pinned fetch names the base too: the diff runs against origin/<base>.
+  expect(brief.prompt).toContain(`git fetch origin main feature/a && git checkout --detach ${"b".repeat(40)}`);
+  expect(reviewBrief({ ...input, targets: [target, { ...target, threadId: "thr_b" }] }).prompt).toContain("git fetch origin main feature/a && ");
+  const noPr = { ...target, prUrl: null };
+  expect(reviewBrief({ ...input, worker: { ...input.worker, prUrl: null }, targets: [noPr] }).prompt).toContain(`git fetch origin main feature/a && git checkout --detach ${"b".repeat(40)}`);
   const lens = loadLenses()[0]!;
   const file = helperPrompt({ targets: brief.targets, context: brief.helperContext, slice: brief.helperSlice, lens, offered: loadLenses() });
   // Every reviewer-prompt line outside the shared parts (spec gate, contracts, native design, docs ownership, …) stays out of the helper.
@@ -76,7 +81,7 @@ test("a helper file is lens-only: no reviewer prompt or reviewer-only section, a
 });
 
 test("lensSection has one spawn line per offered lens and none for no lens", () => {
-  expect(spawnLines(lensSection([LENSES[0], LENSES[3]], "/abs/dir", {}, bbCommands))).toHaveLength(2);
+  expect(spawnLines(lensSection([loadLenses()[0]!, loadLenses()[3]!], "/abs/dir", {}, bbCommands))).toHaveLength(2);
   expect(spawnLines(lensSection([], "/abs/dir", {}, bbCommands))).toEqual([]);
 });
 
@@ -97,12 +102,25 @@ test("no readable lens file: a first gate review writes only review-context.md a
 // Contract: a helper message valid at the intake limit can grow past it when the branch prefix is added, so the final check
 // against the intake's own limit comes after the aggregation (prefix and folding) line, not only at helper validation.
 test("lensSection checks final findings against the intake message limit after aggregation", () => {
-  const lines = lensSection([LENSES[0]], "/abs/dir", {}, bbCommands);
+  const lines = lensSection([loadLenses()[0]!], "/abs/dir", {}, bbCommands);
   const limit = String(FINDING_MESSAGE_MAX);
   const atLimit = lines.flatMap((line, index) => (line.includes(`1-${limit}`) ? [index] : []));
   const lastCap = lines.findLastIndex((line) => line.includes(String(MAX_FINDINGS)));
   expect(atLimit.length).toBeGreaterThanOrEqual(2);
   expect(atLimit.at(-1)).toBeGreaterThan(lastCap);
+});
+
+// Contract: the reviewer's helper section shows each offered lens's Scope and Do not report bullets, read from the lens file.
+test("lensSection renders one Scope / Not counted line per lens from its file", () => {
+  const lenses = loadLenses();
+  const lines = lensSection(lenses, "/abs/dir", {}, bbCommands);
+  const section = (text: string, heading: string) => text.split(`## ${heading}\n`)[1]!.split("\n## ")[0]!.split("\n").filter((line) => line.startsWith("- ")).map((line) => line.slice(2).replace(/\.$/, ""));
+  for (const lens of lenses) {
+    const line = lines.find((entry) => entry.startsWith(`- ${lens.name}: Scope: `));
+    expect(line).toBeDefined();
+    for (const bullet of [...section(lens.text, "Scope"), ...section(lens.text, "Do not report")]) expect(line).toContain(bullet);
+  }
+  for (const lens of lenses) expect(lens.text.match(/^## .*/gm)).toEqual(["## Scope", "## Check", "## Owned by others", "## Do not report"]);
 });
 
 describe("lensPicks", () => {
@@ -112,6 +130,10 @@ describe("lensPicks", () => {
     { name: "mixed, LENSES order", result: "Lenses:\n  Security: helper, a.ts:1\nUX: reviewer\nEdge Cases: helper", picks: { helper: ["edge-cases", "security"], reviewer: ["ux"] } },
     { name: "unknown name ignored", result: "Lenses:\nPerf: helper\nCode Simplicity: reviewer", picks: { helper: [], reviewer: ["simplicity"] } },
     { name: "duplicate counted once", result: "Lenses:\nUX: helper\nUX: reviewer", picks: { helper: ["ux"], reviewer: [] } },
+    { name: "dash bullet", result: "Lenses: UX\n- UX: helper (a.ts:1)", picks: { helper: ["ux"], reviewer: [] } },
+    { name: "star bullet", result: "Lenses: UX\n* UX: helper (a.ts:1)", picks: { helper: ["ux"], reviewer: [] } },
+    { name: "bold name", result: "Lenses: UX\n**UX**: helper (a.ts:1)", picks: { helper: ["ux"], reviewer: [] } },
+    { name: "bulleted bold Lenses line", result: "- **Lenses:** UX: picked\n- **UX**: helper (a.ts:1)", picks: { helper: ["ux"], reviewer: [] } },
   ])("$name", ({ result, picks }) => {
     expect(lensPicks(result)).toEqual(picks);
   });

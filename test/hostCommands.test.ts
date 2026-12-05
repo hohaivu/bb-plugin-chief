@@ -46,7 +46,7 @@ describe("host commands", () => {
     }
     const reviewer = reviewerPrompt({ subject: "s", chiefThreadId: "c", provenance: [], contextFile: true, reshape: true, commands: x });
     clean("reviewer", reviewer);
-    clean("lenses", lensSection([{ id: "a", name: "A" }], "/d", {}, x).join("\n"));
+    clean("lenses", lensSection([{ id: "a", name: "A", text: "## Scope\n- s\n## Do not report\n- n" }], "/d", {}, x).join("\n"));
     clean("helper", helperPrompt({ targets: "- t", context: "ctx", slice: false, lens: { name: "A", text: "t" }, offered: [{ name: "A" }, { name: "B" }] }));
 
     const overflowFile = Array.from({ length: 400 }, (_, i) => ({ id: `thr_${"q".repeat(30)}${i}`, kind: "worker", wave: 1, text: "y".repeat(200) }));

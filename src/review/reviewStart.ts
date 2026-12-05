@@ -4,11 +4,11 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { verdictPreview } from "../research/delegationBrief";
 import { computeImpactSlice, gitWithin, reviewedAncestry, type ImpactSlice } from "./impactSlice";
 import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
-import { helperPrompt, lensSection, loadLenses } from "./lenses";
+import { helperPrompt, lensSection, loadLenses, type Lens } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
 import { clip, clipMiddle, recordedLines, type RecordedCommand } from "../core/text";
 import { terminal } from "../types";
-import type { HostCommands, HostThread } from "../host/port";
+import type { HostCommands, HostThread, PermissionMode } from "../host/port";
 import { repairTarget, type GateTarget, type ReviewGate, type ThreadStore } from "../db/threadStore";
 import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type PinnedHead, type ReviewBriefInput } from "./reviewBrief";
 import { chainOf, isReady, isWriter, type PlanWave } from "../plan/waveSchedule";
@@ -103,6 +103,8 @@ export interface ReviewStartDeps<Row extends ReviewRow> {
   };
   controlsThread: (row: Row, callerChiefId: string) => boolean;
   host: ReviewHost<Row>;
+  /** Chief's thread permission mode when the reviewer's provider declares it, else null. Optional: older callers omit it, and reviewers get no mode. */
+  permissionModeFor?: (chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined) => Promise<PermissionMode | null>;
   /** Read-only; the production adapter never rejects (it returns null on every CLI failure). */
   forge: { head: (pullRequest: string, cwd: string | null) => Promise<PinnedHead | null> };
   /** The environment git and the forge CLIs run with; not a git transport. */
@@ -422,15 +424,25 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const { prompt, targets: helperTargets, helperContext, helperSlice } = reviewBrief({ ...briefInput, contextPath });
       const lenses = previous ? [] : loadLenses();
       // First review only: one helper prompt file per loaded lens, before the launch; a lens whose write fails is not offered.
-      const written: { id: string; name: string; path: string }[] = [];
-      for (const lens of lenses) {
-        const path = await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt({ targets: helperTargets, context: helperContext, slice: helperSlice, lens, offered: lenses }), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
-        if (path) written.push({ ...lens, path });
+      // Each file names the set it was written against, so after any failure the survivors are rewritten against the reduced set
+      // until one pass writes every lens it names (the set shrinks each round, so this ends); one pass on the healthy path.
+      let offered: Lens[] = lenses;
+      let written: (Lens & { path: string })[] = [];
+      for (;;) {
+        written = [];
+        for (const lens of offered) {
+          const path = await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt({ targets: helperTargets, context: helperContext, slice: helperSlice, lens, offered }), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
+          if (path) written.push({ ...lens, path });
+        }
+        if (written.length === 0 || written.length === offered.length) break;
+        offered = written;
       }
+      const permissionMode = (worker.chief_thread_id && await deps.permissionModeFor?.(worker.chief_thread_id, hostId, worker.project_id, prepared.execution.providerId)) || null;
       const thread = await managedSpawn.launch(prepared, {
         projectId: worker.project_id,
         environment: worktreeEnvironment(hostId, repairTarget(gate).branch),
-        title, prompt: written.length ? [prompt, ...lensSection(written, dirname(written[0]!.path), prepared.execution, host.commands)].join("\n") : prompt,
+        title, prompt: written.length ? [prompt, ...lensSection(written, dirname(written[0]!.path), prepared.execution, host.commands, permissionMode)].join("\n") : prompt,
+        extra: permissionMode ? { permissionMode } : {},
       }, { role: "reviewer", chiefThreadId: worker.chief_thread_id, workerThreadId, reviewedReportSeq: mine.row.report_seq, reviewedHeadSha: mine.head!.sha },
       (threadId) => {
         ledger.addTargets(threadId, gate.targets.map((target) => ({
@@ -462,6 +474,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const prepared = await managedSpawn.prepare(projectId, { role: "reviewer", hostId });
       const title = `Review · ${branch}`;
       const prompt = branchReviewBrief({ branch, pullRequestRef, focus, acceptedGaps, chiefThreadId, commands: host.commands });
+      const permissionMode = await deps.permissionModeFor?.(chiefThreadId, hostId, projectId, prepared.execution.providerId) ?? null;
       const thread = await managedSpawn.launch(prepared, {
         projectId,
         environment: {
@@ -470,6 +483,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
           workspace: { type: "managed-worktree", baseBranch: { kind: "named" as const, name: branch } },
         },
         title, prompt,
+        extra: permissionMode ? { permissionMode } : {},
       }, { role: "reviewer", chiefThreadId, branch, prUrl: pullRequestRef });
       return { threadId: thread.id, title, created: true, reply: startedReply(true, title, thread.id) };
     });

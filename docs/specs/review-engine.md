@@ -27,8 +27,9 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 | --- | --- | --- |
 | `loadLenses()` | `src/review/lenses.ts` | Returns the lenses whose rules file is readable, in fixed order. |
 | `helperPrompt({targets, context, slice, lens, offered})` | `src/review/lenses.ts` | Returns the content of one lens-only helper file. Its header comes from `src/prompts/review/helper-header.md`. `slice` says whether the impact slice section exists, which adds the slice rule. |
-| `lensSection(lenses, dir, execution, cmd)` | `src/review/lenses.ts` | Returns the prompt lines under `## Review helpers`. Its text comes from `src/prompts/review/helper-rules.md`. Code fills the lens names, the lens ids and the spawn lines from `cmd.spawnHelper`. |
-| `lensPicks(result)` | `src/review/lenses.ts` | Returns the helper and reviewer picks parsed from a result's `Lenses:` lines, or null without that line. It is pure. |
+| `lensSection(lenses, dir, execution, cmd, permissionMode)` | `src/review/lenses.ts` | Returns the prompt lines under `## Review helpers`. Each entry of `lenses` has `id`, `name` and `text`, the rules file content. Its text comes from `src/prompts/review/helper-rules.md`. Code fills one line per lens with its Scope and Not counted bullets, the lens ids and the spawn lines from `cmd.spawnHelper`, which gets `permissionMode`. |
+| `lensPicks(result)` | `src/review/lenses.ts` | Returns the helper and reviewer picks parsed from a result's `Lenses:` lines, or null without that line. It ignores a leading `-` or `*` bullet and `**` bold markup. It is pure. |
+| `permissionModeFor(chiefThreadId, hostId, projectId, providerId, chiefMode?)` | `src/runtime/settings.ts` | Returns Chief's thread permission mode when the resolved provider declares it, else null. A passed `chiefMode` snapshot replaces the read. The Architect and the review engine both use it. |
 | `modelFlags(execution)` | `src/host/bb.ts` | Returns the `--provider` and `--model` flags of a model pick. |
 | `reviewContext(input)` | `src/review/reviewStart.ts` | Returns the context text. It is a pure function. |
 | `computeImpactSlice` | `src/review/impactSlice.ts` | Returns the impact slice, the changed paths (`changed`) and the docs history (`docsHistory`). |
@@ -70,7 +71,7 @@ CHANGED: the invariant prefix of `reviewerPrompt` holds the gate rule, the docs-
 
 `reviewBrief` returns `{prompt, context, targets, helperContext, helperSlice}`. It reads nothing else.
 
-- A single-worker review names the pull request and its pinned head, with the `git fetch` and `git checkout --detach` command.
+- A single pinned review with a pull request names the pull request and its pinned head. A single pinned review without a pull request names only its branch and its pinned head. The three pinned forms are the single pull request, the single branch-only review and the grouped plan line. Each pinned form fetches the base, then the branch: `git fetch origin <base> <branch> && git checkout --detach <sha>`. Reason: the diff runs against origin/<base>, and a stale or missing base gave a wrong diff on stacked or rebased PRs.
 - A plan review (more than one target) says: give one verdict for all targets, and name the branch of each finding.
 - A plan review has one target line for each pull request. Each line names the pull request, branch, base, one pinned sha and one scope, then lists every worker of that pull request with its kind. Reason: one pull request at one commit has one diff scope.
 - The kinds are `worker`, `designer`, `Spec Writer` and `side-lane Spec Writer`.
@@ -164,7 +165,7 @@ Reason: the reviewer cannot start before its context file exists, so the prompt 
 
 - It refuses a branch that a live managed worker owns, and names that worker.
 - It joins an existing open review of the same branch.
-- It launches a reviewer on a managed worktree of the branch. It writes no context file.
+- It launches a reviewer on a managed worktree of the branch. It writes no context file. Its reviewer gets the permission mode of the caller's Chief, under the rule in Reviewer.
 - It accepts `acceptedGaps`. It renders the native-design check without the reshape sentences. It renders no `## Docs ownership`.
 
 ### Settings
@@ -185,7 +186,7 @@ A first gate review may spawn lens helpers. Each helper reviews one lens, and th
 
 ### Lenses
 
-The Scope of each lens is the `## Scope` section of its rules file. The rules file owns the Scope. The table summarizes each Scope and its exclusions.
+Each lens rules file owns its Scope and its exclusions. The Scope is the `## Scope` section. The exclusions are the first bullet of the `## Do not report` section, so the helpers see them. The table summarizes each Scope and its exclusions.
 
 | Lens | ID | Picked when, with evidence |
 | --- | --- | --- |
@@ -194,9 +195,11 @@ The Scope of each lens is the `## Scope` section of its rules file. The rules fi
 | Edge Cases | `edge-cases` | A changed `file:line` in the Scope: inputs and states that the diff makes reachable, such as a replaced parser branch. A rename, a move or a pure refactor with no new branch does not count. |
 | Security | `security` | A changed `file:line` in the Scope: code the diff changes that touches auth, secrets, outside input, shell commands, file paths, network or permissions. A path or command built only from constants or trusted config, and test fixtures or temp files in the task folder, do not count. |
 
-The reviewer picks a lens only with evidence: at least one changed `file:line` inside that lens's Scope. Before it picks, the reviewer reads the `## Scope` section of each offered lens in its helper file, the file named in its spawn command. Then it applies the exclusions. The reviewer reads the changed code before it picks, because `--stat` is not enough. The reviewer picks no lens for a docs-only, test-only or config-only change, or for a diff under about 50 changed lines. There is no count cap beyond one helper per lens, so a review has at most four helpers. The reviewer checks a lens itself only when the lens's in-scope changed lines, after the exclusions, total under about 40. From about 40 in-scope lines, it spawns that lens's helper. Its reviewer line gives the in-scope line count. Reason: a bar with no number let reviewers keep nearly every lens.
+The reviewer picks a lens only with evidence: at least one changed `file:line` inside that lens's Scope and not in its Not counted list. Before it picks, the reviewer reads the Scope and Not counted line of each offered lens under `## Review helpers`. It reads no helper file to pick. Reason: helpers never saw the exclusions, and the reviewer read four full files to read four Scope lines. The reviewer reads the changed code before it picks, because `--stat` is not enough. The reviewer picks no lens for a docs-only, test-only or config-only change, or for a diff under about 50 changed lines. There is no count cap beyond one helper per lens, so a review has at most four helpers. The reviewer checks a lens itself only when the lens's in-scope changed lines, after the exclusions, total under about 40. From about 40 in-scope lines, it spawns that lens's helper. Its reviewer line gives the in-scope line count. Reason: a bar with no number let reviewers keep nearly every lens.
 
 Each rules file `src/prompts/lenses/<id>.md` has four headings in this order: Scope, Check, Owned by others and Do not report. The code reads the files at review start from `dist/prompts/lenses/`, then from `src/prompts/lenses/`. The build copies the whole `src/prompts/` folder. A lens whose file cannot be read is not offered.
+
+The Code Simplicity rules say that a smell is a nit unless a listed contract rules it out. The rules search the target's code with `git grep <pattern> <sha>`. Reason: a helper reads the pinned commit, not the shared working tree.
 
 `Owned by others` is one ownership map, and each rules file states it from its own side. A helper drops a problem that another owner covers, even as a nit:
 
@@ -212,7 +215,7 @@ Reason: each problem has one owner, so two lenses do not report the same problem
 
 1. The reviewer fetches every pinned commit and base ref that the review names. It checks out the pinned head and reads the diff. Reason: helpers skip the brief's fetch and checkout steps, so the reviewer makes every ref available first.
 2. The reviewer picks lenses by the rules above.
-3. The reviewer spawns one helper for each picked lens with about 40 or more in-scope changed lines, titled `Review helper: <Lens>`. It keeps a picked lens under about 40 lines for itself. The spawn line comes from `ReviewHost.commands.spawnHelper`. It uses `--parent-notifications off`, the reviewer as lifecycle owner, and the reviewer's model pick (`modelFlags(prepared.execution)` from `src/host/bb.ts`). A spawn that fails or returns no id fails that lens.
+3. The reviewer spawns one helper for each picked lens with about 40 or more in-scope changed lines, titled `Review helper: <Lens>`. It keeps a picked lens under about 40 lines for itself. The spawn line comes from `ReviewHost.commands.spawnHelper`. It uses `--parent-notifications off`, the reviewer as lifecycle owner, and the reviewer's model pick (`modelFlags(prepared.execution)` from `src/host/bb.ts`). It adds `--permission-mode <mode>` when the reviewer has a permission mode (see Reviewer). A spawn that fails or returns no id fails that lens.
 4. While the helpers run, the reviewer does not review a lens that a helper owns. It always does the gate checks: contracts, success criteria, verification evidence and classification. It also checks the test audit, the bug-fix regression check, the native-design check, the spec gate, docs ownership, scope drift and stated deviations. It also checks correctness that no picked lens covers, and each lens part it kept for itself. With no helper, it does the full review. After the first spawn, it runs no git command that changes the checkout (fetch, checkout or reset) until every helper is idle, in `error` or confirmed stopped. Reason: the helpers share the checkout.
 5. The reviewer waits for each helper with `bb thread wait <id> --status idle --timeout 540s`. It reads `.thread.status` from `bb thread show <id> --json`. A status of `error` fails that lens, and that helper needs no stop. Any other status that is not idle gets one more wait and one more check. A helper that is still neither idle nor `error` gets `bb thread stop <id>`, then a status check. The stop is confirmed when the status is idle or `error`. When the first check after the stop is not confirmed, the reviewer waits 10 s and checks once more.
 6. The reviewer reads the last fenced `json` block of each helper result with `bb thread output <id>`. The block is valid only when it meets the finding limits of [Finding limits](#finding-limits), measured after trimming, as report intake checks them:
@@ -220,22 +223,23 @@ Reason: each problem has one owner, so two lenses do not report the same problem
    - Each finding has a `file` of 1 to 300 characters, a `message` of 1 to 1000 characters and a `severity` of `blocking` or `nit`.
    - Each finding has an optional `line` that is an integer of 1 or more, and an optional `fix` that is a string of at most 1000 characters.
    - `verdict` is `request_changes` if and only if a finding is blocking. `result` is a string. `regression`, when present, is a boolean.
-   - With more than one target in `## Targets`, each finding's message starts with `[<branch>] `, the branch of a listed target. Reason: the reviewer cannot otherwise tell which target a finding belongs to.
+   - With more than one line under `## Targets`, each finding's message starts with `[<branch>] `, the branch of a listed target. Reason: the reviewer cannot otherwise tell which target a finding belongs to.
+   - Helpers omit an unset optional field (`line`, `fix`, `regression`) and never send null.
    A `{"blocked": …}` block, no block, or any block that breaks these rules fails that lens.
 7. The reviewer reviews each failed lens itself, after every helper is idle, in `error` or confirmed stopped.
-8. The reviewer uses valid helper findings as given. It does not re-check them in the code.
+8. The reviewer uses valid helper findings as given, and does not re-check them in the code. One exception: it may drop a helper finding that directly contradicts `acceptedGaps`, an explicit trade-off in the brief or plan, or an accepted Review lesson. It names each dropped finding and its reason in `result`, with no code re-check. Reason: helpers do not see these guardrails.
 9. The reviewer merges its findings with the helper findings. Two findings merge only when target, file, line and problem all match. It never merges across targets. A merged finding is blocking if either source finding is blocking. Each finding keeps its target until the end. Each final finding carries `source`: `reviewer`, or the lens id of the helper it came from. A finding merged from the reviewer and a helper takes the helper's id. A finding merged from two helpers takes the first lens id in `LENSES` order. Helpers never send `source`.
 10. When blocking findings alone exceed 40, the reviewer folds the blocking findings of one target and file into one finding that names the lines. It keeps every blocking finding, fills the rest with nits and names the dropped nit count in its result.
-11. A plan review (more than one target) adds the prefix `[<branch>] ` to each message once. It adds no prefix to a message that already starts with it. The prefix runs after the merge and the fold, so it applies to each final finding.
+11. A plan review (more than one line under `## Targets`) adds the prefix `[<branch>] ` to each message once. It adds no prefix to a message that already starts with it. The prefix runs after the merge and the fold, so it applies to each final finding.
 12. The reviewer checks every final finding against the limits in [Finding limits](#finding-limits). A message has 1 to 1000 characters after trimming. A file has 1 to 300. A fix has at most 1000. The reviewer shortens an over-long message or fix. The shorter text keeps the problem, the target and the severity. Reason: report intake refuses the whole report when one finding is over a limit.
 13. The reviewer sends one `chief_report`. When the prompt has a `## Review helpers` section, its result starts with the `Lenses:` line (see Result).
-14. After the report is accepted, the reviewer archives each helper with `bb thread archive <id>`. A failed archive appears in its final message.
+14. After the report is accepted, the reviewer archives each helper with `bb thread archive <id>`. A failed archive appears in its final message. Cleanup archives the helpers that the reviewer leaves behind, see Invariants.
 
 ### Result
 
 - With a `## Review helpers` section, the first line of the result is `Lenses: <names or none>: <reason>`. `Lenses: none: <reason>` means the reviewer offered lenses and picked none.
-- Each picked lens then has one line: `<name>: helper (<file:line>…)` or `<name>: reviewer (<reason>; <file:line>…)`. The lens name and the word after its colon come first. Reason: the `review_lenses` event parses these lines.
-- Without a `## Review helpers` section, the reviewer sends the plain result format with no `Lenses:` line. That happens when no lens file is readable or every helper write fails. The plain prompt never asks for the line.
+- Each picked lens then has one line: `<name>: helper (<file:line>…)` or `<name>: reviewer (<reason>; <file:line>…)`. The lens name and the word after its colon come first. Reason: the `review_lenses` event parses these lines. `lensPicks` strips a leading `-` or `*` bullet and `**` bold markup from each trimmed line before it matches. It applies this to the `Lenses:` line and to the lens lines. Reason: a bulleted or bold line still records its picks.
+- Without a `## Review helpers` section, the reviewer sends the plain result format with no `Lenses:` line. That happens when no lens file is readable, or when the final successful set of helper files is empty (see Helper files). The plain prompt never asks for the line.
 
 ### Helper files
 
@@ -244,13 +248,14 @@ Reason: each problem has one owner, so two lenses do not report the same problem
 - A file holds no reviewer prompt, worker brief, previous review, contracts, test audit, native-design check, spec gate, docs ownership, worker reports or wave files. Reason: a helper reviews one lens, not the whole change.
 - The header, from `src/prompts/review/helper-header.md`, tells the helper to review only its lens. It forbids `chief_*` calls, thread spawns, file edits, commits, pushes and git commands that change the shared checkout.
 - The header names the other offered lenses, not the eventual picks. Reason: the helper files are written before the reviewer picks.
+- When some lens write fails, the code repeats the pass over the lenses that wrote, until one pass writes every lens it names or none is written. The final successful set is the only offered set. Each file in that set names only the other lenses of that set, and the spawn lines name only its files. A failed rewrite drops its lens from the set. The lens's file from an earlier pass, if any, stays in the attempt folder, unoffered. With no failed write, each lens gets one write and no repeat. Reason: a helper must not name a lens that has no spawn line in the final prompt.
 - The header scopes the shared evidence rules. The bug-fix regression check, the test audit and worker verification are for the reviewer only, and never authorize a helper finding. Reason: the reviewer alone owns these checks.
-- With more than one target, the header requires each finding's message to start with the branch of its target. See the flow, step 6.
+- With more than one line under `## Targets`, the header requires each finding's message to start with the branch of its target. See the flow, step 6.
 - The header tells the helper to skip the brief's `git fetch` and `git checkout` steps. The helper reads each target through explicit refs: `git diff <base>...<sha>`, `git show <sha>:<path>` and `git log <sha>`. Reason: the shared checkout holds one pinned head, so other targets are not in its working tree.
 - The helper ends with a fenced `json` block with `verdict`, `findings`, `result` and optional `regression`. A blocked helper ends with a `{"blocked": …}` block instead.
 - Each write uses `writeStorage` with 3 attempts. After 3 failures one Chief alert with key `review-<n>/<attempt>/review-helper-<id>:<worker>` says that the reviewer reviews the lens itself.
 - A lens whose write fails is not offered. The launch still happens.
-- With at least one file written, the prompt is the plain prompt plus the `## Review helpers` section. With none, it is the plain prompt.
+- With at least one file in the final successful set, the prompt is the plain prompt plus the `## Review helpers` section, with one spawn line for each file of that set. With none, it is the plain prompt. Files from earlier passes never decide the section. Reason: an unoffered file cannot change what the reviewer gets.
 
 ### Invariants
 
@@ -262,6 +267,10 @@ Reason: each problem has one owner, so two lenses do not report the same problem
 - Helpers never read a target's source from the working tree. Reason: the checkout holds one pinned head.
 - An unconfirmable stop is the only blocked path of the review helpers. The report names the helper id. Reason: the reviewer cannot use the checkout safely.
 - The reviewer archives a helper only after `chief_report` is accepted. A failed archive never undoes the report. Reason: the required result comes before optional cleanup.
+- Cleanup of a reviewer row (`cleanupStep` in `src/runtime/cleanup.ts`, archive step) archives each child titled `Review helper: …` that passes these checks. The child must have no managed row, must not be archived or deleted, and must not be busy. Its archive closure must be the child alone. The closure is the child plus every live descendant, hidden fork or lifecycle dependent that the archive would also take. A page of 100 entries in a closure list counts as not proven alone, even when each listed entry is archived. Cleanup never archives a child of another row kind. Reason: BB archives and stops a lifecycle dependent with its owner. A reviewer whose LLM skipped the archive leaked its thread, branch and storage.
+  - A busy child, a child with another title, a managed child, or a child with a larger or unproven closure stays. When no child archives in the tick, the reviewer follows the live-descendant rule: the job waits 60 minutes, then ends as `kept: live descendants`. Reason: the child may still work, or a lifecycle dependent may still live.
+  - A read or archive call that throws, such as the reviewer's `childSummary`, a `list`, a `get` or an `archive` call, is a failed attempt. It goes to `cleanupFail`. Each failure before the third retries on a later tick. The third ends the job as `kept: archive failed`. A throw does not enter the 60-minute wait. Reason: the failure says nothing about whether the child is idle.
+  - When at least one child archives in a tick, cleanup returns with no job move and keeps `step_at`. Only this successful archive batch returns early. The next tick re-reads the children and the closure, and decides on fresh data. Reason: the archive changes the closure, so the earlier read is stale.
 - `startBranchReview` and the advisory re-review write no helper file and get no `## Review helpers` section. Reason: a branch review has no pinned worker, and a re-review keeps its single advisory run.
 - `reportIntake` records the lens picks as one `review_lenses` event and keeps each finding's `source`. The gate, the verdict and the approve gate are unchanged. Reason: helpers only change how the reviewer forms its verdict.
 
@@ -306,6 +315,7 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 - The reviewer always runs in a fresh managed worktree on the pinned commit of each target. It never runs in a builder environment and never reuses an earlier reviewer. Reason: a builder tree can move, and a reused tree can hold stale code.
 - The reviewer does not check a re-review range. Each review covers the whole pinned change, a re-review too. A re-review also checks each previous finding. Reason: one pinned head has one scope, and a stored range can drift from it.
 - `chief_review` starts no tester. Each worker writes and runs the tests of its own wave. A legacy tester row counts as a plain worker. Reason: the review gate has no test side.
+- The gate reviewer gets Chief's thread permission mode when its resolved provider declares that mode. `permissionModeFor` in `src/runtime/settings.ts` returns the mode, and the Architect uses the same function. Otherwise the spawn passes no mode, and bb applies the project default or `auto`. Helpers inherit the reviewer's mode. The Architect reads Chief's mode once per launch and checks both its provider and its helper's provider against that read. Reason: a reviewer spawned with no mode does not get Chief's mode, and two reads could return different modes.
 
 ### Re-review
 
