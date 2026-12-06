@@ -317,6 +317,9 @@ export function createNextAction(ctx: Ctx) {
 
   const { startReview, startBranchReview } = createReviewStart<ManagedRow>({
     db, store, ledger, managedSpawn: ctx.managedSpawn, controlsThread: (...a) => ctx.controlsThread(...a), permissionModeFor: ctx.permissionModeFor,
+    chiefPermissionMode: async (chiefThreadId) => (await ctx.host.threads.defaults(chiefThreadId).catch(() => null))?.permissionMode ?? null,
+    drawHelperModels: (hostId, projectId, count) => ctx.pickPoolModels("reviewer", hostId, projectId, count),
+    recordReviewModel: (row, detail) => ctx.observe.event("review_model", row, detail),
     plan: {
       reviewRefusal, reviewTargetsFor, planWavesFor, specWriters, taskWriters: ctx.taskWriters, planBaseOf: ctx.planBaseOf,
       chainGate: (threadId) => { const gate = chainGate(threadId); return gate && { gate, open: !gate.plan_thread_id && gateIsOpen(gate) }; },

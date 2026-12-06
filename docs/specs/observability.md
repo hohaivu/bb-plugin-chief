@@ -79,6 +79,7 @@ Reason for step 5: every tick before the send enters this block again. The prima
 | `specs_skipped` | The waive branch of `src/tools/skipSpecs.ts` |
 | `nudge` | `chief_continue` in `src/runtime/delegation.ts`, after the send succeeds |
 | `review_lenses` | A reviewer ready report whose result has a `Lenses:` line, in `src/report/reportIntake.ts` (`report`). The detail is JSON `{"helper":[lens ids],"reviewer":[lens ids]}` from `lensPicks` in `src/review/lenses.ts`. |
+| `review_model` | A reviewer launch in `src/review/reviewStart.ts` (inside the launch transaction). The detail is JSON `{"reviewer":"provider/model@reasoning","helpers":{"<lens>":"..."}}`. |
 
 ### Columns
 
@@ -235,8 +236,8 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 | Logs | The items of the `bbLogs` adapter. |
 | Triage | A last line that tells Chief to plan any fix as normal work (`chief_plan`). |
 
-- `review_lenses` is an activity kind (`ACTIVITY_KINDS` in `src/observe/sources.ts`). The scorecard counts it. It never appears in the failure items, recurring patterns or threads with failures.
-- The event detail query skips `review_lenses` rows before its raw-row cap (5,000) and its item cap. A pick row never takes the place of a failure. Reason: the pick records show later whether the reviewer misses lenses that matter, and they must not hide a real failure.
+- `review_lenses` and `review_model` are activity kinds (`ACTIVITY_KINDS` in `src/observe/sources.ts`). The scorecard counts them. They never appear in the failure items, recurring patterns or threads with failures.
+- The event detail query skips `review_lenses` and `review_model` rows before its raw-row cap (5,000) and its item cap. An activity row never takes the place of a failure. Reason: the pick records show later whether the reviewer misses lenses that matter or how pool models are distributed, and they must not hide a real failure.
 - The report has at most 60,000 characters. When it is longer, the builder cuts whole items from the end of the longest section.
 - The builder scrubs the whole report with pattern scrubbing only.
 - The run first deletes the `chief_events` rows older than 90 days. Reason: the ledger stays bounded. The delete runs even when no Chief exists.

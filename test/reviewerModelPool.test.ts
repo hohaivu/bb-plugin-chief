@@ -1,0 +1,305 @@
+import { readFile } from "node:fs/promises";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import * as sdkTesting from "@get-bb/plugin-sdk/testing";
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import { deduplicateSelections, drawFromShuffleBag, formatModelSelection, type PoolCandidate } from "../src/core/modelPool";
+import { MIGRATIONS } from "../src/db/migrations";
+import { dailyWorld, restoreEnv } from "./dailyFixture";
+import { readyIdle, tool } from "./flowHelpers";
+import { forgeAnswers, forged } from "./gateForge";
+import { AGENT_SKILL_IDS, HEAD_SHA, delegate, disposeAll, execFileMock, setup, start } from "./harness";
+import { provideSdk } from "./sdk";
+import { executionFlags, hasSpawn } from "./spawnLine";
+
+provideSdk(sdkTesting);
+vi.mock("node:child_process", async () => (await import("./execMock")).childProcessMock());
+afterEach(async () => {
+  restoreEnv();
+  await disposeAll();
+});
+
+const MODEL_A = { providerId: "codex", model: "gpt-6-astra", reasoningLevel: "high" } as const;
+const MODEL_B = { providerId: "claude-code", model: "claude-opus-5", reasoningLevel: "high" } as const;
+const MODEL_C = { providerId: "acp-antigravity", model: "gemini-3-pro", reasoningLevel: "high" } as const;
+const MODEL_A_MED = { providerId: "codex", model: "gpt-6-astra", reasoningLevel: "medium" } as const;
+
+describe("shuffle-bag model pool (unit)", () => {
+  test("deduplicateSelections drops exact duplicates but keeps distinct reasoning levels", () => {
+    expect(deduplicateSelections([MODEL_A, MODEL_B, MODEL_A, MODEL_A_MED, MODEL_B])).toEqual([
+      MODEL_A,
+      MODEL_B,
+      MODEL_A_MED,
+    ]);
+  });
+
+  test("drawFromShuffleBag keeps counts equal per round and never lets a model lead by more than 1", () => {
+    const entries = [
+      { key: "a", entry: MODEL_A, picked: false },
+      { key: "b", entry: MODEL_B, picked: false },
+      { key: "c", entry: MODEL_C, picked: false },
+    ] satisfies PoolCandidate[];
+    const counts = new Map<string, number>([["a", 0], ["b", 0], ["c", 0]]);
+    // Deterministic pseudo-random sequence covering all positions across rounds.
+    let step = 0;
+    const rng = () => ((step++ * 0.37) % 1);
+
+    for (let i = 0; i < 30; i++) {
+      const draw = drawFromShuffleBag(entries, rng)!;
+      expect(draw).not.toBeNull();
+      if (draw.resetRound) {
+        for (const item of entries) item.picked = false;
+      }
+      draw.chosen.picked = true;
+      counts.set(draw.chosen.key, (counts.get(draw.chosen.key) ?? 0) + 1);
+      const values = [...counts.values()];
+      expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(1);
+    }
+    expect([...counts.values()]).toEqual([10, 10, 10]);
+  });
+
+  test("adding a model mid-round or recovering from cooldown causes no catch-up storm", () => {
+    // Models B and C ran for 5 rounds while A was cooling; A returns with picked=false.
+    const bag: PoolCandidate<string>[] = [
+      { key: "b", entry: "B", picked: true },
+      { key: "c", entry: "C", picked: false },
+      { key: "a", entry: "A", picked: false },
+    ];
+    // Remaining in current round: C and A (each picked at most once before reset).
+    const roundPicks: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const draw = drawFromShuffleBag(bag, () => 0.99)!;
+      expect(draw.resetRound).toBe(false);
+      draw.chosen.picked = true;
+      roundPicks.push(draw.chosen.entry);
+    }
+    expect(roundPicks.sort()).toEqual(["A", "C"]);
+    // Next draw resets the round across all 3 healthy entries.
+    const next = drawFromShuffleBag(bag, () => 0)!;
+    expect(next.resetRound).toBe(true);
+  });
+});
+
+describe("reviewer pool migration", () => {
+  test("seeds chief_model_pool from existing reviewer rows while keeping chief_models intact", async () => {
+    const { bb, harness } = createFakePluginHost({ pluginId: "chief-pool-migration", agentSkillIds: AGENT_SKILL_IDS });
+    const db = bb.storage.database();
+    const beforePoolIndex = MIGRATIONS.findIndex((statement) => statement.includes("chief_model_pool"));
+    bb.storage.migrate(db, MIGRATIONS.slice(0, beforePoolIndex));
+    db.prepare(`INSERT INTO chief_models (host_id, role, provider_id, model, reasoning_level, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run("host_1", "reviewer", "claude-code", "claude-opus-5", "high", 123);
+    db.prepare(`INSERT INTO chief_models (host_id, role, provider_id, model, reasoning_level, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run("host_1", "worker", "codex", "gpt-6-astra", "high", 124);
+
+    bb.storage.migrate(db, MIGRATIONS);
+
+    expect(db.prepare(`SELECT host_id, role, provider_id, model, reasoning_level, picked, position, updated_at FROM chief_model_pool`).all())
+      .toEqual([{
+        host_id: "host_1",
+        role: "reviewer",
+        provider_id: "claude-code",
+        model: "claude-opus-5",
+        reasoning_level: "high",
+        picked: 0,
+        position: 0,
+        updated_at: 123,
+      }]);
+    expect(db.prepare(`SELECT role, model FROM chief_models ORDER BY role`).all()).toEqual([
+      { role: "reviewer", model: "claude-opus-5" },
+      { role: "worker", model: "gpt-6-astra" },
+    ]);
+    await harness.lifecycle.dispose();
+  });
+});
+
+describe("reviewer model pool integration", () => {
+  const PR = "https://github.com/acme/shop/pull/8";
+
+  function stubPr() {
+    execFileMock.mockImplementation(async (file: string, args: string[]) => {
+      if (file === "gh" && args[0] === "pr" && args[1] === "view") {
+        return { stdout: JSON.stringify({ headRefName: "feature/x", headRefOid: HEAD_SHA, baseRefName: "main" }), stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    });
+  }
+
+  test("distributes equally across reviewer and Option B lens helpers, records review_model, and formats reply + inspect", async () => {
+    const state = await setup({ projectPath: "/oracle/checkout" });
+    stubPr();
+    await state.harness.behavior.callRpc("setReviewerPool", {
+      hostId: "host_1",
+      selections: [MODEL_A, MODEL_B, MODEL_C],
+    });
+    const chief = (await start(state)).threadId;
+    state.setCallerPermissionMode("auto");
+
+    // 3 branch reviews -> 3 draws = 1 full round across the 3-model pool.
+    const branchReplies: string[] = [];
+    for (const branch of ["feature/r1", "feature/r2", "feature/r3"]) {
+      branchReplies.push(String(await tool(state, "chief_review", { branch }, chief)));
+    }
+    const branchReviewers = state.spawned.filter((s) => s.pluginMetadata?.role === "reviewer");
+    expect(branchReviewers).toHaveLength(3);
+    expect(new Set(branchReviewers.map((s) => `${s.providerId}/${s.model}@${s.reasoningLevel}`))).toEqual(
+      new Set([formatModelSelection(MODEL_A), formatModelSelection(MODEL_B), formatModelSelection(MODEL_C)]),
+    );
+    for (let i = 0; i < 3; i++) {
+      const s = branchReviewers[i]!;
+      expect(branchReplies[i]).toContain(`Model: ${formatModelSelection(s)}.`);
+    }
+
+    // Gate review: 1 reviewer + 4 helpers = 5 draws across the 3-model pool.
+    // Mixed-provider permissionModeFor: acp-antigravity does not support "auto", claude-code and codex do.
+    await tool(state, "chief_delegate", { title: "Fix totals", mission: "Do it.", unplannedReason: "Bounded fixture", branch: "feature/x", prUrl: PR }, chief);
+    const worker = (state.db.prepare(`SELECT thread_id FROM managed_threads WHERE role='worker'`).get() as any).thread_id as string;
+    await readyIdle(state, worker);
+    const gateReply = String(await tool(state, "chief_review", { workerThreadId: worker }, chief));
+    const gateReviewerSpawn = state.spawned.filter((s) => s.pluginMetadata?.role === "reviewer").at(-1)!;
+    const gateReviewerRow = state.db.prepare(`SELECT thread_id FROM managed_threads WHERE role='reviewer' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get() as { thread_id: string };
+    expect(gateReply).toContain(`Model: ${formatModelSelection(gateReviewerSpawn)}.`);
+
+    const helperLines = String(gateReviewerSpawn.prompt).split("\n").filter(hasSpawn);
+    expect(helperLines).toHaveLength(4);
+    const all3Flags = [MODEL_A, MODEL_B, MODEL_C].map((m) => executionFlags(m));
+    const helperModelsUsed = helperLines.map((line) => {
+      const matched = [MODEL_A, MODEL_B, MODEL_C].find((m) => line.includes(executionFlags(m)));
+      expect(matched).toBeDefined();
+      if (matched!.providerId === "acp-antigravity") expect(line).not.toContain("--permission-mode");
+      else expect(line).toContain("--permission-mode auto");
+      return formatModelSelection(matched!);
+    });
+    expect(all3Flags.length).toBe(3);
+    // Across 5 draws (1 reviewer + 4 helpers) after an exact 3-draw round, every model appears 1 or 2 times.
+    const counts = new Map<string, number>();
+    for (const m of [formatModelSelection(gateReviewerSpawn), ...helperModelsUsed]) {
+      counts.set(m, (counts.get(m) ?? 0) + 1);
+    }
+    expect(counts.size).toBe(3);
+    const vals = [...counts.values()];
+    expect(Math.max(...vals) - Math.min(...vals)).toBeLessThanOrEqual(1);
+
+    // Observability: chief_events has review_model, and chief_inspect prints Model + Helper models.
+    const eventRow = state.db.prepare(`SELECT detail FROM chief_events WHERE thread_id=? AND kind='review_model'`).get(gateReviewerRow.thread_id) as { detail: string };
+    const parsedEvent = JSON.parse(eventRow.detail);
+    expect(parsedEvent.reviewer).toBe(formatModelSelection(gateReviewerSpawn));
+    expect(Object.keys(parsedEvent.helpers)).toEqual(["ux", "simplicity", "edge-cases", "security"]);
+
+    const inspected = String(await tool(state, "chief_inspect", { threadId: gateReviewerRow.thread_id }, chief));
+    expect(inspected).toContain(`Model: ${formatModelSelection(gateReviewerSpawn)}`);
+    expect(inspected).toContain("Helper models:");
+  });
+
+  test("quota failover skips cooling models, throws earliest reset when all cool, and resumes without a catch-up storm", async () => {
+    const state = await setup({ projectPath: "/oracle/checkout" });
+    forgeAnswers(state);
+    await state.harness.behavior.callRpc("setReviewerPool", {
+      hostId: "host_1",
+      selections: [MODEL_A, MODEL_B],
+    });
+    const chief = (await start(state)).threadId;
+
+    // Put MODEL_A on cooldown -> pool draws only MODEL_B.
+    const futureA = Date.now() + 30 * 60_000;
+    state.db.prepare(`INSERT INTO provider_cooldowns (provider_id, model, until_at, reason, updated_at) VALUES (?, ?, ?, ?, ?)`)
+      .run(MODEL_A.providerId, MODEL_A.model, futureA, "429", Date.now());
+
+    await tool(state, "chief_review", { branch: "feature/b1" }, chief);
+    await tool(state, "chief_review", { branch: "feature/b2" }, chief);
+    const spawns = state.spawned.filter((s) => s.pluginMetadata?.role === "reviewer");
+    expect(spawns.map((s) => s.model)).toEqual([MODEL_B.model, MODEL_B.model]);
+
+    // Cool MODEL_B too (later reset than MODEL_A) -> chief_review throws naming earliest reset (MODEL_A).
+    const futureB = Date.now() + 60 * 60_000;
+    state.db.prepare(`INSERT INTO provider_cooldowns (provider_id, model, until_at, reason, updated_at) VALUES (?, ?, ?, ?, ?)`)
+      .run(MODEL_B.providerId, MODEL_B.model, futureB, "429", Date.now());
+    await expect(tool(state, "chief_review", { branch: "feature/b3" }, chief))
+      .rejects.toThrow(new RegExp(`All models in the reviewer pool.*${new Date(futureA).toISOString().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+
+    // Cooldown expires -> MODEL_A and MODEL_B rotate equally (1 each over 2 draws, no catch-up storm).
+    state.db.prepare(`UPDATE provider_cooldowns SET until_at=0`).run();
+    const beforeRecovery = state.spawned.length;
+    await tool(state, "chief_review", { branch: "feature/b4" }, chief);
+    await tool(state, "chief_review", { branch: "feature/b5" }, chief);
+    const recovered = state.spawned.slice(beforeRecovery).map((s) => s.model).sort();
+    expect(recovered).toEqual([MODEL_A.model, MODEL_B.model].sort());
+  });
+
+  test("unusable entry is skipped and flagged per entry; all-unusable pool falls back to BB default", async () => {
+    const state = await setup({ projectPath: "/oracle/checkout" });
+    const STALE = { providerId: "codex", model: "gpt-deleted", reasoningLevel: "high" };
+    await state.harness.behavior.callRpc("setReviewerPool", {
+      hostId: "host_1",
+      selections: [STALE, MODEL_B],
+    });
+    const config1 = await state.harness.behavior.callRpc("modelConfiguration", null);
+    expect(config1.hosts[0]!.reviewerPool).toEqual([
+      { ...STALE, unusable: true },
+      { ...MODEL_B, unusable: false },
+    ]);
+    expect(config1.hosts[0]!.unusable).not.toContain("reviewer");
+
+    const chief = (await start(state)).threadId;
+    await tool(state, "chief_review", { branch: "feature/u1" }, chief);
+    expect(state.spawned.at(-1)).toMatchObject({ providerId: MODEL_B.providerId, model: MODEL_B.model });
+
+    // Now make the whole pool unusable -> flagged in unusable[] and spawns fall back to BB default (no providerId/model).
+    await state.harness.behavior.callRpc("setReviewerPool", {
+      hostId: "host_1",
+      selections: [STALE],
+    });
+    const config2 = await state.harness.behavior.callRpc("modelConfiguration", null);
+    expect(config2.hosts[0]!.unusable).toContain("reviewer");
+    await tool(state, "chief_review", { branch: "feature/u2" }, chief);
+    expect(state.spawned.at(-1)).not.toHaveProperty("providerId");
+  });
+
+  test("lifecycle 429 alert tells Chief to call chief_review again when another pool model is healthy, else keeps no-replacement guidance", async () => {
+    const state = await setup({ projectPath: "/oracle/checkout" });
+    await state.harness.behavior.callRpc("setReviewerPool", {
+      hostId: "host_1",
+      selections: [MODEL_A, MODEL_B],
+    });
+    const chief = (await start(state)).threadId;
+    await tool(state, "chief_review", { branch: "feature/alt" }, chief);
+    const revId = (state.db.prepare(`SELECT thread_id FROM managed_threads WHERE role='reviewer'`).get() as { thread_id: string }).thread_id;
+
+    state.live.set(revId, { ...state.live.get(revId)!, providerId: MODEL_A.providerId });
+    state.setThreadExecution({ model: MODEL_A.model });
+    await state.harness.behavior.emitThreadEvent("thread.active", { thread: state.live.get(revId)! });
+    state.seedEvents(revId, [{ type: "provider/error", createdAt: Date.now(), data: { message: "Provider error", detail: "429 usage_limit_reached" } }]);
+    await state.harness.behavior.emitThreadEvent("thread.failed", { thread: state.live.get(revId)!, error: null });
+
+    const pooledAlert = state.sent.at(-1).input[0].text as string;
+    expect(pooledAlert).toContain("Other models in the Reviewer pool are still available: call chief_review again");
+    expect(pooledAlert).not.toContain("Do not spawn a replacement:");
+
+    // Now test single-model pool -> keeps "Do not spawn a replacement:".
+    await state.harness.behavior.callRpc("setReviewerPool", {
+      hostId: "host_1",
+      selections: [MODEL_A],
+    });
+    const state2 = await setup({ projectPath: "/oracle/checkout" });
+    await state2.harness.behavior.callRpc("setReviewerPool", { hostId: "host_1", selections: [MODEL_A] });
+    const chief2 = (await start(state2)).threadId;
+    await tool(state2, "chief_review", { branch: "feature/single" }, chief2);
+    const rev2 = (state2.db.prepare(`SELECT thread_id FROM managed_threads WHERE role='reviewer'`).get() as { thread_id: string }).thread_id;
+    state2.live.set(rev2, { ...state2.live.get(rev2)!, providerId: MODEL_A.providerId });
+    state2.setThreadExecution({ model: MODEL_A.model });
+    await state2.harness.behavior.emitThreadEvent("thread.active", { thread: state2.live.get(rev2)! });
+    state2.seedEvents(rev2, [{ type: "provider/error", createdAt: Date.now(), data: { message: "Provider error", detail: "429 usage_limit_reached" } }]);
+    await state2.harness.behavior.emitThreadEvent("thread.failed", { thread: state2.live.get(rev2)!, error: null });
+    expect(state2.sent.at(-1).input[0].text).toContain("Do not spawn a replacement:");
+  });
+
+  test("daily report counts review_model in scorecard without consuming failure detail slots", async () => {
+    const state = await setup();
+    const world = await dailyWorld(state);
+    const hour = Date.now() - 3_600_000;
+    const insert = state.db.prepare(`INSERT INTO chief_events (event_id, at, thread_id, kind, detail) VALUES (?, ?, ?, ?, ?)`);
+    for (let i = 0; i < 200; i++) insert.run(`st-${i}`, hour + i, `thr_f${i}`, "stall", `stall ${i}`);
+    insert.run("rm-1", hour + 500, "thr_r", "review_model", JSON.stringify({ reviewer: "codex/gpt-6-astra@high" }));
+    const report = await readFile((await world.run()).path!, "utf8");
+    expect(report).toContain("200× stall");
+    expect(report).toMatch(/\| review_model \| 1 \| 0 \|/);
+  });
+});

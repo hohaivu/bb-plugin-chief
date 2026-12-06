@@ -28,6 +28,13 @@ export const rpcContract = defineRpcContract({
     }).strict(),
     output: z.object({ ok: z.literal(true) }).strict(),
   },
+  setReviewerPool: {
+    input: z.object({
+      hostId: z.string().trim().min(1),
+      selections: z.array(modelSelectionSchema),
+    }).strict(),
+    output: z.object({ ok: z.literal(true) }).strict(),
+  },
   role: {
     input: z.object({ threadId: z.string() }).strict(),
     output: z.object({ role: z.union([roleSchema, workerKindSchema]).nullable() }).strict(),

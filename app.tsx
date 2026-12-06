@@ -9,7 +9,10 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "./src/rpcContract";
-import type { ModelConfiguration, ModelSelection } from "./src/types";
+import type { ModelConfiguration, ModelPoolEntry, ModelSelection } from "./src/types";
+
+const poolKey = (selection: Pick<ModelSelection, "providerId" | "model" | "reasoningLevel">) =>
+  `${selection.providerId}\u0000${selection.model}\u0000${selection.reasoningLevel}`;
 
 const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
@@ -136,6 +139,8 @@ function ChiefModelSettings() {
   const [configuration, setConfiguration] = useState<ModelConfiguration | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [draftAddHost, setDraftAddHost] = useState<Record<string, boolean>>({});
+  const [poolDuplicateError, setPoolDuplicateError] = useState<Record<string, string | null>>({});
 
   const load = useCallback(async () => {
     setIsLoading(true);
@@ -177,6 +182,37 @@ function ChiefModelSettings() {
     [load, rpc],
   );
 
+  const saveReviewerPool = useCallback(
+    (hostId: string, selections: ModelSelection[]) => {
+      setError(null);
+      setPoolDuplicateError((current) => ({ ...current, [hostId]: null }));
+      setConfiguration((current) => current && {
+        hosts: current.hosts.map((host) => {
+          if (host.hostId !== hostId) return host;
+          const oldUnusable = new Map((host.reviewerPool ?? []).map((entry) => [poolKey(entry), entry.unusable]));
+          const nextPool: ModelPoolEntry[] = selections.map((entry) => ({
+            ...entry,
+            unusable: oldUnusable.get(poolKey(entry)) ?? false,
+          }));
+          const allUnusable = nextPool.length > 0 && nextPool.every((entry) => entry.unusable);
+          return {
+            ...host,
+            selections: { ...host.selections, reviewer: selections[0] ?? null },
+            reviewerPool: nextPool,
+            unusable: allUnusable
+              ? (host.unusable.includes("reviewer") ? host.unusable : [...host.unusable, "reviewer"])
+              : host.unusable.filter((stale) => stale !== "reviewer"),
+          };
+        }),
+      });
+      void rpc.call("setReviewerPool", { hostId, selections }).catch((cause) => {
+        setError(errorMessage(cause));
+        void load();
+      });
+    },
+    [load, rpc],
+  );
+
   if (!configuration && isLoading) {
     return <p className="text-sm text-muted-foreground">Scanning machines for providers and models…</p>;
   }
@@ -206,6 +242,134 @@ function ChiefModelSettings() {
           </div>
           {host.error ? <p className="mt-1 text-xs text-muted-foreground">{host.error}</p> : null}
           {ROLES.map(({ role, label, hint }) => {
+            if (role === "reviewer") {
+              const pool: ModelPoolEntry[] = host.reviewerPool
+                ?? (host.selections.reviewer ? [{ ...host.selections.reviewer, unusable: host.unusable.includes("reviewer") }] : []);
+              const isDrafting = Boolean(draftAddHost[host.hostId]);
+              const duplicateMessage = poolDuplicateError[host.hostId];
+              const toSelection = (entry: ModelPoolEntry): ModelSelection => ({
+                providerId: entry.providerId,
+                model: entry.model,
+                reasoningLevel: entry.reasoningLevel,
+              });
+              const addModel = () => {
+                if (!host.fallback) return;
+                if (pool.some((entry) => poolKey(entry) === poolKey(host.fallback!))) {
+                  setPoolDuplicateError((current) => ({ ...current, [host.hostId]: null }));
+                  setDraftAddHost((current) => ({ ...current, [host.hostId]: true }));
+                  return;
+                }
+                saveReviewerPool(host.hostId, [...pool.map(toSelection), host.fallback]);
+              };
+              return (
+                <div key={role} className="mt-3 flex flex-wrap items-start gap-3">
+                  <div className="w-24 shrink-0">
+                    <div className="text-sm text-foreground">{label}</div>
+                    <div className="text-xs text-muted-foreground">{hint}</div>
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col gap-2">
+                    {pool.length === 0 ? (
+                      <div className="flex flex-wrap items-center gap-3">
+                        {host.fallback ? (
+                          <HostModelPicker
+                            hostId={host.hostId}
+                            value={host.fallback}
+                            disabled={!host.connected}
+                            onPick={(next) => saveReviewerPool(host.hostId, [next])}
+                          />
+                        ) : (
+                          <span className="text-xs text-muted-foreground">No model catalog to choose from.</span>
+                        )}
+                        <span className="text-xs text-muted-foreground">Not set · BB picks the model</span>
+                      </div>
+                    ) : (
+                      <>
+                        {pool.map((entry, index) => (
+                          <div key={index} className="flex flex-wrap items-center gap-3">
+                            <HostModelPicker
+                              hostId={host.hostId}
+                              value={toSelection(entry)}
+                              disabled={!host.connected}
+                              onPick={(next) => {
+                                const nextKey = poolKey(next);
+                                if (pool.some((other, otherIndex) => otherIndex !== index && poolKey(other) === nextKey)) {
+                                  setPoolDuplicateError((current) => ({ ...current, [host.hostId]: "That model is already in the Reviewer pool." }));
+                                  return;
+                                }
+                                saveReviewerPool(
+                                  host.hostId,
+                                  pool.map((item, itemIndex) => (itemIndex === index ? next : toSelection(item))),
+                                );
+                              }}
+                            />
+                            {entry.unusable ? (
+                              <span className="text-xs text-destructive">
+                                This machine cannot serve that model; skipped at review time.
+                              </span>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => saveReviewerPool(host.hostId, pool.filter((_, itemIndex) => itemIndex !== index).map(toSelection))}
+                              className="h-7 cursor-pointer rounded-md border border-input px-3 text-xs font-medium"
+                            >
+                              {pool.length === 1 ? "Use BB default" : "Remove"}
+                            </button>
+                          </div>
+                        ))}
+                        {isDrafting && host.fallback ? (
+                          <div className="flex flex-wrap items-center gap-3">
+                            <HostModelPicker
+                              hostId={host.hostId}
+                              value={host.fallback}
+                              disabled={!host.connected}
+                              onPick={(next) => {
+                                const nextKey = poolKey(next);
+                                if (pool.some((entry) => poolKey(entry) === nextKey)) {
+                                  setPoolDuplicateError((current) => ({ ...current, [host.hostId]: "That model is already in the Reviewer pool." }));
+                                  return;
+                                }
+                                setDraftAddHost((current) => ({ ...current, [host.hostId]: false }));
+                                saveReviewerPool(host.hostId, [...pool.map(toSelection), next]);
+                              }}
+                            />
+                            <span className="text-xs text-muted-foreground">Pick a different model to add</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDraftAddHost((current) => ({ ...current, [host.hostId]: false }));
+                                setPoolDuplicateError((current) => ({ ...current, [host.hostId]: null }));
+                              }}
+                              className="h-7 cursor-pointer rounded-md border border-input px-3 text-xs font-medium"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : null}
+                        <div className="flex flex-wrap items-center gap-3">
+                          {host.connected && host.fallback && !isDrafting ? (
+                            <button
+                              type="button"
+                              onClick={addModel}
+                              className="h-7 cursor-pointer rounded-md border border-input px-3 text-xs font-medium"
+                            >
+                              Add model
+                            </button>
+                          ) : null}
+                          {pool.length >= 2 ? (
+                            <span className="text-xs text-muted-foreground">
+                              Equal pool · picks randomly without repeating until all healthy models run.
+                            </span>
+                          ) : null}
+                        </div>
+                        {duplicateMessage ? (
+                          <p role="alert" className="text-xs text-destructive">{duplicateMessage}</p>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            }
             const selection = host.selections[role];
             const inherits = role in INHERITS ? INHERITS[role as keyof typeof INHERITS] : null;
             const inheritsLabel = inherits === "worker" ? "Worker" : "Architect";

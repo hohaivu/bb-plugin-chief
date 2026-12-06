@@ -10,6 +10,11 @@ export const modelSelectionSchema = z.object({
 });
 export type ModelSelection = z.infer<typeof modelSelectionSchema>;
 
+export const modelPoolEntrySchema = modelSelectionSchema.extend({
+  unusable: z.boolean(),
+});
+export type ModelPoolEntry = z.infer<typeof modelPoolEntrySchema>;
+
 export const TERMINAL_STATES = ["complete", "archived", "deleted"] as const;
 export const terminal = (state: string) => (TERMINAL_STATES as readonly string[]).includes(state);
 
@@ -51,6 +56,8 @@ export const modelConfigurationSchema = z.object({
     }),
     /** Roles whose stored pick this machine can no longer serve, so spawns use BB's default. */
     unusable: z.array(modelRoleSchema),
+    /** Equal-share model pool for reviewers on this machine. */
+    reviewerPool: z.array(modelPoolEntrySchema),
   })),
 });
 export type ModelConfiguration = z.infer<typeof modelConfigurationSchema>;

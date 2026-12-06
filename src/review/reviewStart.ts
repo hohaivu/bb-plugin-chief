@@ -6,8 +6,9 @@ import { computeImpactSlice, gitWithin, reviewedAncestry, type ImpactSlice } fro
 import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
 import { helperPrompt, lensSection, loadLenses, type Lens } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
+import { formatModelSelection } from "../core/modelPool";
 import { clip, clipMiddle, recordedLines, type RecordedCommand } from "../core/text";
-import { terminal } from "../types";
+import { terminal, type ModelSelection } from "../types";
 import type { HostCommands, HostThread, PermissionMode } from "../host/port";
 import { repairTarget, type GateTarget, type ReviewGate, type ThreadStore } from "../db/threadStore";
 import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type PinnedHead, type ReviewBriefInput } from "./reviewBrief";
@@ -104,7 +105,13 @@ export interface ReviewStartDeps<Row extends ReviewRow> {
   controlsThread: (row: Row, callerChiefId: string) => boolean;
   host: ReviewHost<Row>;
   /** Chief's thread permission mode when the reviewer's provider declares it, else null. Optional: older callers omit it, and reviewers get no mode. */
-  permissionModeFor?: (chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined) => Promise<PermissionMode | null>;
+  permissionModeFor?: (chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined, chiefMode?: PermissionMode | null) => Promise<PermissionMode | null>;
+  /** Snapshot of Chief's permission mode once per launch so reviewer and helpers share the same read. */
+  chiefPermissionMode?: (chiefThreadId: string) => Promise<PermissionMode | null>;
+  /** Draws independent model selections from the reviewer pool for each offered lens helper. */
+  drawHelperModels?: (hostId: string | null, projectId: string, count: number) => Promise<Array<Partial<ModelSelection>>>;
+  /** Records the reviewer (and optional helper) model selections in the event ledger inside the spawn transaction. */
+  recordReviewModel?: (row: { thread_id: string; project_id: string; role: string }, detail: string) => void;
   /** Read-only; the production adapter never rejects (it returns null on every CLI failure). */
   forge: { head: (pullRequest: string, cwd: string | null) => Promise<PinnedHead | null> };
   /** The environment git and the forge CLIs run with; not a git transport. */
@@ -279,9 +286,10 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const reviewer = await launchReviewer(gate, worker, focus, acceptedGaps, projectDir, previous).catch((error: unknown) => {
         throw new Error(`Review gate ${gateKey} could not start its reviewer: ${String(error)}. Call chief_review again to retry.`);
       });
+      const modelNote = reviewer.execution.providerId && reviewer.execution.model ? ` Model: ${formatModelSelection(reviewer.execution)}.` : "";
       return {
         threadId: reviewer.id, title: reviewer.title, created: true,
-        reply: `Review gate ${gateKey} pinned ${gate.targets.map((target) => `${target.threadId} at ${target.headSha.slice(0, 12)}`).join(", ")}. Started reviewer ${reviewer.id}.`,
+        reply: `Review gate ${gateKey} pinned ${gate.targets.map((target) => `${target.threadId} at ${target.headSha.slice(0, 12)}`).join(", ")}. Started reviewer ${reviewer.id}.${modelNote}`,
       };
     });
   }
@@ -437,11 +445,58 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         if (written.length === 0 || written.length === offered.length) break;
         offered = written;
       }
-      const permissionMode = (worker.chief_thread_id && await deps.permissionModeFor?.(worker.chief_thread_id, hostId, worker.project_id, prepared.execution.providerId)) || null;
+      const reviewModelDetail = (reviewerExec: Partial<ModelSelection>, lenses: Lens[], helpers: Array<Partial<ModelSelection>>) => {
+        const reviewer = formatModelSelection(reviewerExec);
+        if (!lenses.length) return JSON.stringify({ reviewer });
+        const full = JSON.stringify({
+          reviewer,
+          helpers: Object.fromEntries(lenses.map((lens, index) => [lens.id, formatModelSelection(helpers[index] ?? {})])),
+        });
+        if (full.length <= 300) return full;
+        const compact = JSON.stringify({
+          reviewer,
+          helpers: Object.fromEntries(lenses.map((lens, index) => {
+            const exec = helpers[index] ?? {};
+            return [lens.id, exec.providerId && exec.model ? `${exec.providerId}/${exec.model}` : "default"];
+          })),
+        });
+        return compact.length <= 300 ? compact : JSON.stringify({ reviewer });
+      };
+      const helperExecutions = written.length === 0
+        ? []
+        : deps.drawHelperModels
+          ? await deps.drawHelperModels(hostId, worker.project_id, written.length).catch(() => written.map(() => prepared.execution))
+          : written.map(() => prepared.execution);
+      const chiefMode = worker.chief_thread_id && deps.chiefPermissionMode
+        ? await deps.chiefPermissionMode(worker.chief_thread_id)
+        : undefined;
+      const modeCache = new Map<string, PermissionMode | null>();
+      const modeFor = async (providerId: string | undefined): Promise<PermissionMode | null> => {
+        if (!worker.chief_thread_id || !deps.permissionModeFor) return null;
+        const key = providerId ?? "";
+        if (modeCache.has(key)) return modeCache.get(key)!;
+        const mode = (await deps.permissionModeFor(worker.chief_thread_id, hostId, worker.project_id, providerId, chiefMode)) ?? null;
+        modeCache.set(key, mode);
+        return mode;
+      };
+      const permissionMode = await modeFor(prepared.execution.providerId);
+      const helperModes: Array<PermissionMode | null> = [];
+      for (const exec of helperExecutions) helperModes.push(await modeFor(exec.providerId));
       const thread = await managedSpawn.launch(prepared, {
         projectId: worker.project_id,
         environment: worktreeEnvironment(hostId, repairTarget(gate).branch),
-        title, prompt: written.length ? [prompt, ...lensSection(written, dirname(written[0]!.path), prepared.execution, host.commands, permissionMode)].join("\n") : prompt,
+        title,
+        prompt: written.length
+          ? [
+              prompt,
+              ...lensSection(
+                written,
+                dirname(written[0]!.path),
+                (_lens, index) => ({ execution: helperExecutions[index]!, permissionMode: helperModes[index] ?? null }),
+                host.commands,
+              ),
+            ].join("\n")
+          : prompt,
         extra: permissionMode ? { permissionMode } : {},
       }, { role: "reviewer", chiefThreadId: worker.chief_thread_id, workerThreadId, reviewedReportSeq: mine.row.report_seq, reviewedHeadSha: mine.head!.sha },
       (threadId) => {
@@ -449,8 +504,12 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
           threadId: target.threadId, reportSeq: target.reportSeq, headSha: target.headSha, prUrl: target.prUrl, branch: target.branch,
         })));
         store.batch(() => store.setGateActor(gate.gate_key, "reviewer_thread_id", threadId));
+        deps.recordReviewModel?.(
+          { thread_id: threadId, project_id: worker.project_id, role: "reviewer" },
+          reviewModelDetail(prepared.execution, written, helperExecutions),
+        );
       });
-    return { id: thread.id, title };
+    return { id: thread.id, title, execution: prepared.execution };
   }
 
   /** The chief_review counterpart to startReview for a pull request or branch no
@@ -484,8 +543,14 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         },
         title, prompt,
         extra: permissionMode ? { permissionMode } : {},
-      }, { role: "reviewer", chiefThreadId, branch, prUrl: pullRequestRef });
-      return { threadId: thread.id, title, created: true, reply: startedReply(true, title, thread.id) };
+      }, { role: "reviewer", chiefThreadId, branch, prUrl: pullRequestRef }, (threadId) => {
+        deps.recordReviewModel?.(
+          { thread_id: threadId, project_id: projectId, role: "reviewer" },
+          JSON.stringify({ reviewer: formatModelSelection(prepared.execution) }),
+        );
+      });
+      const modelNote = prepared.execution.providerId && prepared.execution.model ? ` Model: ${formatModelSelection(prepared.execution)}.` : "";
+      return { threadId: thread.id, title, created: true, reply: `${startedReply(true, title, thread.id)}${modelNote}` };
     });
   }
 

@@ -87,11 +87,28 @@ export function createInspect(ctx: Ctx) {
     } catch (error) {
       bb.log.warn(`Could not inspect live status for ${threadId}: ${String(error)}`);
     }
+    const modelLines: string[] = [];
+    if (row.role === "reviewer") {
+      const eventRow = ctx.db.prepare(`SELECT detail FROM chief_events WHERE thread_id=? AND kind='review_model' ORDER BY at DESC, id DESC LIMIT 1`).get(threadId) as { detail: string | null } | undefined;
+      if (eventRow?.detail) {
+        try {
+          const parsed = JSON.parse(eventRow.detail) as { reviewer?: unknown; helpers?: Record<string, unknown> };
+          if (typeof parsed.reviewer === "string" && parsed.reviewer) modelLines.push(`Model: ${parsed.reviewer}`);
+          if (parsed.helpers && typeof parsed.helpers === "object") {
+            const entries = Object.entries(parsed.helpers).filter(([, value]) => typeof value === "string" && value);
+            if (entries.length) modelLines.push(`Helper models: ${entries.map(([lens, model]) => `${lens}=${model}`).join(", ")}`);
+          }
+        } catch {
+          // ignore malformed event detail
+        }
+      }
+    }
     const output = await lastOutput(threadId);
     return [
       `Thread: ${row.title} (${threadId})`,
       `Role: ${row.role}`,
       ...(row.kind ? [`Kind: ${row.kind}`] : []),
+      ...modelLines,
       ...(row.branch ? [`Branch: ${row.branch}`] : []),
       ...(row.issue_url ? [`Issue: ${row.issue_url}`] : []),
       ...(row.pr_url ? [`Pull request: ${row.pr_url}`] : []),
