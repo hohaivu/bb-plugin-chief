@@ -298,13 +298,13 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
       ...fenced(verifyCommand),
       "Run this exact command in your worktree after your last commit and before reporting ready. Fix the work until it exits 0, then list it with its exit status under Automated Verification. No one reruns it; your recorded run is the evidence. If it cannot exit 0 for a reason outside this task (a missing tool, a failure already on the base), report blocked with its output instead of ready.",
       ...(heavyPath ? [
-        "Run it once through the slot wrapper; that run counts as running this exact command. Pool: sim if it boots or drives a simulator, emulator or device; test if it runs tests; else build:",
+        "Run it once through the slot wrapper; that run counts as running this exact command. Choose the pool as `## Heavy commands` says:",
         ...fenced(`bash ${quote(heavyPath)} <pool> -- sh -c ${quote(verifyCommand)}`),
       ] : []),
     ] : []),
     ...(heavyPath && !specWriter ? [
       "", "## Heavy commands",
-      `Slot wrapper: ${span(`bash ${quote(heavyPath)} <sim|test|build> -- <command>`)}. Run every build and test command through it in the foreground, choosing the pool as your rules say.`,
+      `Slot wrapper: ${span(`bash ${quote(heavyPath)} <sim|test|build> -- <command>`)}. Run every build, typecheck, analyze, test and Verify command through it in the foreground (never \`&\`, \`nohup\` or a sleep loop). Pool \`sim\` when it boots or drives a simulator, emulator or device, \`test\` when it runs tests, else \`build\`. Wrap a command once. Exit 75 with a \`[chief-heavy] ... run the same command again\` line means every slot was busy: run the same command again. Never bypass the wrapper.`,
     ] : []),
     ...(branch || issueUrl || prUrl ? [
       "", "## Git workflow",
@@ -329,8 +329,8 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
     ] : []),
     // Static rules are in the role's instructions; the Working contract holds only mode lines. An empty one goes.
     ...((contract) => contract.length ? ["", "## Working contract", ...contract] : [])([
-      // A worker or designer gets the deviations rule in its instructions.
-      ...(planContextLine !== undefined && specWriter ? [deviationsLine] : []),
+      // Every plan-linked worker, designer and Spec Writer gets the deviations rule here, once.
+      ...(planContextLine !== undefined ? [deviationsLine] : []),
     ]),
     ...(kind === "designer" ? [
       "", "## Design work",

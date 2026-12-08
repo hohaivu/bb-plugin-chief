@@ -44,14 +44,15 @@ describe("wrapper path in briefs", () => {
     }
   });
 
-  test("a simulator verify command renders the same <pool> fence, with sim named as a pool choice and never substituted", () => {
+  test("a simulator verify command renders the same <pool> fence, with sim named as a pool choice under Heavy commands and never substituted", () => {
     const [, input] = cells.find(([label]) => label.startsWith("worker planned=false findings=false prior=false verify=npm test"))!;
     const verifyCommand = "xcodebuild test -destination 'platform=iOS Simulator,name=iPhone 16'";
     const prompt = workerBrief({ ...input, verifyCommand, heavyPath: PATH }).prompt;
     const verify = section(prompt, "Verify command")!;
     expect(verify).toContain(`bash '${PATH}' <pool> -- sh -c 'xcodebuild test -destination '\\''platform=iOS Simulator,name=iPhone 16'\\'''`);
     expect(verify).not.toMatch(/bash '[^']+' (sim|test|build) -- sh -c/);
-    expect(verify).toMatch(/\bsim\b/);
+    expect(verify).toContain("## Heavy commands");
+    expect(section(prompt, "Heavy commands")).toMatch(/\bsim\b/);
   });
 });
 

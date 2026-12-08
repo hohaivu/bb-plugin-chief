@@ -42,8 +42,13 @@ describe("tool-call stability", () => {
         expect(line, entry.key).not.toMatch(/\+chief|max_results/);
       } else expect(line!.endsWith(`select:${entry.tools.map(prefix).join(",")}`), entry.key).toBe(true);
     }
-    expect(entries.find((entry) => entry.key.startsWith("short rules | plan worker"))!.tools).toContain("chief_log");
-    expect(entries.find((entry) => entry.key.startsWith("short rules | worker"))!.tools).not.toContain("chief_log");
+    const planWorker = entries.find((entry) => entry.key.startsWith("short rules | plan worker"))!;
+    const worker = entries.find((entry) => entry.key.startsWith("short rules | worker"))!;
+    const chiefLogRule = prompt("roles/chief-log.md").trim();
+    expect(planWorker.tools).toContain("chief_log");
+    expect(planWorker.instructions).toContain(chiefLogRule);
+    expect(worker.tools).not.toContain("chief_log");
+    expect(worker.instructions).not.toContain(chiefLogRule);
   });
 
   // Contract: line position. Managed roles: before research, project rules and lessons (third line). Chief: right after the
