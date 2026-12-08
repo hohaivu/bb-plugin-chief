@@ -138,7 +138,7 @@ export function registerHost(ctx: Ctx) {
         managedHeader(role, String(chiefThreadId)),
         ...(claudeCode ? [toolSchemaLine(tools)] : []),
         "",
-        roleRules(role, kind),
+        roleRules(role, kind, tools.includes("chief_log")),
         ...(rules === BUILT_IN_RULES ? [] : ["", rules]),
         ...(lessons.length ? ["", clip(["## Lessons from earlier review rounds", ...lessons.map((lesson) => `- ${lesson.text}`)].join("\n"), 3_000)] : []),
         ...(reviewLessons.length ? ["", clip(["## Review lessons (known false positives and checks)", ...reviewLessons.map((lesson) => `- ${lesson.text}`)].join("\n"), 3_000)] : []),

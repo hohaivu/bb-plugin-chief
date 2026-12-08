@@ -190,7 +190,7 @@ export type DocsWorkItem = { id: string; kind: string; wave: number | null; bloc
  * point to `file`, the full list written to the repair's thread storage; `file` is then that text. */
 function docsWorkSection(wave: number | undefined, items: DocsWorkItem[], commands: HostCommands): { lines: string[]; file?: string } {
   const heading = `## Docs work list (wave ${wave})`;
-  const closing = "Fix every item that still holds, together with the Spec delta and the docs findings your mission assigns, then fold once (the Fold steps in your rules). List an item already true in the docs at your HEAD under `## Already done`, and one that does not hold under `## Disputed findings`.";
+  const closing = "Fix every item that still holds, together with the Spec delta and the docs findings your mission assigns, then fold once (the `## Fold` steps). List an item already true in the docs at your HEAD under `## Already done`, and one that does not hold under `## Disputed findings`.";
   const lines = items.map((item) => `${item.id} ${item.blocker ? "(blocker)" : `(wave ${item.wave})`}: ${item.text}`);
   const n = items.length;
   const itemsLen = [0];
@@ -273,8 +273,8 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
     ...(specSources.length && specWriter ? [
       "", "## Read-only context",
       side
-        ? "Read each plan file in full; the `## Spec delta` of each spec: true wave is your work list. Each plan file's `## Contracts to verify` belongs to the worker: never write code or tests for them."
-        : "Read each plan file in full; the implementation wave's `## Spec delta` is your work list. The contracts below are your wave's; they belong to the worker: never write code or tests for them.",
+        ? "Read each plan file in full. Each plan file's `## Contracts to verify` belongs to the worker: never write code or tests for them."
+        : "Read each plan file in full. The contracts below are your wave's; they belong to the worker: never write code or tests for them.",
       ...specSources,
     ] : []),
     ...(docsSection?.lines ?? []),
@@ -291,24 +291,25 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
     ] : []),
     ...(contracts && !specWriter ? [
       "", "## Contracts to verify",
-      `Read the \`## Contracts to verify\` section of your plan file (${planContextLine}) in full: it is your checklist. Keep every item. Your ready result confirms each one with its evidence (test, command or file:line); the reviewer checks the same list.`,
+      `Read the \`## Contracts to verify\` section of your plan file (${planContextLine}) in full: it is your checklist. Keep every item; the reviewer checks the same list.`,
     ] : []),
     ...(verifyCommand !== null && !specWriter ? [
       "", "## Verify command",
       ...fenced(verifyCommand),
       "Run this exact command in your worktree after your last commit and before reporting ready. Fix the work until it exits 0, then list it with its exit status under Automated Verification. No one reruns it; your recorded run is the evidence. If it cannot exit 0 for a reason outside this task (a missing tool, a failure already on the base), report blocked with its output instead of ready.",
       ...(heavyPath ? [
-        "Run it once through the slot wrapper; that run counts as running this exact command. Pool: sim if it boots or drives a simulator, emulator or device; test if it runs tests; else build:",
+        "Run it once through the slot wrapper; that run counts as running this exact command. Choose the pool as `## Heavy commands` says:",
         ...fenced(`bash ${quote(heavyPath)} <pool> -- sh -c ${quote(verifyCommand)}`),
       ] : []),
     ] : []),
     ...(heavyPath && !specWriter ? [
       "", "## Heavy commands",
-      `Slot wrapper: ${span(`bash ${quote(heavyPath)} <sim|test|build> -- <command>`)}. Run every build and test command through it in the foreground, choosing the pool as your rules say.`,
+      `Slot wrapper: ${span(`bash ${quote(heavyPath)} <sim|test|build> -- <command>`)}. Run every build, typecheck, analyze, test and Verify command through it in the foreground (never \`&\`, \`nohup\` or a sleep loop). Pool \`sim\` when it boots or drives a simulator, emulator or device, \`test\` when it runs tests, else \`build\`. Wrap a command once. Exit 75 with a \`[chief-heavy] ... run the same command again\` line means every slot was busy: run the same command again. Never bypass the wrapper.`,
     ] : []),
     ...(branch || issueUrl || prUrl ? [
       "", "## Git workflow",
       ...(side ? [`Side branch cut from ${branch}: commit only docs/ on it and push only through the \`## Fold\` steps.`]
+        : branch && specWriter ? [`Task branch: ${branch}.`, fill(GIT_SYNC, { record: "Base commit" }, "roles/git-sync.md", commandValues(commands)), fill(COMMIT_CADENCE, {}, "roles/commit-cadence.md", commandValues(commands))]
         : branch ? [`Task branch: ${branch}. Before any file read, sync and record \`Local sync: <sha>\`; push every commit with \`git push origin HEAD:${branch}\`.`] : []),
       ...(prior ? [`${side
         ? `Your worktree is fresh from ${branch}; it does not hold the previous Spec Writer's (${prior.thread_id}) commits. Write the Spec delta again on the current docs of ${branch}; never cherry-pick or merge the previous writer's commits.`
@@ -318,7 +319,7 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
     ] : []),
     ...(side ? [
       "", "## Fold",
-      `Fold your docs/ commits onto ${branch}: follow the Fold steps in your rules with <branch> = ${branch}, and record Fold base and Fold head.`,
+      fill(SPEC_FOLD, { branch: branch! }, "roles/spec-fold.md", commandValues(commands)),
     ] : []),
     ...(prior?.result ? [
       "", "## Predecessor's last report",
@@ -329,8 +330,8 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
     ] : []),
     // Static rules are in the role's instructions; the Working contract holds only mode lines. An empty one goes.
     ...((contract) => contract.length ? ["", "## Working contract", ...contract] : [])([
-      // A worker or designer gets the deviations rule in its instructions.
-      ...(planContextLine !== undefined && specWriter ? [deviationsLine] : []),
+      // Every plan-linked worker, designer and Spec Writer gets the deviations rule here, once.
+      ...(planContextLine !== undefined ? [deviationsLine] : []),
     ]),
     ...(kind === "designer" ? [
       "", "## Design work",
@@ -347,15 +348,23 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
     ...(specWriter ? [
       "", "## Spec work",
       "- Planned: the `## Spec delta` of each spec: true wave is your work list. Unplanned: Chief's mission is your Spec delta; it names the docs and domains to change.",
-      "- Inputs: the plan file, docs/INDEX.md first, then only the docs/ files the delta names and the decisions they link. Read code only to check a name or path the delta states; a gap goes under `## Open questions`.",
-      ...(baseline ? ["- Baseline: a spec wave's plan file has a `## Spec baseline` heading. It names each new docs/specs file and the code paths it covers. For each named file that does not exist at your Base commit, first document the current behaviour of that code as the Baseline steps in your rules say, then apply the Spec delta. Behaviour that looks like a bug goes under `## Open questions` in your report, never into the docs as a contract."] : []),
+      "- Inputs: the plan file, docs/INDEX.md first, then only the docs/ files the delta names and the decisions they link.",
+      ...(baseline ? ["- Baseline: a spec wave's plan file has a `## Spec baseline` heading. It names each new docs/specs file and the code paths it covers. For each named file that does not exist at your Base commit, first document the current behaviour of that code (the Baseline steps below), then apply the Spec delta. Behaviour that looks like a bug goes under `## Open questions` in your report, never into the docs as a contract.",
+        "  - The Baseline steps apply only to a file that the plan's baseline heading names and that does not exist at your Base commit. If the file exists, write only the delta and say so.",
+        "  - Read the named code paths in full, read-only, at your Base commit. Document their current behaviour: entry points, flows and states, contracts and invariants, each with its reason. Do not document other parts of the domain.",
+        "  - Then apply the Spec delta on top, so the file states the behaviour after this wave.",
+        "  - Describe the behaviour the code has. When code looks like a bug, do not write it as a contract. List it in your report under `## Open questions` with file:line, what the code does, and why it looks wrong.",
+        "  - When neither the code nor its comments give a reason for a contract, write \"Reason: not stated in the code.\" Never invent one (meaning preservation in your rules).",
+        "  - The Files limits and the Readability and STE rules in your rules apply to baseline prose as they do to delta prose.",
+        "  - For each new spec file with a baseline, list its baseline sections and the code paths each one describes in your report, so the reviewer can check them at your Base commit."] : []),
       ...(prior && !isWriter(prior.kind) ? [`- Repair: Chief's mission is the docs fix. Read the report of the ${prior.kind ?? "worker"} you replace: ${commands.chief("inspect", prior.thread_id)}.`] : []),
-      "- Record `git rev-parse HEAD` as `Base commit: <sha>` when you start and as `Head commit: <sha>` when you report.",
+      // Without Fold and with a branch, the git sync in `## Git workflow` already records Base commit.
+      !side && branch ? "- Record `git rev-parse HEAD` as `Head commit: <sha>` when you report." : "- Record `git rev-parse HEAD` as `Base commit: <sha>` when you start and as `Head commit: <sha>` when you report.",
       side
         ? "- Ready: docs committed and folded onto the branch. A delta item the docs already reflect needs no commit: say so, and record `Fold: none`. Automated Verification: the `git diff --name-only $U..HEAD` of Fold step 4 showing only `docs/` paths, with exit status; `wc -l`"
           + " of each new or changed decision file (20 lines or fewer); each kept STE exception (file, sentence, reason). List any Verify command as \"not run: docs-only change\"."
         : "- Ready: docs committed and pushed. A delta item the docs already reflect needs no commit: say so. Automated Verification: `git diff --name-only <base>..HEAD` showing only `docs/` paths, with exit status; `wc -l` of each new or changed decision file (20 lines or fewer); each kept STE exception (file, sentence, reason). List any Verify command as \"not run: docs-only change\".",
-      "- Blocked when the Spec delta contradicts the plan or cannot be written: recommend a fresh chief_plan with this report in context. Never recommend kind: worker.",
+      "- Blocked when the Spec delta contradicts the plan or cannot be written: recommend a `kind: spec-writer` retry with the fix, or a fresh chief_plan with this report in context. Never recommend kind: worker.",
     ] : []),
   ].join("\n");
   return { prompt, brief, reviewerBrief, docsWorkFile: docsSection?.file };
@@ -365,6 +374,10 @@ const branchLine = (branch: string) => `Your worktree is based on branch ${branc
 
 /** Read at load so a missing file stops the plugin from loading; filled per fresh planner. */
 const PLANNER_RESEARCH = template("planner/research.md");
+/** A Spec Writer's lane steps: the fold for a side lane, the git sync and commit cadence otherwise. */
+const SPEC_FOLD = template("roles/spec-fold.md");
+const GIT_SYNC = template("roles/git-sync.md");
+const COMMIT_CADENCE = template("roles/commit-cadence.md");
 const EPIC_MODE = template("planner/epic-mode.md");
 const PLANNER_DECISIONS = template("planner/decisions.md");
 

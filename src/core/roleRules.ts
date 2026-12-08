@@ -20,16 +20,14 @@ export function createRoleRules(cmd: HostCommands) {
   const NO_ASK = part("no-ask");
   const NO_PR = part("no-pr");
   const VERIFY = part("verify");
-  const HEAVY = part("heavy");
   const TESTS_WORKER = part("worker-tests");
   const NO_TESTS_DESIGNER = part("designer-no-tests");
   const FAILS = part("fails");
-  const DEVIATIONS = part("deviations");
+  const CHIEF_LOG = part("chief-log");
   const BOUNDED_OUTPUT = part("bounded-output");
   const COMMIT_CADENCE = part("commit-cadence");
   const WORKER_TEXT = part("worker", { commitCadence: COMMIT_CADENCE, gitSync: gitSync("Local sync"), boundedOutput: BOUNDED_OUTPUT });
-  const DESIGNER_TEXT = part("designer");
-  const SPEC_WRITER_TEXT = part("spec-writer", { chiefInspect: cmd.chief("inspect", "<id>"), gitSync: gitSync("Base commit"), commitCadence: COMMIT_CADENCE, boundedOutput: BOUNDED_OUTPUT });
+  const SPEC_WRITER_TEXT = part("spec-writer", { boundedOutput: BOUNDED_OUTPUT });
   const PLANNER_TEXT = part("planner", { planOnly: planOnly() });
   const ADVISOR_TEXT = part("advisor", { adviseOnly: ADVISE_ONLY });
 
@@ -41,14 +39,19 @@ export function createRoleRules(cmd: HostCommands) {
   const ADVISOR_RULES = join("# Advisor rules", "", CORE(READY_CONTENT), ADVISOR_TEXT);
   const RESEARCHER_RULES = join("# Researcher rules", "", CORE(READY_CONTENT), `- ${RESEARCH_ONLY}`);
   const REVIEWER_RULES = join("# Reviewer rules", "", CORE(READY_CONTENT), FAILS);
-  const WORKER_RULES = join("# Worker rules", "", CORE(READY_CONTENT), VERIFY, HEAVY, TESTS_WORKER, FAILS, DEVIATIONS, WORKER_TEXT);
-  const DESIGNER_RULES = join("# Designer rules", "", CORE(READY_CONTENT), VERIFY, HEAVY, NO_TESTS_DESIGNER, FAILS, DEVIATIONS, WORKER_TEXT, DESIGNER_TEXT);
+  // Heavy, deviations and design-mode text live in the brief sections that know their state; chief_log text only where the tool is granted.
+  const WORKER_RULES = join("# Worker rules", "", CORE(READY_CONTENT), VERIFY, TESTS_WORKER, FAILS, WORKER_TEXT);
+  const WORKER_RULES_PLAN = join(WORKER_RULES, CHIEF_LOG);
+  const DESIGNER_RULES = join("# Designer rules", "", CORE(READY_CONTENT), VERIFY, NO_TESTS_DESIGNER, FAILS, WORKER_TEXT);
+  const DESIGNER_RULES_PLAN = join(DESIGNER_RULES, CHIEF_LOG);
   const SPEC_WRITER_RULES = join("# Spec Writer rules", "", CORE(READY_CONTENT), "", SPEC_WRITER_TEXT);
 
-  /** The static rules a managed thread gets in its instructions, by role and worker kind; an unknown (legacy) kind gets worker rules. */
-  function roleRules(role: Exclude<Role, "chief">, kind: string | null | undefined): string {
+  /** The static rules a managed thread gets in its instructions, by role and worker kind; an unknown (legacy) kind gets worker rules.
+   * planRun (the thread is granted `chief_log`) adds the chief_log rule for a worker or designer; other roles ignore it. */
+  function roleRules(role: Exclude<Role, "chief">, kind: string | null | undefined, planRun = false): string {
     if (role !== "worker") return { planner: PLANNER_RULES, advisor: ADVISOR_RULES, researcher: RESEARCHER_RULES, reviewer: REVIEWER_RULES }[role];
-    return kind === "designer" ? DESIGNER_RULES : kind === "spec-writer" ? SPEC_WRITER_RULES : WORKER_RULES;
+    if (kind === "spec-writer") return SPEC_WRITER_RULES;
+    return kind === "designer" ? (planRun ? DESIGNER_RULES_PLAN : DESIGNER_RULES) : planRun ? WORKER_RULES_PLAN : WORKER_RULES;
   }
   return { roleRules, CHIEF_PROCEDURE };
 }

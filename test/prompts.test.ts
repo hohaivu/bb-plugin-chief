@@ -81,6 +81,22 @@ test("every role and kind gets filled rules", () => {
   }
 });
 
+test("planRun adds only a trailing chief_log rule for a worker or designer; Spec Writer and other roles ignore it", () => {
+  for (const kind of [null, "designer"]) {
+    const plain = roleRules("worker", kind), plan = roleRules("worker", kind, true);
+    expect(plan.startsWith(`${plain}\n`), String(kind)).toBe(true);
+    expect(plan.slice(plain.length + 1)).toContain("`chief_log`");
+    expect(plain).not.toContain("`chief_log`");
+  }
+  expect(roleRules("worker", "spec-writer", true)).toBe(roleRules("worker", "spec-writer"));
+  for (const role of ["planner", "advisor", "researcher", "reviewer"] as const) expect(roleRules(role, null, true)).toBe(roleRules(role, null));
+});
+
+test("worker and designer rules never mention the heavy slot wrapper", () => {
+  for (const kind of [null, "designer"]) for (const planRun of [false, true])
+    expect(roleRules("worker", kind, planRun).split("\n").filter((line) => /slot wrapper|chief-heavy/.test(line))).toEqual([]);
+});
+
 test("reviewer, helper and Researcher prompts are filled in every case", () => {
   const texts: string[] = [];
   const b = [true, false];

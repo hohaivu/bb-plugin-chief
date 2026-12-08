@@ -54,6 +54,23 @@ describe("sections that depend on the input", () => {
   });
 });
 
+describe("conditional brief sections", () => {
+  test.each(["worker", "designer"] as const)("a heavy %s brief names every pool under Heavy commands", (kind) => {
+    const heavy = section(brief(kind, { heavyPath: "/h/heavy.sh" }).prompt, "Heavy commands");
+    for (const pool of ["`sim`", "`test`", "`build`"]) expect(heavy).toContain(pool);
+  });
+
+  test("a Spec Writer brief never has Heavy commands", () => {
+    expect(brief("spec-writer", { ...PLANNED, heavyPath: "/h/heavy.sh" }).prompt).not.toContain("## Heavy commands");
+  });
+
+  test.each(["worker", "designer", "spec-writer"] as const)("a planned %s brief has the Deviations rule once; an unplanned one has none", (kind) => {
+    const count = (text: string) => text.split("## Deviations from plan").length - 1;
+    expect(count(brief(kind, PLANNED).prompt)).toBe(1);
+    expect(count(brief(kind).prompt)).toBe(0);
+  });
+});
+
 describe("brief size", () => {
   // Regression: the static rules, or the contract list, come back into the worker brief.
   test.each(["worker"] as const)("a %s brief with branch, issue, PR and a 3,000-character contract list is at least 2,500 characters shorter than at 6534bea", async (kind) => {
