@@ -6,7 +6,7 @@ import { bbCommands } from "../src/host/bb";
 
 const FOLD = "rebase --no-autostash --onto";
 const SYNC = "merge --ff-only";
-const BASELINE = "Read the named code paths in full";
+const BASELINE = "## Spec baseline";
 const section = (prompt: string, name: string) => prompt.split("\n## ").find((s) => s.startsWith(`${name}\n`)) ?? "";
 const count = (text: string, needle: string) => text.split(needle).length - 1;
 
@@ -31,7 +31,9 @@ describe("Spec Writer start: lane- and state-specific steps render only where th
       expect(prompt).not.toContain("Local sync");
       expect(count(prompt, BASELINE)).toBe(input.baseline ? 1 : 0);
       const start = `${rules}\n${prompt}`;
-      for (const once of ["as `Head commit: <sha>`", "not run: docs-only change", "Never recommend kind: worker", "docs/INDEX.md first", "`Base commit: <sha>`"]) expect(count(start, once)).toBe(1);
+      for (const once of ["`Head commit: <sha>`", "`Base commit: <sha>`", "kind: worker"]) expect(count(start, once)).toBe(1);
+      expect(section(prompt, "Read-only context")).not.toContain("## Spec delta");
+      expect(section(prompt, "Spec work")).not.toContain("## Open questions`.");
     });
   }
 });
