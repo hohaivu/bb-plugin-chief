@@ -27,7 +27,7 @@ export function createRoleRules(cmd: HostCommands) {
   const BOUNDED_OUTPUT = part("bounded-output");
   const COMMIT_CADENCE = part("commit-cadence");
   const WORKER_TEXT = part("worker", { commitCadence: COMMIT_CADENCE, gitSync: gitSync("Local sync"), boundedOutput: BOUNDED_OUTPUT });
-  const SPEC_WRITER_TEXT = part("spec-writer", { chiefInspect: cmd.chief("inspect", "<id>"), gitSync: gitSync("Base commit"), commitCadence: COMMIT_CADENCE, boundedOutput: BOUNDED_OUTPUT });
+  const SPEC_WRITER_TEXT = part("spec-writer", { boundedOutput: BOUNDED_OUTPUT });
   const PLANNER_TEXT = part("planner", { planOnly: planOnly() });
   const ADVISOR_TEXT = part("advisor", { adviseOnly: ADVISE_ONLY });
 
