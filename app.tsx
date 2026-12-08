@@ -186,6 +186,7 @@ function ChiefModelSettings() {
     (hostId: string, selections: ModelSelection[]) => {
       setError(null);
       setPoolDuplicateError((current) => ({ ...current, [hostId]: null }));
+      setDraftAddHost((current) => (current[hostId] ? { ...current, [hostId]: false } : current));
       setConfiguration((current) => current && {
         hosts: current.hosts.map((host) => {
           if (host.hostId !== hostId) return host;

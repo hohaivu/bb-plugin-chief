@@ -205,8 +205,9 @@ describe("reviewer model pool integration", () => {
 
     await tool(state, "chief_review", { branch: "feature/b1" }, chief);
     await tool(state, "chief_review", { branch: "feature/b2" }, chief);
+    await tool(state, "chief_review", { branch: "feature/b2b" }, chief);
     const spawns = state.spawned.filter((s) => s.pluginMetadata?.role === "reviewer");
-    expect(spawns.map((s) => s.model)).toEqual([MODEL_B.model, MODEL_B.model]);
+    expect(spawns.map((s) => s.model)).toEqual([MODEL_B.model, MODEL_B.model, MODEL_B.model]);
 
     // Cool MODEL_B too (later reset than MODEL_A) -> chief_review throws naming earliest reset (MODEL_A).
     const futureB = Date.now() + 60 * 60_000;
@@ -215,12 +216,18 @@ describe("reviewer model pool integration", () => {
     await expect(tool(state, "chief_review", { branch: "feature/b3" }, chief))
       .rejects.toThrow(new RegExp(`All models in the reviewer pool.*${new Date(futureA).toISOString().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 
-    // Cooldown expires -> the next draw is MODEL_A, the one entry left unpicked in the round (no catch-up storm of MODEL_A).
-    // Later reviewer draws depend on how the random helper draws consume the bag, so only the first is deterministic.
+    // Cooldown expires. Shuffle-bag state is MODEL_A.picked=0, MODEL_B.picked=1 (draws while A cooled did not
+    // advance the round), so b4 must be MODEL_A and closes the round; b5+b6 then form one fresh round of A and B.
+    // A catch-up storm (A owed for b1..b2b) would draw A repeatedly and fail the b5/b6 assertion.
+    // Branch reviews spawn no helpers, so every draw below is a reviewer draw.
     state.db.prepare(`UPDATE provider_cooldowns SET until_at=0`).run();
     const beforeRecovery = state.spawned.length;
     await tool(state, "chief_review", { branch: "feature/b4" }, chief);
     expect(state.spawned.slice(beforeRecovery).map((s) => s.model)).toEqual([MODEL_A.model]);
+    const beforeRound = state.spawned.length;
+    await tool(state, "chief_review", { branch: "feature/b5" }, chief);
+    await tool(state, "chief_review", { branch: "feature/b6" }, chief);
+    expect(state.spawned.slice(beforeRound).map((s) => s.model).sort()).toEqual([MODEL_A.model, MODEL_B.model].sort());
   });
 
   test("unusable entry is skipped and flagged per entry; all-unusable pool falls back to BB default", async () => {
