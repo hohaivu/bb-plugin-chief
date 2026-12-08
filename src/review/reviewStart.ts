@@ -7,6 +7,7 @@ import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn
 import { helperPrompt, lensSection, loadLenses, type Lens } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
 import { formatModelSelection } from "../core/modelPool";
+import { sectionOf } from "../report/reportIntake";
 import { clip, clipMiddle, recordedLines, type RecordedCommand } from "../core/text";
 import { terminal, type ModelSelection } from "../types";
 import type { HostCommands, HostThread, PermissionMode } from "../host/port";
@@ -283,7 +284,9 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       }
       const previous = rereview && settled ? { threadId: settled.thread_id, preview: verdictPreview(settled, host.commands), recommendation: settled.recommendation } : null;
       // The reviewer persists on success, so a retry after a failed launch starts it again.
-      const reviewer = await launchReviewer(gate, worker, focus, acceptedGaps, projectDir, previous).catch((error: unknown) => {
+      // Only the gate's first reviewer launch gets lens helpers; a launch that threw before setGateActor leaves this null.
+      const firstReviewer = !gate.reviewer_thread_id;
+      const reviewer = await launchReviewer(gate, worker, focus, acceptedGaps, projectDir, previous, firstReviewer).catch((error: unknown) => {
         throw new Error(`Review gate ${gateKey} could not start its reviewer: ${String(error)}. Call chief_review again to retry.`);
       });
       const modelNote = reviewer.execution.providerId && reviewer.execution.model ? ` Model: ${formatModelSelection(reviewer.execution)}.` : "";
@@ -323,7 +326,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
   }
 
   /** Starts the gate's reviewer in a fresh worktree on the repair target's branch, over the pinned heads. Returns its id and title. */
-  async function launchReviewer(gate: ReviewGate, worker: Row, focus: string | undefined, acceptedGaps: string | undefined, projectDir: string | null, previous: ReviewBriefInput["previous"] = null) {
+  async function launchReviewer(gate: ReviewGate, worker: Row, focus: string | undefined, acceptedGaps: string | undefined, projectDir: string | null, previous: ReviewBriefInput["previous"], firstReviewer: boolean) {
     const targets = gate.targets.map((target) => store.get(target.threadId)!);
     const covered: CoveredTarget<Row>[] = gate.targets.map((target) => ({ row: store.get(target.threadId)!, head: { branch: target.branch, sha: target.headSha, base: target.base } }));
     const mine = covered.find((target) => target.row.thread_id === worker.thread_id) ?? covered.find((target) => target.row.thread_id === repairTarget(gate).threadId)!;
@@ -344,9 +347,12 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const waves = plan.planWavesFor(worker.plan_thread_id);
       // A plan review sees every wave; a single worker's reviewer sees only its chain's waves.
       const chain = worker.plan_wave != null && waves.length && !planReview ? chainOf(waves, worker.plan_wave) : waves.map((_, index) => index + 1);
-      const contractLines = waves.length === 1
-        ? waves[0]!.contracts ? [clip(waves[0]!.contracts, 3_000)] : []
-        : chain.filter((n) => !waves[n - 1]!.absent).flatMap((n) => waves[n - 1]!.contracts ? [`Wave ${n} of ${waves.length}:`, clip(waves[n - 1]!.contracts!, 3_000)] : []);
+      const waveLines = (field: "contracts" | "criteria", max: number) => waves.length === 1
+        ? waves[0]![field] ? [clip(waves[0]![field]!, max)] : []
+        : chain.filter((n) => !waves[n - 1]!.absent).flatMap((n) => waves[n - 1]![field] ? [`Wave ${n} of ${waves.length}:`, clip(waves[n - 1]![field]!, max)] : []);
+      const contractLines = waveLines("contracts", 3_000);
+      const criteriaLines = waveLines("criteria", 2_000);
+      const criteriaMissing = chain.filter((n) => !waves[n - 1]!.absent && !waves[n - 1]!.design && !waves[n - 1]!.criteria);
       const recorded = targets.length > 1 ? null : await host.recordedCommands(workerThreadId);
       const specWaves = chain.filter((n) => !!waves[n - 1]!.spec && !waves[n - 1]!.design && !waves[n - 1]!.specsSkipped);
       const specBaseline = specWaves.some((n) => !!waves[n - 1]!.baseline);
@@ -381,6 +387,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         hasResult: !!row.result, reportPath: row.report_path, head: pinned,
         ...(pinned ? {} : { planBase: deps.plan.planBaseOf?.(row) ?? null }),
         kind: row.kind, lane: laneOf(row), earlier: earlier.get(row.thread_id) ?? [],
+        excerpts: ["Deviations from plan", "Automated Verification"].flatMap((name) => { const text = row.result ? sectionOf(row.result, name)?.trim() : undefined; return text ? [`### ${name} (excerpt)`, clip(text, 1_500)] : []; }),
       });
       // Rule blocks. An implementation wave is neither design nor absent (a legacy test wave); a legacy wave has no `feature` key and keeps the native-design and reshape rules.
       const implementation = chain.filter((n) => !waves[n - 1]!.absent && !waves[n - 1]!.design);
@@ -404,6 +411,8 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         wavePaths: waves.map((wave) => wave.path),
         chain,
         contractLines,
+        criteriaLines,
+        criteriaMissing,
         specWaiverLines: chain.filter((n) => waves[n - 1]!.specsSkipped)
           .map((n) => `Wave ${n} of ${waves.length}: ${waves[n - 1]!.path}: specs skipped by Chief: ${clip(waves[n - 1]!.specsSkipped!, 500)}`),
         specWaves,
@@ -430,8 +439,8 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         ? await writeStorage(workerThreadId, `${folder}/review-context.md`, context, workerThreadId, "The context is inlined into the reviewer prompt instead.", toArtifact, subject)
         : null;
       const { prompt, targets: helperTargets, helperContext, helperSlice } = reviewBrief({ ...briefInput, contextPath });
-      const lenses = previous ? [] : loadLenses();
-      // First review only: one helper prompt file per loaded lens, before the launch; a lens whose write fails is not offered.
+      const lenses = firstReviewer ? loadLenses() : [];
+      // First reviewer launch of the gate only: one helper prompt file per loaded lens, before the launch; a lens whose write fails is not offered.
       // Each file names the set it was written against, so after any failure the survivors are rewritten against the reduced set
       // until one pass writes every lens it names (the set shrinks each round, so this ends); one pass on the healthy path.
       let offered: Lens[] = lenses;

@@ -78,6 +78,8 @@ export interface BriefTarget {
   /** Whether the worker has reported a result. */
   hasResult: boolean;
   reportPath: string | null;
+  /** Short excerpts of its report (Deviations from plan, Automated Verification), each already cut to fit. Optional: older callers omit it. */
+  excerpts?: string[];
   head: PinnedHead | null;
   /** Not pinned only: the target's plan base (stacked or branch-based wave), `skipped` while unresolved; absent = the project default branch. */
   planBase?: { base: string } | { skipped: string } | null;
@@ -106,6 +108,9 @@ export interface ReviewBriefInput {
   chain: number[];
   /** The waves' contract text, already cut to fit. */
   contractLines: string[];
+  /** The same waves' success criteria, already cut to fit, and the chain waves with none stored. Optional: older callers omit them. */
+  criteriaLines?: string[];
+  criteriaMissing?: number[];
   /** Chief's bypassed Spec Writer steps (chief_skip_specs), one line each with the reason, already cut to fit. Optional: older callers omit it. */
   specWaiverLines?: string[];
   /** The chain's spec: true implementation waves Chief did not bypass: a Spec Writer committed docs/ from each one's Spec delta in parallel with its worker. Optional: older callers omit it. */
@@ -150,12 +155,14 @@ function contextSections(input: ReviewBriefInput) {
     ? targets.flatMap((target) => target.hasResult ? [
       `## The report of worker ${target.threadId}`,
       ...(own && target.threadId === worker.threadId ? [worker.reported] : []),
+      ...(target.excerpts ?? []),
       ...(target.reportPath ? [`Full report: ${target.reportPath}`] : []),
       `Full report and last output: ${input.commands.chief("inspect", target.threadId)}`, "",
     ] : [])
     : worker.hasResult ? [
       head ? "## The worker's report file" : "## What the worker reported",
       ...(head ? [] : [worker.reported]),
+      ...(worker.excerpts ?? []),
       ...(worker.reportPath ? [`Full report: ${worker.reportPath}`] : []),
       `Full report and last output: ${input.commands.chief("inspect", worker.threadId)}`,
     ] : [];
@@ -218,7 +225,7 @@ export function reviewContext(input: ReviewBriefInput): string {
 /** The prompt a worker's reviewer starts from, plus the context it names (review-context.md, written before the launch),
  * and the lens helper parts: `targets` (one line per pull request or branch, without fetch/checkout steps) and `helperContext` (the impact slice and guideline files only) and `helperSlice` (whether that holds an impact slice section). Pure. */
 export function reviewBrief(input: ReviewBriefInput): { prompt: string; context: string; targets: string; helperContext: string; helperSlice: boolean } {
-  const { worker, targets, wavePaths, chain, contractLines, previous, specWaiverLines = [], specWaves = [], sideWriters = [], writers = [], specUnplanned = false, specBaseline = false, contextPath = null, docs = true } = input;
+  const { worker, targets, wavePaths, chain, contractLines, criteriaLines = [], criteriaMissing = [], previous, specWaiverLines = [], specWaves = [], sideWriters = [], writers = [], specUnplanned = false, specBaseline = false, contextPath = null, docs = true } = input;
   const specGate = specWaves.length > 0 || specUnplanned;
   const head = worker.head;
   const many = targets.length > 1;
@@ -289,6 +296,10 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
         `Check every item against ${pinnedAll ? "the pinned commit" : "the worktree"}${plural}. An unmet item means request_changes naming it; say which items you confirmed.`,
         "An item you cannot check at the pinned commit is worker-reported: an unresolved `<…>` placeholder you cannot resolve from the reports, a fact about the worker's process (its starting HEAD, its pushes, branches it did not create), or a command that needs another repository's checkout. Confirm it from the worker's report and mark it worker-reported. It is unmet only when the report or the code contradicts it, never only because you cannot check it.",
       ] : []),
+      ...(criteriaLines.length ? [
+        "", "## Success criteria", ...criteriaLines,
+        "Check each Automated Verification item against the recorded commands and the report excerpts: a claimed check with no record is missing evidence. List each Manual Verification item for a human to confirm.",
+      ] : []),
       ...(slices.some((slice) => slice.entries) ? [SLICE_RULE] : []),
       ...(recordedSection.length ? [
         "Recorded commands are recorded by BB, not reported by the worker; a claimed check with no matching command is unverified.",
@@ -325,12 +336,13 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
         "", `Check each finding of the previous review against ${pinnedAll ? "the pinned commit" : "the current worktree"}${plural}: say which were fixed and which remain. Do not re-open points it approved. A nit from the previous review that is still open never makes this round request_changes; list it as a nit again. Weigh every item under the worker's \`## Disputed findings\`. Drop a finding the evidence refutes. Keep it blocking only with a traced failure.`,
       ] : []),
       ...(wavePaths.length ? [
-        "", `Read each plan wave file in review-context.md in full and review the change against it.`,
+        "", `Review the change against the contracts, the success criteria${anyPr ? " and the pull request description" : ""}. The plan wave files in review-context.md are for lookup: open a wave file only when a finding or a scope question needs its text.`,
+        ...(criteriaMissing.length ? [`Waves ${criteriaMissing.join(", ")} have no success criteria above: read only their Success criteria section in their plan file.`] : []),
       ] : []),
       ...(readsReports || wavePaths.length ? [
         [
-          ...(readsReports ? ["Read every worker report review-context.md names, earlier workers included, in full (its Full report path, not the summary): the implementing worker's report holds its lint/build and test evidence, Automated Verification and `## Deviations from plan`. Judge each stated deviation on its merits."] : []),
-          ...(wavePaths.length ? ["A change outside the plan, or a planned step skipped, that the worker did not state is scope drift: a blocking finding."] : []),
+          ...(readsReports ? ["The recorded commands and the report excerpts in review-context.md are the verification evidence and the stated deviations. Open a full report (its Full report path) only when a finding needs it: a claimed check with no recorded command, a deviation you must judge, a Base commit a scope check names, or `## Disputed findings` on a re-review. Judge each stated deviation on its merits."] : []),
+          ...(wavePaths.length ? ["A change outside the plan, or a planned step skipped, that the worker did not state is scope drift: a blocking finding. Before filing it, read that wave's plan file to confirm."] : []),
         ].join(" "),
       ] : []),
       ...(specWaiverLines.length ? [

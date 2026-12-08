@@ -5,7 +5,7 @@ import { prompt } from "../prompts";
  * absent is never persisted: planWavesFor sets it on a legacy test wave (persisted `test: true`, waived or not) no worker was ever
  * delegated on, and the graph helpers then skip that wave.
  * stackOn: a chain head (dependsOn: []) whose chain builds on wave k's changes, which live on another chain: its branch and PR stack on that chain's branch. */
-export type PlanWave = { path: string; contracts?: string; dependsOn?: number[]; stackOn?: number; design?: boolean; spec?: boolean; baseline?: boolean; specsSkipped?: string; feature?: boolean; reshape?: boolean; title?: string; absent?: boolean };
+export type PlanWave = { path: string; contracts?: string; criteria?: string; dependsOn?: number[]; stackOn?: number; design?: boolean; spec?: boolean; baseline?: boolean; specsSkipped?: string; feature?: boolean; reshape?: boolean; title?: string; absent?: boolean };
 
 /** The first heading, else the first non-empty line, of a wave body: what the wave is about, for the tracking issue's schedule. */
 export function waveTitle(body: string): string | undefined {

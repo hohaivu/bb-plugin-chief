@@ -161,7 +161,7 @@ export function createNextAction(ctx: Ctx) {
       case "fix": {
         // A fix decision with a fix run set means that run never reported: it is replaced, not the first target.
         const replaced = gate.fixer_thread_id ?? first;
-        return `The review gate needs a fix: ${verdictRef} has ${decision.codeFindings} blocking code finding${decision.codeFindings > 1 ? "s" : ""}. Delegate the gate's one fix run: chief_delegate (replaces: ${replaced}, kind: worker); its brief carries the verdict and the findings. Its ready run passes the gate; after it, one advisory re-review may run with chief_review (workerThreadId: ${first}).`;
+        return `The review gate needs a fix: ${verdictRef} has ${decision.codeFindings} blocking code finding${decision.codeFindings > 1 ? "s" : ""}. Delegate the gate's one fix run: chief_delegate (replaces: ${replaced}, kind: worker); its brief carries the verdict and the findings. Its ready run passes the gate.`;
       }
       case "docsRepair":
         return `The review gate's code passed, but ${verdictRef} has docs findings: chief_delegate (replaces: ${decision.replaces.thread_id}, kind: spec-writer) with them as its mission, then wait for its ready report.`;
