@@ -164,7 +164,7 @@ export const reportParams = z.object({
   recommendation: z.string().trim().optional().describe(`Required when state is blocked, at most ${REPORT_TEXT_MAX.toLocaleString("en-US")} characters: recommended decision or next action.`),
   fails: failsParam,
   findings: findingsParam,
-  waitingOnUser: z.boolean().optional().describe("Architect only, state active or blocked: true while its questions wait on the user."),
+  waitingOnUser: z.boolean().optional().describe("Architect or planner only, state active or blocked: true while its questions wait on the user."),
   epicReview: z.boolean().optional().describe("Epic Architect only, state active: true when epic.md is complete and needs its one advisor review."),
 });
 
