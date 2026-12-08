@@ -52,16 +52,20 @@ Code paths: `reviewerPrompt` and `reviewBrief` in `src/review/reviewBrief.ts`; `
 
 ### Reviewer prompt
 
-`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the reviewer rules, such as the gate rule, the docs-ownership policy and the read-in-full policy. The reviewer loads no skill. The rules are the text of `src/prompts/review/reviewer-rules.md`, which code fills. The evidence rules and the guideline-file rule come from `src/prompts/review/evidence-rules.md` and `src/prompts/review/guideline-rule.md`. The helper files use the same two fragments, so the text stays in one place. Code picks its conditional parts: `native-design.md` when `feature` is true, with its two reshape fragments when `reshape` is true, and `reviewer-context-file.md` when the brief has a context file. The reviewer and helper template files are required: code reads them at import, and a missing one stops plugin load. The per-run `## This review` part stays in code.
+`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the read-only rule, the evidence and guideline rules, the review checks and the read-in-full policy. The reviewer loads no skill. The rules are the text of `src/prompts/review/reviewer-rules.md`, which code fills. Its gate line and the docs-ownership policy are conditional blocks (see Conditional blocks). The evidence rules and the guideline-file rule come from `src/prompts/review/evidence-rules.md` and `src/prompts/review/guideline-rule.md`. The helper files use the same two fragments, so the text stays in one place. Code picks its conditional parts: `native-design.md` when `feature` is true, with its two reshape fragments when `reshape` is true, and `reviewer-context-file.md` when the brief has a context file. The reviewer and helper template files are required: code reads them at import, and a missing one stops plugin load. The per-run `## This review` part stays in code.
 
-CHANGED: the invariant prefix of `reviewerPrompt` holds the gate rule, the docs-ownership policy (the `Chief-Spec-Writer` trailer) and the read-in-full policy for `review-context.md`. The docs-ownership policy applies only when the brief has a `## Docs ownership` section. The read-in-full policy renders only when the brief names a context file. `reviewBrief` carries only the conditional Spec Writer list and the per-run context path or inline context.
+The gate rule (`src/prompts/review/gate-rule.md`) is a conditional block. `reviewBrief` renders it on every gate review, and `branchReviewBrief` never renders it. Reason: a branch review has no gate and no fix run.
+
+The docs-ownership policy (`src/prompts/review/docs-ownership.md`: the `Chief-Spec-Writer` trailer check, the Adopted docs commits exception and the repair by a Spec Writer) is part of the `## Docs ownership` block. It renders under that block's condition only. Reason: the policy applies only with that block.
+
+The read-in-full policy for `review-context.md` renders only when the brief names a context file. `reviewBrief` carries only the conditional Spec Writer list and the per-run context path or inline context.
 
 - Invariant rules come first. Reason: the prefix caches.
 - The first rule is `REVIEW_ONLY`: the reviewer does not create, modify, delete, commit, or push tracked files. A repair goes back to the worker.
 - The read rule says: review by reading the code. The reviewer never runs builds, linters, typecheckers, or tests. Reason: the worker owns the lint, build, Verify and test evidence.
 - A missing regression test for a bug fix, or for a contract that names a test, is a blocking finding (missing verification evidence). Any other missing test is a nit. The test audit covers the tests in the diff. Reason: the worker writes the tests, so the reviewer checks that they exist where a contract needs them. A finding about prose-wording tests in a doc text goes against the worker.
 - The prompt then lists the evidence rules, the do-not-report list, the guideline-file rule, and the rules for classifying findings. The verdict is `request_changes` only when a blocking finding exists.
-- The native-design check and `## Docs ownership` are conditional blocks. See Conditional blocks.
+- The gate rule, the native-design check and `## Docs ownership` are conditional blocks. See Conditional blocks.
 - Each rule appears once in the prompt. Reason: a repeated rule adds length and can drift.
 - Every per-run line sits under the heading `## This review`: the subject, the line that names the Chief thread for `chief_report`, an optional focus, and the provenance lines.
 - When Chief passes `acceptedGaps`, the prompt adds `## Accepted gaps (Manual Verification)` after the focus line. It holds the text and this rule: the reviewer lists each gap under Manual Verification and never makes a finding of a listed gap alone. Without `acceptedGaps`, the prompt is unchanged.
@@ -101,6 +105,7 @@ CHANGED: the invariant prefix of `reviewerPrompt` holds the gate rule, the docs-
 
 | Block | Renders when | Reason |
 | --- | --- | --- |
+| Gate rule | A gate review (`reviewBrief`). Never for a branch review. | A branch review has no gate and no fix run. |
 | Native-design check | A reviewed implementation wave has `feature` not false. Also for an unplanned worker review, a branch review, and a legacy wave without the `feature` key. | The check judges new behaviour only. |
 | Reshape sentences of the native-design check | A reviewed wave has `reshape` true, or a reviewed implementation wave lacks the `feature` key. Never for an unplanned worker review or a branch review. | Only a reshape wave judges the feature and its reshape together. |
 | `## Docs ownership` | A reviewed target range has a docs/ commit, the net diff touches docs/, a spec gate or a Spec Writer exists, or the docs history is unknown. Never for a branch review. | The rule is per commit, so a net diff cannot show that it does not apply. |
@@ -214,7 +219,7 @@ The Code Simplicity rules say that a smell is a nit unless a listed contract rul
 - Human-read text and output go to UX. Wrong logic behind them goes to Edge Cases or the reviewer.
 - A second copy, a new abstraction or a large file goes to Code Simplicity. A bug in that code goes to Edge Cases or the reviewer.
 - Races, retries, limits and time go to Edge Cases. A race that skips an auth check goes to Security.
-- Contracts, tests, the spec gate, docs ownership and the native-design check go to the reviewer only.
+- Contracts, tests, the spec gate, docs ownership and the native-design check go to the reviewer only. `helper-header.md` states this set for every helper, so no lens file restates it.
 
 Reason: each problem has one owner, so two lenses do not report the same problem.
 
