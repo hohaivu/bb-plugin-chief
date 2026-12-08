@@ -339,12 +339,11 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const waves = plan.planWavesFor(worker.plan_thread_id);
       // A plan review sees every wave; a single worker's reviewer sees only its chain's waves.
       const chain = worker.plan_wave != null && waves.length && !planReview ? chainOf(waves, worker.plan_wave) : waves.map((_, index) => index + 1);
-      const contractLines = waves.length === 1
-        ? waves[0]!.contracts ? [clip(waves[0]!.contracts, 3_000)] : []
-        : chain.filter((n) => !waves[n - 1]!.absent).flatMap((n) => waves[n - 1]!.contracts ? [`Wave ${n} of ${waves.length}:`, clip(waves[n - 1]!.contracts!, 3_000)] : []);
-      const criteriaLines = waves.length === 1
-        ? waves[0]!.criteria ? [clip(waves[0]!.criteria, 2_000)] : []
-        : chain.filter((n) => !waves[n - 1]!.absent).flatMap((n) => waves[n - 1]!.criteria ? [`Wave ${n} of ${waves.length}:`, clip(waves[n - 1]!.criteria!, 2_000)] : []);
+      const waveLines = (field: "contracts" | "criteria", max: number) => waves.length === 1
+        ? waves[0]![field] ? [clip(waves[0]![field]!, max)] : []
+        : chain.filter((n) => !waves[n - 1]!.absent).flatMap((n) => waves[n - 1]![field] ? [`Wave ${n} of ${waves.length}:`, clip(waves[n - 1]![field]!, max)] : []);
+      const contractLines = waveLines("contracts", 3_000);
+      const criteriaLines = waveLines("criteria", 2_000);
       const criteriaMissing = chain.filter((n) => !waves[n - 1]!.absent && !waves[n - 1]!.design && !waves[n - 1]!.criteria);
       const recorded = targets.length > 1 ? null : await host.recordedCommands(workerThreadId);
       const specWaves = chain.filter((n) => !!waves[n - 1]!.spec && !waves[n - 1]!.design && !waves[n - 1]!.specsSkipped);
