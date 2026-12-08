@@ -23,7 +23,7 @@
 - [Spec Writer may repair docs on an unplanned gate](decisions/2026-11-25-spec-writer-docs-repair-exception.md)
 - [Workers write and run their tests, no tester](decisions/2026-11-19-workers-write-tests.md) (amended for block waves by [horizontal block test waiver](decisions/2026-11-24-horizontal-block-test-waiver.md))
 - [One Spec Writer per plan](decisions/2026-11-18-one-spec-writer-per-plan.md)
-- [One advisory re-review after a green fix run](decisions/2026-11-18-advisory-re-review.md)
+- [One advisory re-review after a green fix run](decisions/2026-11-18-advisory-re-review.md) (opt-in since 2026-12-08)
 - [Only a Spec Writer changes docs](decisions/2026-11-10-docs-owned-by-spec-writer.md)
 - [Managed threads keep tool search](decisions/2026-11-11-managed-threads-keep-tool-search.md)
 - [Chief keeps tool search](decisions/2026-11-13-chief-keeps-tool-search.md)
@@ -51,6 +51,7 @@
 - [Remove the task tracker](decisions/2026-12-02-remove-task-tracker.md)
 - [Planning and the Architect are always on](decisions/2026-12-02-planning-and-architect-always-on.md)
 - [Outbound host port](decisions/2026-12-02-outbound-host-port.md)
+- [Reviewer token budget: first-launch helpers, lean brief, opt-in re-review](decisions/2026-12-08-reviewer-token-budget.md)
 
 ## Superseded decisions
 
