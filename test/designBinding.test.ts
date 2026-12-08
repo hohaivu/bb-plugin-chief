@@ -162,8 +162,6 @@ describe("approved design binding", () => {
       ["a design.md that is empty", async ({ state, architect }) => { await writeFile(designFile(state, architect), "  \n"); return { architectThreadId: architect }; }, /missing or empty/],
       ["a design.md that is missing", async ({ state, architect }) => { await writeFile(designFile(state, architect), ""); return { architectThreadId: architect }; }, /missing or empty/],
       ["a design.md over 40,000 characters", async ({ state, architect }) => { await writeFile(designFile(state, architect), "x".repeat(40_001)); return { architectThreadId: architect }; }, /over the 40,000 limit/],
-      ["architectThreadId and undesignedReason together", ({ architect }) => ({ architectThreadId: architect, undesignedReason: "small fix" }), /not both/],
-      ["neither input while research is on", () => ({}), /architectThreadId|undesignedReason/],
     ];
     // Contract (plan-chains.md Approved Design Binding): every refusal happens before any spawn, freshen or row insert. Regression: a refusal that leaves a planner row or thread behind.
     test.each(refusals)("%s is refused before any thread starts", async (_name, arrange, message) => {
@@ -189,12 +187,12 @@ describe("approved design binding", () => {
       expect(plannerSpawns(state)).toHaveLength(0);
     });
 
-    // Contract (plan-chains.md): undesignedReason records the skip as one Context line. Regression: the reason dropped, or a design section added for an undesigned plan.
-    test("an undesigned plan records the reason in the brief and has no design section", async () => {
+    // Contract (plan-chains.md): chief_plan needs only title and mission; a fresh planner researches. Regression: the old required-input refusal, or a design section on a fresh plan.
+    test("a plan with only title and mission starts a researching planner with no design section", async () => {
       const state = await setup();
       const chief = await start(state);
-      await tool(state, "chief_plan", { title: "Sessions", mission: "Plan it", undesignedReason: "small fix" }, chief.threadId);
-      expect(section(lastPlannerPrompt(state), "Context")).toContain("small fix");
+      await tool(state, "chief_plan", { title: "Sessions", mission: "Plan it" }, chief.threadId);
+      expect(lastPlannerPrompt(state)).toContain("## Research");
       expect(lastPlannerPrompt(state)).not.toContain("## Approved design");
     });
   });
@@ -202,20 +200,18 @@ describe("approved design binding", () => {
   describe("bb chief plan", () => {
     const cli = (state: State, chief: string, ...args: string[]) => state.harness.behavior.runCli(["plan", "--title", "Sessions", "--mission", "Plan it", ...args], { threadId: chief, projectId: "proj_1" });
 
-    // Contract (plan-1/2 CLI parity): `bb chief plan` takes --architect-thread and --undesigned-reason with the tool's rules. Regression: a flag the tool has and the CLI lacks.
-    test("accepts --architect-thread and --undesigned-reason as the tool does", async () => {
+    // Contract (plan-1/2 CLI parity): `bb chief plan` takes --architect-thread with the tool's rules, and needs neither it nor any other input. Regression: a flag the tool has and the CLI lacks.
+    test("accepts --architect-thread, or no binding input, as the tool does", async () => {
       const { state, chief, architect } = await approved();
       const bound = await cli(state, chief, "--architect-thread", architect);
       expect(bound.exitCode).toBe(0);
       expect(plannerRows(state).at(-1)!.research_thread_id).toBe(architect);
       expect(lastPlannerPrompt(state)).toContain(snapshotsOf(state, architect).design);
-      expect((await cli(state, chief, "--undesigned-reason", "small fix")).exitCode).toBe(0);
-      expect(section(lastPlannerPrompt(state), "Context")).toContain("small fix");
+      expect((await cli(state, chief)).exitCode).toBe(0);
+      expect(lastPlannerPrompt(state)).toContain("## Research");
     });
 
     test.each([
-      ["both inputs", (r: string) => ["--architect-thread", r, "--undesigned-reason", "x"], /not both/],
-      ["neither input", () => [], /architectThreadId or undesignedReason|architectThreadId/],
       ["--revises with an input", (r: string) => ["--revises", "thr_x", "--architect-thread", r], /inherits/],
     ])("refuses %s before any thread starts", async (_name, args, message) => {
       const { state, chief, architect } = await approved();
@@ -260,18 +256,18 @@ describe("approved design binding", () => {
       expect(script).not.toContain("FACTS-TAIL");
     });
 
-    // Contract (plan-chains.md Pull request body: "A plan without a design keeps the pull request body it had before this change"): the BODY and ISSUE_BODY of an undesigned plan's wave 1 are the bytes 16bbc52 produced
-    // (the literal below was captured from 16bbc52 with the same wave headings and contracts). Regression: a design block, marker or blank line leaking into a design-less body.
-    test("an undesigned plan's forge body is byte-identical to the body 16bbc52 produced", async () => {
+    // Contract (plan-chains.md Pull request body): a self-bound plan's body is the 16bbc52 design-less body plus one `Fact report:` line in the Plan details. Regression: a design block, marker or blank line leaking into a design-less body.
+    test("a self-bound plan's forge body links its fact report and has no design block", async () => {
       const state = await setup({ heavyFiles: true });
       const chief = await start(state);
-      await state.harness.behavior.callAgentTool("chief_plan", { title: "Sessions", mission: "Plan it", undesignedReason: "small fix" }, { threadId: chief.threadId, projectId: "proj_1" });
+      await state.harness.behavior.callAgentTool("chief_plan", { title: "Sessions", mission: "Plan it" }, { threadId: chief.threadId, projectId: "proj_1" });
       const planner = plannerRows(state).at(-1)!.thread_id;
       await report(state, planner, { state: "ready", result: "Waves written.", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: "# Wave 2\n\n## Contracts to verify\n- Wave 2 keeps its invariant", dependsOn: [1] }] });
       await approvePlan(state, chief.threadId, planner);
       const script = await tool(state, "chief_forge_init", { title: "Wave 1 work", planThreadId: planner, wave: 1 }, chief.threadId) as string;
+      const factsPath = join(state.storageRoot, "chief", "proj_1", planner, `facts-approved-r${(state.db.prepare("SELECT research_report_seq AS s FROM managed_threads WHERE thread_id=?").get(planner) as { s: number }).s}.md`);
       // Intake appends the Simplify pass wave 3 to this 2-wave plan; the planner waves keep the design-free shape 16bbc52 produced.
-      const body = `Tracking work for Wave 1 work.\n\n<details><summary>Plan — chain of waves 1, 2, 3 of 3 (planner ${planner})</summary>\n\nWaves written.\n</details>\n\n<details><summary>Wave 1 of 3 — Plan</summary>\n\n### Contracts to verify\n- Totals stay non-negative\n</details>\n\n<details><summary>Wave 2 of 3 — Wave 2</summary>\n\n### Contracts to verify\n- Wave 2 keeps its invariant\n</details>\n\n<details><summary>Wave 3 of 3 — Simplify pass</summary>\n\n### Contracts to verify\n- Totals stay non-negative\n- Wave 2 keeps its invariant\n`;
+      const body = `Tracking work for Wave 1 work.\n\n<details><summary>Plan — chain of waves 1, 2, 3 of 3 (planner ${planner})</summary>\n\nWaves written.\n\nFact report: ${factsPath}\n</details>\n\n<details><summary>Wave 1 of 3 — Plan</summary>\n\n### Contracts to verify\n- Totals stay non-negative\n</details>\n\n<details><summary>Wave 2 of 3 — Wave 2</summary>\n\n### Contracts to verify\n- Wave 2 keeps its invariant\n</details>\n\n<details><summary>Wave 3 of 3 — Simplify pass</summary>\n\n### Contracts to verify\n- Totals stay non-negative\n- Wave 2 keeps its invariant\n`;
       expect(script).toContain(`\nBODY='${body}`);
       expect(script).toMatch(/Wave 3 of 3 — Simplify pass<\/summary>[^']*<\/details>'\n/);
       expect(script).toContain("\nDESIGN_MARKER=''\n");

@@ -29,7 +29,7 @@ describe("chief_architect", () => {
     state.setThreadExecution({ model: "gpt-6-astra" });
     if (role === "chief") return chief.threadId;
     if (role === "worker") return (await delegate(state, chief.threadId)).threadId;
-    if (role === "planner") await state.harness.behavior.runCli(["plan", "--title", "Rework", "--mission", "Propose", "--undesigned-reason", "small fix"], opts);
+    if (role === "planner") await state.harness.behavior.runCli(["plan", "--title", "Rework", "--mission", "Propose"], opts);
     if (role === "reviewer") await state.harness.behavior.callAgentTool("chief_review", { branch: "feature/x" }, opts);
     if (role === "advisor") {
       const planner = await plan(state, chief.threadId, [planWave(1), planWave(2)]);

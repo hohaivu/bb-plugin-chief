@@ -93,8 +93,8 @@ describe("checkout freshness", () => {
       r, state, chief, cfg, calls, hold, ctx,
       inflight: () => inflight,
       research: () => tool("chief_architect", SURVEY(`Question ${q += 1}`)),
-      plan: () => tool("chief_plan", { undesignedReason: "small fix", title: `Plan ${q += 1}`, mission: "Propose how to fix totals" }),
-      cliPlan: (...extra: string[]) => state.harness.behavior.runCli(["plan", "--title", `Plan ${q += 1}`, "--mission", "Propose how to fix totals", ...extra, "--undesigned-reason", "small fix"], ctx),
+      plan: () => tool("chief_plan", { title: `Plan ${q += 1}`, mission: "Propose how to fix totals" }),
+      cliPlan: (...extra: string[]) => state.harness.behavior.runCli(["plan", "--title", `Plan ${q += 1}`, "--mission", "Propose how to fix totals", ...extra], ctx),
       /** Threads spawned by the call under test, excluding Chief itself. */
       spawnedRole: (role: string) => state.spawned.filter((args: any) => args.pluginMetadata?.role === role),
       rows: (role: string) => (state.db.prepare("SELECT thread_id FROM managed_threads WHERE role=? ORDER BY rowid").all(role) as { thread_id: string }[]).map((row) => row.thread_id),
@@ -681,7 +681,7 @@ describe("checkout freshness", () => {
     const sync = (w: World) => w.state.harness.behavior.callAgentTool("chief_sync", {}, w.ctx) as Promise<string>;
     const starts: [string, (w: World) => Promise<string>, string][] = [
       ["chief_architect", (w) => w.state.harness.behavior.callAgentTool("chief_architect", { ...SURVEY("Which files?"), branch: BRANCH }, w.ctx) as Promise<string>, "architect"],
-      ["chief_plan", (w) => w.state.harness.behavior.callAgentTool("chief_plan", { undesignedReason: "small fix", title: "Plan", mission: "Propose how to fix totals", branch: BRANCH }, w.ctx) as Promise<string>, "planner"],
+      ["chief_plan", (w) => w.state.harness.behavior.callAgentTool("chief_plan", { title: "Plan", mission: "Propose how to fix totals", branch: BRANCH }, w.ctx) as Promise<string>, "planner"],
       ["CLI plan", async (w) => (await w.cliPlan("--branch", BRANCH)).stdout!, "planner"],
     ];
 

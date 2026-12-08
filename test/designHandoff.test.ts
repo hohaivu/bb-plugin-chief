@@ -69,7 +69,7 @@ describe("waitingOnUser report", () => {
   ])("%s may not send waitingOnUser: refused, nothing stored", async (_name, make, state_) => {
     const { state, chief } = await newState();
     const id = await make(state, chief);
-    await expect(report(state, id, { state: state_, result: "x", waitingOnUser: true })).rejects.toThrow(/waitingOnUser is only for an Architect's active or blocked report/);
+    await expect(report(state, id, { state: state_, result: "x", waitingOnUser: true })).rejects.toThrow(/waitingOnUser is only for an Architect's or planner's active or blocked report/);
     expect(rowOf(state, id).waiting_on_user).toBe(0);
   });
 
@@ -154,40 +154,26 @@ describe("design architect alerts", () => {
 });
 
 describe("chief_plan design inputs", () => {
-  test("a new plan needs architectThreadId or undesignedReason, and nothing starts without one", async () => {
+  test("a new plan needs only title and mission and gets a Research section, no Approved design", async () => {
     const { state, chief } = await newState();
-    await expect(plan(state, chief, {}))
-      .rejects.toThrow(/chief_plan needs architectThreadId .* or undesignedReason/);
-    expect(spawnedPlanners(state)).toEqual([]);
-  });
-
-  test("undesignedReason lands in the planner brief as a Context line and no Approved design section", async () => {
-    const { state, chief } = await newState();
-    await plan(state, chief, { undesignedReason: "one-line typo fix" });
+    await plan(state, chief, {});
     const prompt = spawnedPlanners(state)[0].prompt as string;
-    expect(section(prompt, "Context")).toContain("one-line typo fix");
+    expect(prompt).toContain("## Research");
     expect(prompt).not.toContain("## Approved design");
   });
 
-  test.each([
-    ["architectThreadId with undesignedReason", { architectThreadId: "thr_x", undesignedReason: "r" }, /not both/],
-    ["revises with architectThreadId", { revises: "thr_x", architectThreadId: "thr_y" }, /inherits its original plan's design/],
-    ["revises with undesignedReason", { revises: "thr_x", undesignedReason: "r" }, /inherits its original plan's design/],
-  ])("%s is refused before anything starts", async (_name, extra, message) => {
+  test("revises with architectThreadId is refused before anything starts", async () => {
     const { state, chief } = await newState();
-    await expect(plan(state, chief, extra)).rejects.toThrow(message);
+    await expect(plan(state, chief, { revises: "thr_x", architectThreadId: "thr_y" })).rejects.toThrow(/inherits its original plan's binding/);
     expect(spawnedPlanners(state)).toEqual([]);
   });
 
-  test("the CLI takes --architect-thread and --undesigned-reason and refuses them together", async () => {
+  test("the CLI takes --architect-thread and binds the plan to it", async () => {
     const { state, chief } = await newState();
     const id = await approvedArchitect(state, chief);
-    const ctx = { threadId: chief, projectId: "proj_1" };
-    const both = await state.harness.behavior.runCli(["plan", "--title", "T", "--mission", "M", "--architect-thread", id, "--undesigned-reason", "r"], ctx);
-    expect(JSON.stringify(both)).toMatch(/not both/);
-    expect(spawnedPlanners(state)).toEqual([]);
-    await state.harness.behavior.runCli(["plan", "--title", "T", "--mission", "M", "--architect-thread", id], ctx);
+    await state.harness.behavior.runCli(["plan", "--title", "T", "--mission", "M", "--architect-thread", id], { threadId: chief, projectId: "proj_1" });
     expect(spawnedPlanners(state)).toHaveLength(1);
+    expect(spawnedPlanners(state)[0].prompt).not.toContain("## Research");
   });
 });
 
@@ -253,7 +239,7 @@ describe("a bound plan's pull request body and revision", () => {
     return planner;
   }
 
-  test("chief_forge_init puts the approved design text, the marker and the fact report path in the body; an undesigned plan has no marker", async () => {
+  test("chief_forge_init puts the approved design text, the marker and the fact report path in the body; a self-bound plan has no marker", async () => {
     const { state, chief } = await newState();
     const id = await approvedArchitect(state, chief);
     const planner = await boundPlanner(state, chief, id);
@@ -265,12 +251,13 @@ describe("a bound plan's pull request body and revision", () => {
     expect(script).toContain(`Fact report: ${join(state.storageRoot, "chief", "proj_1", id, `facts-approved-r${seq}.md`)}`);
     expect(script).toContain("design=%s");
 
-    await plan(state, chief, { undesignedReason: "tiny" });
+    await plan(state, chief, {});
     const plain = (await threadsOf(state, "planner")).at(-1)!.threadId;
     await report(state, plain, { state: "ready", result: "One wave.", plan: [{ body: PLAN_BODY, dependsOn: [] }] });
     const plainScript = await tool(state, "chief_forge_init", { title: "Tiny fix", planThreadId: plain, wave: 1 }, chief) as string;
     expect(plainScript).toContain("DESIGN_MARKER=''");
     expect(plainScript).not.toContain("<details><summary>Design");
+    expect(plainScript).toContain(`Fact report: ${join(state.storageRoot, "chief", "proj_1", plain, `facts-approved-r${rowOf(state, plain).research_report_seq}.md`)}`);
   });
 
   test("a later ready report of the architect does not change the design the plan was bound to", async () => {

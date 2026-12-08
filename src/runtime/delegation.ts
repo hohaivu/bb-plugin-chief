@@ -128,8 +128,8 @@ export function createDelegation(ctx: Ctx) {
   /** A plan's bound snapshots of ready report `seq`: design and facts for an Architect binding; facts only for a planner bound to itself,
    * recreated once from that planner's facts.md when intake's write failed. Never reads design.md. Missing or unreadable refuses. */
   async function approvedDesign(boundId: string, seq: number | null, projectId: string): Promise<{ factsPath: string; designPath?: string; designText?: string }> {
-    if (seq == null) throw new Error(`The plan's binding to ${boundId} has no ready report; nothing was started.`);
-    const missing = (name: string) => async (): Promise<string> => { throw new Error(`The approved snapshot ${name} of ${boundId} is missing; nothing was started.`); };
+    if (seq == null) throw new Error(`The plan's design binding to ${boundId} has no ready report; nothing was started.`);
+    const missing = (name: string) => async (): Promise<string> => { throw new Error(`The approved design snapshot ${name} of architect ${boundId} is missing; nothing was started.`); };
     const factsName = `facts-approved-r${seq}.md`;
     if (store.get(boundId)?.role === "planner") {
       const facts = await snapshot(boundId, projectId, factsName, () => plannerFacts(boundId));
