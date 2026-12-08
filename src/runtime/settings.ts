@@ -276,9 +276,9 @@ export function createSettingsRuntime(ctx: Ctx) {
     }
   }
 
-  /** Draws `count` models by weight (via shuffle-bag) from `role`'s pool on `hostId`, skipping unservable and cooling entries. */
   const poolDraws = new WeakMap<object, { hostId: string; role: PooledRole; stored: ModelSelection }>();
 
+  /** Draws `count` models by weight (via shuffle-bag) from `role`'s pool on `hostId`, skipping unservable and cooling entries. */
   async function pickPoolModels(
     role: PooledRole,
     hostId: string | null,
