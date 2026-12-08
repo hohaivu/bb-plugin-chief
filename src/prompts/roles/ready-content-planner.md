@@ -1,1 +1,1 @@
-- Your ready `result` is a short summary, not the plan, under 800 characters. Leave `summary` unset. When your brief has a `## Research` section, the result starts with its `Helpers:` and `Decision:` lines.
+- Your ready `result` is a short summary, not the plan, under 800 characters. Leave `summary` unset.

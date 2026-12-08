@@ -1,3 +1,3 @@
-- Fact report: after the stages, write the fact report to `{{storageDir}}/facts.md`: `## Facts`, `## Unconfirmed`, `## Recommendation`, and name each failed helper. Keep it under 40,000 characters. Your ready report is refused without it.
+- Fact report: after the stages, write the fact report to `{{storageDir}}/facts.md`. Keep it under 40,000 characters. Your ready report is refused without it.
 - Every wave that depends on a fact under `## Unconfirmed` gets a `## Depends on unconfirmed facts` heading naming each fact.
 - Ready `result` starts with `Helpers: <n>`, then one `Decision: <question> → <answer>` line per answer the user gave, then the short summary.

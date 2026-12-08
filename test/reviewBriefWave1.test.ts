@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type ReviewBriefInput } from "../src/review/reviewBrief";
+import { branchReviewBrief, NO_COMMENTS_RULE, reviewBrief, reviewContext, type BriefTarget, type ReviewBriefInput } from "../src/review/reviewBrief";
 import { checkPlan } from "../src/report/reportIntake";
 import { bbCommands } from "../src/host/bb";
 import { wave } from "./harness";
@@ -221,6 +221,24 @@ describe("branchReviewBrief defaults", () => {
     expect(prompt.split("\n")).toContain(featureOnly.split("\n")[index!]);
     expect(prompt).not.toContain("## Docs ownership");
   });
+  // Contract: the gate rule is rendered for a gate review only.
+  test("the gate review has one prefix line a branch review lacks", () => {
+    const branch = branchReviewBrief({ branch: "feature/x", pullRequestRef: PR1, chiefThreadId: "thr_c", commands: bbCommands }).split("\n");
+    const prefix = (text: string) => text.split("\n").slice(0, text.split("\n").indexOf("## This review"));
+    const gateOnly = prefix(reviewBrief(single({ contextPath: null })).prompt).filter((line) => !branch.includes(line));
+    expect(gateOnly).toHaveLength(1);
+  });
+  // Contract: the docs-ownership policy appears iff `## Docs ownership` does, once, inside it.
+  test("docs-ownership policy only inside its section", () => {
+    const trailer = "trailers:key=Chief-Spec-Writer";
+    const branch = branchReviewBrief({ branch: "feature/x", pullRequestRef: PR1, chiefThreadId: "thr_c", commands: bbCommands });
+    expect(count(branch, trailer)).toBe(0);
+    expect(count(reviewBrief(single({ docs: false })).prompt, trailer)).toBe(0);
+    const lines = reviewBrief(single({ docs: true })).prompt.split("\n");
+    const at = lines.findIndex((line) => line.includes(trailer));
+    expect(count(lines.join("\n"), trailer)).toBe(1);
+    expect(lines.slice(0, at).lastIndexOf("## Docs ownership")).toBeGreaterThan(lines.slice(0, at).findLastIndex((line) => line.startsWith("## ") && line !== "## Docs ownership"));
+  });
 });
 
 describe("review-context.md: one read line or one inline copy", () => {
@@ -352,6 +370,7 @@ describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () 
     const { prompt, context } = reviewBrief(input);
     expect(headerCounts(prompt)).toEqual({ numbers: [2], pullRequests: false, branches: true });
     expect(prompt).not.toMatch(prWording);
+    expect(prompt).not.toContain(NO_COMMENTS_RULE);
     expect(targetLines(prompt)).toHaveLength(2);
     for (const text of ["BRIEF-TEXT", "REPORT-TEXT", "/r/thr_a.md", "/r/thr_b.md"]) expect(context).toContain(text);
     expect(context.indexOf("REPORT-TEXT")).toBeGreaterThan(context.indexOf("## The report of worker thr_a"));
@@ -361,7 +380,7 @@ describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () 
     const { prompt } = reviewBrief(withText(brief([branchOnly("thr_a"), pinned("thr_c", PR2)])));
     expect(headerCounts(prompt)).toEqual({ numbers: [1, 1], pullRequests: true, branches: true });
     expect(prompt).toMatch(/gh pr view/);
-    expect(prompt).toContain("Comments on the pull request");
+    expect(prompt.split("\n")).toContain(NO_COMMENTS_RULE);
     const lines = targetLines(prompt);
     expect(lines.find((l) => l.includes("thr_a"))).not.toMatch(/pull request|https:/);
     expect(lines.find((l) => l.includes("thr_c"))).toContain(PR2);
