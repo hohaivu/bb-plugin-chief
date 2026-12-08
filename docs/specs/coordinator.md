@@ -139,7 +139,7 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 
 - A row in state `complete`, `archived` or `deleted` gets no tools.
 - The base list is `chief_consult`, `chief_spawn`, `chief_forge_init`, `chief_delegate`, `chief_roster`, `chief_inspect`, `chief_continue`, `chief_stop`, `chief_review`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate` and `chief_sync`.
-- The list always adds `chief_plan`, `chief_architect` and `chief_epic`.
+- The list always adds `chief_plan`, `chief_research` and `chief_epic`.
 - A plain Chief also gets `chief_coordinate` and `chief_attach`. A plain Chief has 19 tools. A child Chief has 17. A Coordinator has 3.
 - The skills are `[]`. Reason: the Chief procedure arrives in the instructions.
 - The instructions hold the greeting, then the preload line for `claude-code`, then the Chief rules. The project rules come last. Reason: the SDK cuts instructions at 32,768 characters.
@@ -173,7 +173,7 @@ Each contract has an identifier. Tests and reviews cite it.
 ### COORD-2 Purity
 
 - A Coordinator receives exactly `chief_roster`, `chief_spawn` and `chief_attach`.
-- These tools refuse a Coordinator at execution time: `chief_plan`, `chief_consult`, `chief_delegate`, `chief_forge_init`, `chief_review`, `chief_inspect`, `chief_continue`, `chief_stop`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate`, `chief_sync`, `chief_architect` and `chief_epic`.
+- These tools refuse a Coordinator at execution time: `chief_plan`, `chief_consult`, `chief_delegate`, `chief_forge_init`, `chief_review`, `chief_inspect`, `chief_continue`, `chief_stop`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate`, `chief_sync`, `chief_research` and `chief_epic`.
 - The CLI commands `plan`, `consult`, `delegate` and every managed-Chief command that acts on a target refuse a Coordinator in the same way.
 - The refusal text says that the tool is not available to a Coordinator and names the roles that it does not run. It tells the caller to ask the child Chief that owns the work.
 - `chief_report` keeps its own rejection. `chief_log` still returns "Not part of a plan run." A repeated `chief_coordinate` still returns "Already a Coordinator."
@@ -269,8 +269,8 @@ Each contract has an identifier. Tests and reviews cite it.
 | Row | Tools | Preload names |
 | --- | --- | --- |
 | Coordinator | `chief_roster`, `chief_spawn`, `chief_attach` | 3 |
-| Plain Chief | The base list plus `chief_plan`, `chief_architect`, `chief_epic`, `chief_coordinate` and `chief_attach` | Tool count (19) |
-| Child Chief | The base list plus `chief_plan`, `chief_architect` and `chief_epic` | Tool count (17) |
+| Plain Chief | The base list plus `chief_plan`, `chief_research`, `chief_epic`, `chief_coordinate` and `chief_attach` | Tool count (19) |
+| Child Chief | The base list plus `chief_plan`, `chief_research` and `chief_epic` | Tool count (17) |
 
 Every row gets `skills: []`. The `coordinator` skill no longer exists. The `chief_coordinate` description in `src/tools/coordinate.ts` holds the upgrade steps: pass the goal verbatim, on a refusal tell the owner and do not retry, and on success call `chief_roster` then ask which Chiefs to attach.
 
