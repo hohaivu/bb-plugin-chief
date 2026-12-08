@@ -276,7 +276,9 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       }
       const previous = rereview && settled ? { threadId: settled.thread_id, preview: verdictPreview(settled, host.commands), recommendation: settled.recommendation } : null;
       // The reviewer persists on success, so a retry after a failed launch starts it again.
-      const reviewer = await launchReviewer(gate, worker, focus, acceptedGaps, projectDir, previous).catch((error: unknown) => {
+      // Only the gate's first reviewer launch gets lens helpers; a launch that threw before setGateActor leaves this null.
+      const firstReviewer = !gate.reviewer_thread_id;
+      const reviewer = await launchReviewer(gate, worker, focus, acceptedGaps, projectDir, previous, firstReviewer).catch((error: unknown) => {
         throw new Error(`Review gate ${gateKey} could not start its reviewer: ${String(error)}. Call chief_review again to retry.`);
       });
       return {
@@ -315,7 +317,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
   }
 
   /** Starts the gate's reviewer in a fresh worktree on the repair target's branch, over the pinned heads. Returns its id and title. */
-  async function launchReviewer(gate: ReviewGate, worker: Row, focus: string | undefined, acceptedGaps: string | undefined, projectDir: string | null, previous: ReviewBriefInput["previous"] = null) {
+  async function launchReviewer(gate: ReviewGate, worker: Row, focus: string | undefined, acceptedGaps: string | undefined, projectDir: string | null, previous: ReviewBriefInput["previous"], firstReviewer: boolean) {
     const targets = gate.targets.map((target) => store.get(target.threadId)!);
     const covered: CoveredTarget<Row>[] = gate.targets.map((target) => ({ row: store.get(target.threadId)!, head: { branch: target.branch, sha: target.headSha, base: target.base } }));
     const mine = covered.find((target) => target.row.thread_id === worker.thread_id) ?? covered.find((target) => target.row.thread_id === repairTarget(gate).threadId)!;
@@ -422,8 +424,8 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         ? await writeStorage(workerThreadId, `${folder}/review-context.md`, context, workerThreadId, "The context is inlined into the reviewer prompt instead.", toArtifact, subject)
         : null;
       const { prompt, targets: helperTargets, helperContext, helperSlice } = reviewBrief({ ...briefInput, contextPath });
-      const lenses = previous ? [] : loadLenses();
-      // First review only: one helper prompt file per loaded lens, before the launch; a lens whose write fails is not offered.
+      const lenses = firstReviewer ? loadLenses() : [];
+      // First reviewer launch of the gate only: one helper prompt file per loaded lens, before the launch; a lens whose write fails is not offered.
       // Each file names the set it was written against, so after any failure the survivors are rewritten against the reduced set
       // until one pass writes every lens it names (the set shrinks each round, so this ends); one pass on the healthy path.
       let offered: Lens[] = lenses;
