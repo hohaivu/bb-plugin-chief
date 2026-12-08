@@ -103,7 +103,7 @@ the schedule. Chief never opens or reads a plan file, and delegates wave 1 right
 for user sign-off. It escalates to you only for a genuine product or scope open question the planner
 named. Nothing is implemented until it delegates.
 
-A planner shares Chief's checkout only when the project default is the project checkout (Chief's environment path equals the project source path). Then Chief fast-forwards it first, like an architect's. A planner in its own worktree is left alone, and when that cannot be told (a lookup failed) Chief starts it with a `could not tell whether the planner shares it` warning. Every planner report alert carries the `Read at <sha>` line.
+A planner shares Chief's checkout only when the project default is the project checkout (Chief's environment path equals the project source path). Then Chief fast-forwards it first, like a Researcher's. A planner in its own worktree is left alone, and when that cannot be told (a lookup failed) Chief starts it with a `could not tell whether the planner shares it` warning. Every planner report alert carries the `Read at <sha>` line.
 
 **Plan review.** A plan delegates at once; the plugin never requires a review. When Chief chooses,
 `chief_consult (planThreadId: …)` starts one read-only advisor review of the plan, and
@@ -146,42 +146,48 @@ It is pull-only: it never alerts Chief or changes any thread's state, and no wor
 review of a plan before delegation, when Chief chooses (see **Plan review**). It reads code and runs the read-only commands its brief
 allows, but never changes a tracked file, commits, or pushes. Its advice goes back to Chief.
 
-### Architect
+### Planner research
 
-`chief_architect` is Chief-only. Its call takes `question` (and an optional `branch`) and returns at
-once with the id of a **architect** thread. The architect is a normal managed thread: it works
-read-only, decides whether to answer alone or to spawn up to 6 plain helper threads that share its
-checkout, merges their answers, and reports through `chief_report`. The report arrives as a
-lifecycle alert, so Chief ends its turn instead of polling. A report starts with `Helpers: <n>`
-and has `## Confirmed` and `## Unconfirmed` sections; a failed or stopped helper is named, and the
-result is marked partial.
+A fresh `chief_plan` planner runs its own research first: it spawns up to 6 read-only helper
+threads, asks the user only the open decisions the facts leave (in its own thread, with
+`waitingOnUser`, so no stall alert fires), writes a `facts.md` fact report, and then writes the
+waves. Its ready report binds a write-once snapshot of `facts.md`; `chief_forge_init` links that
+snapshot in the pull request body. There is no user review of the plan. A revision passes
+`revises` and reads the snapshot its original plan was bound to.
 
-A fresh `chief_plan` planner runs its own research first: it asks the user its open questions in its
-own thread, writes a `facts.md` fact report, and its ready report binds a write-once snapshot of it;
-`chief_forge_init` links that snapshot in the pull request body. There is no user review of the plan.
-A revision passes `revises` and reads the snapshot its original plan was bound to.
+**Epics.** `chief_plan (mode: "epic")` starts a planner titled `Epic · …` that writes `epic.md`
+instead of waves. `chief_consult (planThreadId: …)` runs its one advisor round, and
+`chief_epic (planThreadId: …)` creates the issues from the approved epic snapshot.
 
-Planners do not get `chief_architect`; their planner rules tell them how to spawn their
-own read-only helper threads. Reviewers, workers and advisors never get it. The server refuses a
-call from any of them. Chief always has the tool. Its Chief rules say when it uses research and
-what it does after a failed or partial report (it does not rerun).
+### Researcher
 
-The architect thread reuses Chief's own environment and permission mode, so it reads Chief's
-checkout. If that checkout cannot be shared, the call fails with a clear error; it never falls back
-to a fresh worktree. With `branch`, it runs in a fresh worktree on that branch instead. Helpers
-share the architect's environment. They are read-only only because the prompt tells them to be,
-and the limit of 6 is in the prompt only. There is no run, mode, timeout or call cap: a architect
-is supervised like every other managed thread, by the stall alert and `chief_stop` /
-`chief_continue`.
+`chief_research` is Chief-only. Its call takes `question` (and an optional `branch`) and returns at
+once with the id of a **researcher** thread. The Researcher answers only: it never designs and never
+asks the user. It works read-only, decides whether to answer alone or to spawn up to 6 plain helper
+threads that share its checkout, merges their answers, and reports an Answer through
+`chief_report`. The report arrives as a lifecycle alert, so Chief ends its turn instead of polling,
+and relays the answer. A report starts with `Helpers: <n>` and has `## Confirmed` and
+`## Unconfirmed` sections; a failed or stopped helper is named, and the result is marked partial.
 
-The architect's model is the **Architect** row in Settings → Chief models by machine, picked like
-the Worker row. A architect without a pick, or whose pick the machine can no longer serve, runs
-on BB's default model for the project. The **Research helper** row sets a separate (for example cheaper) model for the helper threads and the architect keeps its own pick. With no Research helper pick, the helpers run on exactly what the architect runs on, BB's default included.
+Planners, reviewers, workers and advisors never get `chief_research`; the server refuses a call
+from any of them. Chief always has the tool.
 
-Before the architect starts, Chief fast-forwards its checkout to `origin/<default branch>` (`git fetch` + `git merge --ff-only`). It skips this, appending one `Did not fast-forward…` line to the tool result and still starting the architect, when a architect or planner of this Chief is running, tracked files have uncommitted changes, the branch has local commits, git or a lookup fails or times out, or the checkout is on another host. Every architect report alert says `Read at <sha>` (the commit it read) and, when the default branch has moved since, that the answer may be stale.
+The Researcher reuses Chief's own environment and permission mode, so it reads Chief's checkout.
+If that checkout cannot be shared, the call fails with a clear error; it never falls back to a fresh
+worktree. With `branch`, it runs in a fresh worktree on that branch instead. Helpers share the
+Researcher's environment. They are read-only only because the prompt tells them to be, and the
+limit of 6 is in the prompt only. A Researcher is supervised like every other managed thread, by
+the stall alert and `chief_stop` / `chief_continue`.
 
-**Upgrade note (Architect).** The researcher role is now the Architect: the upgrade renames every
-researcher row and model pick to architect, and `chief_research` is now `chief_architect`.
+The Researcher's model is the **Researcher** row in Settings → Chief models by machine, picked like
+the Worker row. A Researcher without a pick, or whose pick the machine can no longer serve, runs on
+BB's default model for the project. The **Research helper** row sets a separate (for example cheaper) model for the helper threads of Researchers and planners. With no Research helper pick, the helpers run on exactly what their parent runs on, BB's default included.
+
+Before the Researcher starts, Chief fast-forwards its checkout to `origin/<default branch>` (`git fetch` + `git merge --ff-only`). It skips this, appending one `Did not fast-forward…` line to the tool result and still starting the Researcher, when a Researcher or planner of this Chief is running, tracked files have uncommitted changes, the branch has local commits, git or a lookup fails or times out, or the checkout is on another host. Every Researcher report alert says `Read at <sha>` (the commit it read) and, when the default branch has moved since, that the answer may be stale.
+
+**Upgrade note (Architect removed).** The Architect is gone: the upgrade renames every architect
+row and model pick back to researcher, the Architect tool is no longer registered, and `chief_plan`
+no longer takes the Architect's thread id. Design discussion now happens in the planner.
 
 **Upgrade note (older research runs).** Old researcher briefs tell the researcher to call `chief_research` with a mode
 and runId; after the reload those calls are refused, and old workflow runs are not collected. Before
@@ -232,7 +238,7 @@ Chief workers, designers and spec-writers must run every command in the foregrou
 
 Ask a Chief to make itself a Coordinator. It calls the `chief_coordinate` tool, then `chief_attach` to take child Chiefs. There is no slash command. The upgrade is one-way, and only a Chief that owns no open work can take it.
 
-- A Coordinator supervises child Chiefs in any project. It runs no planner, worker, reviewer, advisor or architect, and `chief_plan`, `chief_delegate`, `chief_complete` and the other work tools refuse it.
+- A Coordinator supervises child Chiefs in any project. It runs no planner, worker, reviewer, advisor or Researcher, and `chief_plan`, `chief_delegate`, `chief_complete` and the other work tools refuse it.
 - Attach existing Chiefs the owner names with `chief_attach`. Start new ones with `chief_spawn` and `projectId`. `chief_roster` shows a Children block with each child's state and pending items.
 - It gets an alert each time a child calls `chief_escalate` (a Need you) and once when a child finishes all its work. The owner answers a Need you in the child's own thread or in the Coordinator's thread; the Coordinator relays an answer given there to the child verbatim, marked as the owner's decision.
 - There is one level: a child cannot become a Coordinator, and a Coordinator cannot be attached or handed work.
@@ -245,7 +251,7 @@ bb chief stats [--project proj_...] [--chief thr_...] [--json]   # tasks, repair
 bb chief start [--project proj_...] [--json]
 bb chief create [--project proj_...] [--json]
 bb chief adopt --thread thr_... [--json]
-bb chief plan [--title "Fix checkout totals"] --mission "..." [--context "..."] (--architect-thread thr_... | --undesigned-reason "..." | --revises thr_...) [--json]
+bb chief plan [--title "Fix checkout totals"] --mission "..." [--context "..."] [--revises thr_...] [--branch feature/...] [--mode epic] [--json]
 bb chief consult [--title "Fix checkout totals"] --mission "..." --plan-thread thr_... [--context "..."] [--json]
 bb chief delegate [--title "Fix checkout totals"] --mission "..." --criteria "..." [--branch feature/...] [--issue-url ...] [--pr-url ...] [--unplanned-reason "..."] [--kind worker|designer|spec-writer] [--json]
 bb chief inspect thr_...
