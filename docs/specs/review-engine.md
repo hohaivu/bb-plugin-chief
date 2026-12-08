@@ -52,13 +52,13 @@ Code paths: `reviewerPrompt` and `reviewBrief` in `src/review/reviewBrief.ts`; `
 
 ### Reviewer prompt
 
-`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the read-only rule, the evidence and guideline rules, the review checks and the read-in-full policy. The reviewer loads no skill. The rules are the text of `src/prompts/review/reviewer-rules.md`, which code fills. Its gate line and the docs-ownership policy are conditional blocks (see Conditional blocks). The evidence rules and the guideline-file rule come from `src/prompts/review/evidence-rules.md` and `src/prompts/review/guideline-rule.md`. The helper files use the same two fragments, so the text stays in one place. Code picks its conditional parts: `native-design.md` when `feature` is true, with its two reshape fragments when `reshape` is true, and `reviewer-context-file.md` when the brief has a context file. The reviewer and helper template files are required: code reads them at import, and a missing one stops plugin load. The per-run `## This review` part stays in code.
+`reviewerPrompt` builds one prompt for a worker's reviewer and for a branch reviewer. It holds the read-only rule, the evidence and guideline rules and the review checks. The reviewer loads no skill. The rules are the text of `src/prompts/review/reviewer-rules.md`, which code fills. Its gate line and the docs-ownership policy are conditional blocks (see Conditional blocks). The evidence rules and the guideline-file rule come from `src/prompts/review/evidence-rules.md` and `src/prompts/review/guideline-rule.md`. The helper files use the same two fragments, so the text stays in one place. Code picks its conditional parts: `native-design.md` when `feature` is true, with its two reshape fragments when `reshape` is true, and `reviewer-context-file.md` when the brief has a context file. The reviewer and helper template files are required: code reads them at import, and a missing one stops plugin load. The per-run `## This review` part stays in code.
 
 The gate rule (`src/prompts/review/gate-rule.md`) is a conditional block. `reviewBrief` renders it on every gate review, and `branchReviewBrief` never renders it. Reason: a branch review has no gate and no fix run.
 
 The docs-ownership policy (`src/prompts/review/docs-ownership.md`: the `Chief-Spec-Writer` trailer check, the Adopted docs commits exception and the repair by a Spec Writer) is part of the `## Docs ownership` block. It renders under that block's condition only. Reason: the policy applies only with that block.
 
-The read-in-full policy for `review-context.md` renders only when the brief names a context file. `reviewBrief` carries only the conditional Spec Writer list and the per-run context path or inline context.
+`reviewBrief` supplies the conditional `## Docs ownership` block, placed after the writers line, and the per-run context. With a context file path, it renders the read-in-full instruction at that concrete path: ``Read `<path>` in full before reviewing.`` With no path, it inlines the context under `## review-context.md`.
 
 - Invariant rules come first. Reason: the prefix caches.
 - The first rule is `REVIEW_ONLY`: the reviewer does not create, modify, delete, commit, or push tracked files. A repair goes back to the worker.
@@ -94,7 +94,7 @@ The read-in-full policy for `review-context.md` renders only when the brief name
 - `helperSlice` is true when the `## Impact slice` section exists, including a slice whose entries are all skipped. The helper file then gets the slice rule after its guideline rule.
 - The reviewer prompt adds the slice rule only when a slice has entries. Reason: not stated in the code.
 - The prompt has no `## Context` list.
-- When the context is not empty and its file is written, the brief names the absolute path of `review-context.md`. The read-in-full policy sits in the prefix of `reviewerPrompt`, not in the brief. The prompt has no wait rule.
+- When the context is not empty and its file is written, `reviewBrief` renders the read-in-full instruction at the absolute path of `review-context.md`. The prompt has no wait rule.
 - When the context file is not written, the prompt ends with `## review-context.md` and the context inline.
 - An empty context writes no file, names no path and renders no read-in-full policy.
 - The worker-reported contract rule renders only when the prompt lists contract items.
