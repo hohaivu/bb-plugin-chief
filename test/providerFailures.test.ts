@@ -103,12 +103,9 @@ describe("Chief backend", () => {
       ["chief_consult", { title: "Diagnose", mission: "Explore", planThreadId: planner.threadId }],
       ["chief_review", { branch: "feature/x" }],
     ];
-    const sectionRow = () => state.db.prepare("SELECT value FROM plugin_meta WHERE key='section_id'").get();
+    // The gate runs after the section and rules warm-up (the model draw is last), so only the spawn count shows the refusal.
     for (const [tool, params] of tools) {
-      // The gate runs before ensureSection: a refused call writes no section row.
-      state.db.prepare("DELETE FROM plugin_meta WHERE key='section_id'").run();
       await expect(state.harness.behavior.callAgentTool(tool, params, opts)).rejects.toThrow(/Provider codex model gpt-6-astra hit its usage limit/);
-      expect(sectionRow()).toBeUndefined();
     }
     expect(state.spawned).toHaveLength(spawnedBefore);
     state.db.prepare("UPDATE provider_cooldowns SET until_at=0").run();
