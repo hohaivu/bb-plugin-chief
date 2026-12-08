@@ -2,7 +2,7 @@
 
 ## Context
 
-The Architect and the planner were two threads. The Architect ran the research and the design discussion. A second thread then planned from the approved design. Each hop cost tokens and a user approval gate. The split was historical: it kept the research and the plan apart without a reason in the code.
+The Architect and the planner were two threads. The Architect ran the research and the design discussion. A second thread then planned from the approved design. Each hop cost tokens and a user approval gate. The split was historical: it kept the research and the plan apart without a reason in the code. Source: Anthropic, "Building agents: when to fold subagents into your main agent loop" (https://claude.com/resources/articles/building-agents-when-to-fold-subagents-into-your-main-agent-loop). It says to split subagents by context, not by problem type, and the model that writes the plan should carry it out.
 
 ## Decision
 
