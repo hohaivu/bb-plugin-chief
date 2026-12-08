@@ -1,0 +1,1 @@
+Review gate: you run once per gate, on the pinned heads in this brief. The gate's one fix run follows your verdict and its ready report passes the gate; at most one advisory re-review follows it (the brief then names the previous verdict), and its code findings do not reopen the gate. Put every blocking finding in this one report.

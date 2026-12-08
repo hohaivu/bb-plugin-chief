@@ -221,6 +221,24 @@ describe("branchReviewBrief defaults", () => {
     expect(prompt.split("\n")).toContain(featureOnly.split("\n")[index!]);
     expect(prompt).not.toContain("## Docs ownership");
   });
+  // Contract: the gate rule is rendered for a gate review only.
+  test("the gate review has one prefix line a branch review lacks", () => {
+    const branch = branchReviewBrief({ branch: "feature/x", pullRequestRef: PR1, chiefThreadId: "thr_c", commands: bbCommands }).split("\n");
+    const prefix = (text: string) => text.split("\n").slice(0, text.split("\n").indexOf("## This review"));
+    const gateOnly = prefix(reviewBrief(single({ contextPath: null })).prompt).filter((line) => !branch.includes(line));
+    expect(gateOnly).toHaveLength(1);
+  });
+  // Contract: the docs-ownership policy appears iff `## Docs ownership` does, once, inside it.
+  test("docs-ownership policy only inside its section", () => {
+    const trailer = "trailers:key=Chief-Spec-Writer";
+    const branch = branchReviewBrief({ branch: "feature/x", pullRequestRef: PR1, chiefThreadId: "thr_c", commands: bbCommands });
+    expect(count(branch, trailer)).toBe(0);
+    expect(count(reviewBrief(single({ docs: false })).prompt, trailer)).toBe(0);
+    const lines = reviewBrief(single({ docs: true })).prompt.split("\n");
+    const at = lines.findIndex((line) => line.includes(trailer));
+    expect(count(lines.join("\n"), trailer)).toBe(1);
+    expect(lines.slice(0, at).lastIndexOf("## Docs ownership")).toBeGreaterThan(lines.slice(0, at).findLastIndex((line) => line.startsWith("## ") && line !== "## Docs ownership"));
+  });
 });
 
 describe("review-context.md: one read line or one inline copy", () => {
@@ -341,7 +359,7 @@ describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () 
   });
   // Contract: PR wording (gh/glab, description, comment rule) follows prUrl, never pin status; the named worker's brief and report survive a plan review.
   // Regression: counting pinned groups as pull requests sent an all-branch plan review to gh/glab and dropped the supplied brief and report.
-  const prWording = /gh pr view|glab mr view|pull request description|Comments on the pull request|no pull request/;
+  const prWording = /gh pr view|glab mr view|pull request description|Comments on the pull request|read only the description|no pull request/;
   const withText = (input: ReviewBriefInput) => ({ ...input, contextPath: null, worker: { ...input.worker, brief: "BRIEF-TEXT", reported: "REPORT-TEXT" } });
   test("single target: no PR inspection or comment rule", () => {
     const { prompt } = reviewBrief(withText(brief([branchOnly("thr_a")])));
@@ -361,7 +379,7 @@ describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () 
     const { prompt } = reviewBrief(withText(brief([branchOnly("thr_a"), pinned("thr_c", PR2)])));
     expect(headerCounts(prompt)).toEqual({ numbers: [1, 1], pullRequests: true, branches: true });
     expect(prompt).toMatch(/gh pr view/);
-    expect(prompt).toContain("Comments on the pull request");
+    expect(prompt).toContain("read only the description");
     const lines = targetLines(prompt);
     expect(lines.find((l) => l.includes("thr_a"))).not.toMatch(/pull request|https:/);
     expect(lines.find((l) => l.includes("thr_c"))).toContain(PR2);

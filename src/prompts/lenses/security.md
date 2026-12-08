@@ -14,7 +14,6 @@
 - Races, retries, limits and time: Edge Cases. A race that skips an auth check stays here.
 - Human-read text and output: UX.
 - A second copy, a new abstraction or a large file: Code Simplicity.
-- Contracts, tests, the spec gate, docs ownership and the native-design check: the reviewer only.
 
 ## Do not report
 - A path or command built only from constants or trusted config; test fixtures and temp files inside the task's own folder.
