@@ -11,6 +11,7 @@ const RESHAPE_NIT = prompt("review/native-design-reshape-nit.md");
 const RESHAPE_JUDGE = prompt("review/native-design-reshape-judge.md");
 const CONTEXT_FILE = prompt("review/reviewer-context-file.md");
 const GATE_RULE = prompt("review/gate-rule.md");
+const DOCS_OWNERSHIP = prompt("review/docs-ownership.md");
 /** Shared with the lens helper files (src/review/lenses.ts): one source for each rule. */
 export const EVIDENCE_RULES = prompt("review/evidence-rules.md");
 export const GUIDELINE_RULE = prompt("review/guideline-rule.md");
@@ -361,7 +362,6 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
 }
 
 const NO_COMMENTS_RULE = "Of the pull request, read only the description: it is the brief.";
-const DOCS_OWNERSHIP = prompt("review/docs-ownership.md");
 
 /** The prompt of a branch or pull-request reviewer no managed worker owns. Pure. */
 export function branchReviewBrief(input: { branch: string; pullRequestRef: string | null; focus?: string; acceptedGaps?: string; chiefThreadId: string; commands: HostCommands }): string {
