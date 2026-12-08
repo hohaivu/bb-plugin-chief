@@ -56,9 +56,9 @@ export function createCheckout(ctx: Ctx) {
     }
   }
 
-  /** Fast-forwards Chief's checkout before an architect, or a planner that shares it, starts, or when Chief asks (chief_sync). Returns the old and new commit, a warning line when it did not, or null when a planner has a separate checkout. Never throws.
+  /** Fast-forwards Chief's checkout before a researcher, or a planner that shares it, starts, or when Chief asks (chief_sync). Returns the old and new commit, a warning line when it did not, or null when a planner has a separate checkout. Never throws.
    * Nothing that reaches git is raced: every git call is awaited to exit, so when this returns no git it started is running or can start. */
-  async function syncChiefCheckout(chief: ManagedRow, reader: "architect" | "planner" | "chief"): Promise<{ from: string; to: string } | { warning: string } | null> {
+  async function syncChiefCheckout(chief: ManagedRow, reader: "researcher" | "planner" | "chief"): Promise<{ from: string; to: string } | { warning: string } | null> {
     const warn = (reason: string, branch?: string) => ({ warning: `Did not fast-forward your checkout to origin/${branch ?? "the default branch"}: ${reason}. ${reader === "chief" ? "You read" : `The ${reader} reads`} it as it is.` });
     try {
       const deadline = Date.now() + FRESHEN_MS;
@@ -74,7 +74,7 @@ export function createCheckout(ctx: Ctx) {
       if ("skipped" in co) return warn(co.skipped);
       const candidates = store.all().filter((row) => row.chief_thread_id === chief.thread_id && !terminal(row.state)
         // A row with a recorded branch runs in its own managed worktree, never in Chief's checkout.
-        && ((row.role === "architect" && !row.branch) || (row.role === "planner" && !row.branch && sharing !== "no")));
+        && ((row.role === "researcher" && !row.branch) || (row.role === "planner" && !row.branch && sharing !== "no")));
       // A live read that fails or times out counts as running.
       const running = (await Promise.all(candidates.map(async (row) => {
         const live = await read(() => ctx.host.threads.get(row.thread_id)).catch(() => null);
@@ -88,8 +88,8 @@ export function createCheckout(ctx: Ctx) {
     }
   }
 
-  /** The architect and planner callers want only the warning line. */
-  async function freshenChiefCheckout(chief: ManagedRow, reader: "architect" | "planner"): Promise<string | null> {
+  /** The researcher and planner callers want only the warning line. */
+  async function freshenChiefCheckout(chief: ManagedRow, reader: "researcher" | "planner"): Promise<string | null> {
     const result = await syncChiefCheckout(chief, reader);
     return result && "warning" in result ? result.warning : null;
   }

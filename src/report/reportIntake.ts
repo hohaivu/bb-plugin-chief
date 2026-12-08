@@ -35,7 +35,7 @@ export interface ReportIntakeAdapters {
   enqueueBlockedComment(row: ManagedRow, seq: number, blocker: string | undefined, recommendation: string | undefined): void;
   /** In-batch plan log append (server.ts appendPlanLog). */
   appendPlanLog(row: ManagedRow, entries: (FailEntry & { kind: "FAIL" })[]): void;
-  /** The alert's Next line for the row as committed: nextAction(row, true) ?? waveWaitLine(row) ?? the architect line ?? the inspect line, word for word as today. */
+  /** The alert's Next line for the row as committed: nextAction(row, true) ?? waveWaitLine(row) ?? the researcher line ?? the inspect line, word for word as today. */
   actionLine(row: ManagedRow): string;
   recordedCommands(threadId: string): Promise<RecordedCommand[] | null>;
   reportStamp(threadId: string): Promise<string | null>;
@@ -93,7 +93,7 @@ export function hasSpecBaseline(body: string): boolean {
 }
 
 /** Every reason a report cannot be saved, one line per failing field: the field, its actual size or value, the limit, and the fix. */
-export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & { architect_mode?: string | null }, params: ReportParams, plan: string | unknown[] | undefined): string[] {
+export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & { plan_mode?: string | null }, params: ReportParams, plan: string | unknown[] | undefined): string[] {
   const errors: string[] = [];
   const num = (n: number) => n.toLocaleString("en-US");
   const ready = params.state === "ready";
@@ -123,8 +123,8 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & {
   onlyWhenReady("regression", params.regression);
   onlyWhenReady("plan", params.plan);
   onlyWhenReady("findings", params.findings);
-  if (params.waitingOnUser !== undefined && !((row.role === "architect" || row.role === "planner") && (params.state === "active" || params.state === "blocked"))) {
-    errors.push(`waitingOnUser is only for an Architect's or planner's active or blocked report (role ${row.role}, state "${params.state}"); remove it.`);
+  if (params.waitingOnUser !== undefined && !(row.role === "planner" && (params.state === "active" || params.state === "blocked"))) {
+    errors.push(`waitingOnUser is only for a planner's active or blocked report (role ${row.role}, state "${params.state}"); remove it.`);
   }
   if (params.epicReview !== undefined && !(isEpicPlan(row) && params.state === "active")) {
     errors.push(`epicReview is only for an epic planner's active report (role ${row.role}, state "${params.state}"); remove it.`);
@@ -335,7 +335,7 @@ export type ReportAlertInput = {
   preview: boolean;
   /** The id of the proposed lesson this report stored, else null. */
   lessonId: number | null;
-  /** `Read at <sha>…` for an architect or planner report, else null. */
+  /** `Read at <sha>…` for a researcher or planner report, else null. */
   stamp: string | null;
 };
 
@@ -472,7 +472,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
   async function report(threadId: string, params: ReportParams, callerProjectId: string) {
     const found = await lookupRow(threadId, callerProjectId);
     // A row recovered from spawn metadata is only a candidate until the report validates: a rejection writes nothing.
-    const candidate = found.row ?? (found.pending && { role: found.pending.role, plan_thread_id: null, architect_mode: found.pending.architectMode ?? null });
+    const candidate = found.row ?? (found.pending && { role: found.pending.role, plan_thread_id: null, plan_mode: found.pending.planMode ?? null });
     if (!candidate || candidate.role === "chief") throw new Error("chief_report is available only in managed worker, planner, reviewer, and advisor threads.");
     if (found.row && ["complete", "archived", "deleted"].includes(found.row.state)) {
       throw new Error(`Managed thread ${threadId} is ${found.row.state} and can no longer report.`);
@@ -517,7 +517,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const planInput: string | WaveInput[] | undefined = waveList ?? (plan as string | undefined);
     const verdict = params.state === "ready" ? params.verdict ?? null : null;
     const plannerReady = row.role === "planner" && params.state === "ready";
-    // A fresh planner (no Architect binding, no revision) binds its plan to its own write-once fact report.
+    // A fresh planner (not a revision) binds its plan to its own write-once fact report.
     const selfBind = plannerReady && !!planInput && (row.research_thread_id === null || row.research_thread_id === threadId) && row.replaces_thread_id === null;
     let facts: string | null = null;
     if (selfBind) {
@@ -666,7 +666,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const preview = reviewerVerdict && !!verdictPath && !!params.result;
     const waveLines = plannerReady && planWaves ? planWaves.map((wave, index) => `Wave ${index + 1} of ${planWaves.length}: ${wave.path}`) : [];
     // Optional enrichment: the state, seq and pending alert are already committed above.
-    const stamp = row.role === "architect" || row.role === "planner" ? await reportStamp(threadId) : null;
+    const stamp = row.role === "researcher" || row.role === "planner" ? await reportStamp(threadId) : null;
     const layout = reportAlert({ commands: adapters.commands, role: row.role, title: row.title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp, lessonId });
     // Long-or-clipped is decided from this first pass; the pass that follows only adds the pointer.
     const first = layout(null);

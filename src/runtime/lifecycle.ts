@@ -55,7 +55,7 @@ export function createLifecycle(ctx: Ctx) {
     readEpic: (threadId) => ctx.readStorageFile(threadId, "epic.md"),
     readFacts: (threadId) => ctx.plannerFacts(threadId), snapshot: (...a) => ctx.snapshot(...a),
     actionLine: (current) => ctx.nextAction(current, true) ?? ctx.waveWaitLine(current)
-      ?? (current.role === "architect" ? "Research is advisory: use its findings, check anything doubtful against the code, and note any failures or partial answers it reports. Nothing to review or complete." : null)
+      ?? (current.role === "researcher" ? "Research is advisory: use its findings, check anything doubtful against the code, and note any failures or partial answers it reports. Nothing to review or complete." : null)
       ?? "Inspect live evidence with chief_inspect and choose: continue, review, complete, or escalate to the user.",
     warn: (message) => bb.log.warn(message),
     event: ctx.observe.event,
@@ -215,7 +215,7 @@ export function createLifecycle(ctx: Ctx) {
       ...(!usageLimit ? [] : resetAt !== null
         ? [`Usage limit resets at ${new Date(resetAt).toISOString()} (about ${minutes} min from now).`]
         : ["The error does not say when the usage limit resets."]),
-      ...(cooling ? [`New chief_delegate/chief_review/chief_plan/chief_consult/chief_architect work on ${cooling.providerId}/${cooling.model} is refused until ${new Date(cooling.until).toISOString()}; other models on ${cooling.providerId} stay usable.`] : []),
+      ...(cooling ? [`New chief_delegate/chief_review/chief_plan/chief_consult/chief_research work on ${cooling.providerId}/${cooling.model} is refused until ${new Date(cooling.until).toISOString()}; other models on ${cooling.providerId} stay usable.`] : []),
       hasAlternateReviewer
         ? `Other models in the Reviewer pool are still available: call chief_review again to start a fresh reviewer on another model from the pool, or retry this same thread after the reset with: ${ctx.host.commands.retry(row.thread_id, backoff, "usage limit reset")}`
         : `Do not spawn a replacement: a fresh thread on the same provider and model hits the same error. Retry this same thread with: ${ctx.host.commands.retry(row.thread_id, backoff, usageLimit ? "usage limit reset" : "transient provider error")}`,
@@ -258,7 +258,7 @@ export function registerLifecycle(ctx: Ctx) {
       for (const row of store.all()) {
         if (stopped()) return;
         if (row.role === "chief" || row.state !== "active" || row.active_since === null) continue;
-        // An Architect or planner waiting on the user has no timeout.
+        // A planner waiting on the user has no timeout.
         if (row.waiting_on_user === 1) continue;
         const elapsed = now - row.active_since;
         if (elapsed < threshold) continue;

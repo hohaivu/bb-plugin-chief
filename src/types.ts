@@ -51,7 +51,7 @@ export const modelConfigurationSchema = z.object({
       "spec-writer": modelSelectionSchema.nullable(),
       reviewer: modelSelectionSchema.nullable(),
       advisor: modelSelectionSchema.nullable(),
-      architect: modelSelectionSchema.nullable(),
+      researcher: modelSelectionSchema.nullable(),
       "research-helper": modelSelectionSchema.nullable(),
     }),
     /** Roles whose stored pick this machine can no longer serve, so spawns use BB's default. */
@@ -164,7 +164,7 @@ export const reportParams = z.object({
   recommendation: z.string().trim().optional().describe(`Required when state is blocked, at most ${REPORT_TEXT_MAX.toLocaleString("en-US")} characters: recommended decision or next action.`),
   fails: failsParam,
   findings: findingsParam,
-  waitingOnUser: z.boolean().optional().describe("Architect or planner only, state active or blocked: true while its questions wait on the user."),
+  waitingOnUser: z.boolean().optional().describe("Planner only, state active or blocked: true while its questions wait on the user."),
   epicReview: z.boolean().optional().describe("Epic planner only, state active: true when epic.md is complete and needs its one advisor review."),
 });
 
@@ -257,12 +257,12 @@ export interface ManagedRow {
   /** Worker row only: 1/0 for planning on/off at delegation; null for rows from before the column. */
   planner_on: number | null;
   research_thread_id: string | null;
-  /** Planner row: the bound architect ready report's report_seq. */
+  /** Planner row: the report_seq of the ready report its facts snapshot binds. */
   research_report_seq: number | null;
-  architect_mode: string | null;
+  plan_mode: string | null;
   /** legacy column: never written or read. */
   evidence_only: number | null;
-  /** Architect: 1 while its design questions wait on the user. */
+  /** Planner: 1 while its questions wait on the user. */
   waiting_on_user: number;
   /** Worker or reviewer row: JSON FailEntry[] (oldest first, at most 12) its reports ruled out, or null. */
   fails: string | null;

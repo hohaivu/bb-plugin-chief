@@ -78,4 +78,4 @@ export function parseEpic(text: string): Epic | { errors: string[] } {
 }
 
 /** A planner in epic mode: its result is an epic.md that becomes issues through chief_epic, never a plan. */
-export const isEpicPlan = (row: { role: string; architect_mode?: string | null } | undefined) => row?.role === "planner" && row.architect_mode === "epic";
+export const isEpicPlan = (row: { role: string; plan_mode?: string | null } | undefined) => row?.role === "planner" && row.plan_mode === "epic";

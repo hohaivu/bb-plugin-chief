@@ -1,4 +1,4 @@
-import { modelSelectionSchema } from "../architect/architect";
+import { modelSelectionSchema } from "../research/researcher";
 import { deduplicateSelections, drawFromShuffleBag, formatModelSelection, isPooledRole, selectionKey, type PooledRole } from "../core/modelPool";
 import { MODEL_FALLBACK, type ModelRole } from "../core/roles";
 import { type ManagedRow, type ModelSelection } from "../types";

@@ -240,7 +240,7 @@ export interface Ctx {
   lastProviderError: ReturnType<typeof createInspect>["lastProviderError"];
   noteCooldown: ReturnType<typeof createInspect>["noteCooldown"];
   recordedCommands: ReturnType<typeof createInspect>["recordedCommands"];
-  architect: ReturnType<typeof createResearchWiring>["architect"];
+  research: ReturnType<typeof createResearchWiring>["research"];
   registerChiefTool: ReturnType<typeof createToolRegistry>["registerChiefTool"];
   touchCallerChief: ReturnType<typeof createToolRegistry>["touchCallerChief"];
 }

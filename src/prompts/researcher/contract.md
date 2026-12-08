@@ -1,0 +1,1 @@
+- Answer: report with chief_report state ready: `result` is the full report within {{maxResultLength}} characters, `summary` at most 800 characters, and the first line of result says `Helpers: <n>`, then the answer, the fact report and your recommendation. The answer goes to Chief only.

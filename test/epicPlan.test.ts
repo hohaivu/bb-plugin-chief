@@ -67,7 +67,7 @@ describe("epic planner", () => {
     return run;
   }
 
-  // Contract: chief_plan mode epic starts a planner with the Research section and the epic rules, no wave contract, an Epic title and architect_mode epic.
+  // Contract: chief_plan mode epic starts a planner with the Research section and the epic rules, no wave contract, an Epic title and plan_mode epic.
   test("the epic brief carries research and the epic rules, no wave contract, and the Epic title", async () => {
     const { state, planner } = await epicPlanner();
     const rules = await readFile(join(__dirname, "../src/prompts/epic-rules.md"), "utf8");
@@ -77,13 +77,12 @@ describe("epic planner", () => {
     expect(spawn.prompt).not.toContain("## Working contract");
     expect(String(spawn.title)).toMatch(/^Epic · /);
     expect(rowOf(state, planner).role).toBe("planner");
-    expect(rowOf(state, planner).architect_mode).toBe("epic");
+    expect(rowOf(state, planner).plan_mode).toBe("epic");
   });
 
-  test("mode epic with revises or architectThreadId is refused", async () => {
+  test("mode epic with revises is refused", async () => {
     const { state, chief, planner } = await epicPlanner();
     await refusal(tool(state, "chief_plan", { mission: "m", mode: "epic", revises: planner }, chief));
-    await refusal(tool(state, "chief_plan", { mission: "m", mode: "epic", architectThreadId: planner }, chief));
   });
 
   // Contract: a blocked epic waiting report points Chief at epic.md, the file its fallback round is written to.

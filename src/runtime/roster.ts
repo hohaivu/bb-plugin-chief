@@ -41,7 +41,7 @@ export function createRoster(ctx: Ctx) {
     if (row.role === "advisor" && row.plan_thread_id) {
       return `Once it is idle, start a fresh chief_consult (planThreadId: ${row.plan_thread_id}), or delegate the plan without it.`;
     }
-    if (row.role === "architect") return "Once it is idle, decide without it or start a fresh chief_architect with a narrower question.";
+    if (row.role === "researcher") return "Once it is idle, decide without it or start a fresh chief_research with a narrower question.";
     return "Once it is idle, decide without it or start a fresh chief_consult with a narrower question.";
   }
 

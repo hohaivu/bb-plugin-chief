@@ -42,7 +42,7 @@ import { registerEscalateTool } from "./src/tools/escalate";
 import { registerSyncTool } from "./src/tools/sync";
 import { registerReportTool } from "./src/tools/report";
 import { registerLogTool } from "./src/tools/log";
-import { registerArchitectTool } from "./src/tools/architect";
+import { registerResearchTool } from "./src/tools/research";
 import { registerHost } from "./src/runtime/host";
 import { registerCli } from "./src/runtime/cli";
 import type { FailEntry, ManagedRow, ManagedThread, ModelConfiguration, ModelPoolEntry, ModelSelection, ReportFinding, ReportParams } from "./src/types";
@@ -96,7 +96,7 @@ export default async function plugin(bb: BbPluginApi) {
   registerSyncTool(ctx);
   registerReportTool(ctx);
   registerLogTool(ctx);
-  registerArchitectTool(ctx);
+  registerResearchTool(ctx);
   registerEpicTool(ctx);
   ctx.bb.background.schedule("daily-report", "0 8 * * *", async () => { await runDailyReport(ctx); });
   // BB starts services only after the previous generation is disposed, so the replay sees its late rows and its finalizer cannot delete them.

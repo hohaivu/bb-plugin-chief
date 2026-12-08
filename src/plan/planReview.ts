@@ -12,7 +12,7 @@ interface ReviewRow {
   replaces_thread_id: string | null;
   last_report_state: string | null;
   advised_at: number | null;
-  architect_mode?: string | null;
+  plan_mode?: string | null;
 }
 
 /** One module owns how a plan chain reads from the rows: the advisors, the revisions, the typed status the callers switch on, and the one owner of

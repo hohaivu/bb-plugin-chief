@@ -224,7 +224,7 @@ describe("Coordinator", () => {
       ["chief_skip_specs", { planThreadId: "thr_x", wave: 1, reason: "r" }],
       ["chief_escalate", { request: "help" }],
       ["chief_sync", {}],
-      ["chief_architect", { question: "q" }],
+      ["chief_research", { question: "q" }],
     ];
 
     test("a Coordinator is configured with exactly chief_roster, chief_spawn and chief_attach, and no skills", async () => {
@@ -1024,7 +1024,7 @@ describe("Coordinator", () => {
       for (const config of [linked, plain]) {
         const names = config.tools.map((tool) => tool.name);
         expect(names).toContain("chief_plan");
-        expect(names).toContain("chief_architect");
+        expect(names).toContain("chief_research");
         expect(config.instructions).toContain(name);
       }
       expect(linked.instructions).toContain(coord);

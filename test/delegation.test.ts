@@ -82,7 +82,7 @@ describe("Chief backend", () => {
         advisor: null,
         designer: null,
         "spec-writer": null,
-        architect: null,
+        researcher: null,
         "research-helper": null,
       },
       unusable: [],

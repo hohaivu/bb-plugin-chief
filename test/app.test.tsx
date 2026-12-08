@@ -196,7 +196,7 @@ describe("SDK header actions", () => {
     const cases = [
       ["chief", "Chief supervisor"], ["planner", "Chief Planner"], ["worker", "Chief Worker"],
       ["designer", "Chief Designer"], ["spec-writer", "Chief Spec Writer"],
-      ["reviewer", "Chief Reviewer"], ["advisor", "Chief Advisor"], ["architect", "Chief Architect"],
+      ["reviewer", "Chief Reviewer"], ["advisor", "Chief Advisor"], ["researcher", "Chief Researcher"],
       [null, null],
     ] as const;
     const threads = cases.map(([role]) => ({ id: role ?? "unmanaged", projectId: "proj_1" }));
@@ -252,7 +252,7 @@ test("picks a scanned model per role and clears back to the BB default", async (
         worker: null,
         reviewer: null,
         advisor: null,
-        architect: null,
+        researcher: null,
         "research-helper": null,
       },
       unusable: [],
@@ -298,7 +298,7 @@ test("the Spec Writer row follows Designer, inherits the Worker model, and clear
     hosts: [{
       hostId: "host_1", hostName: "Local", connected: true, error: null,
       fallback: { providerId: "codex", model: "gpt-6-mini", reasoningLevel: "medium" as const },
-      selections: { chief: null, planner: null, worker: null, designer: null, "spec-writer": pick, reviewer: null, advisor: null, architect: null, "research-helper": null },
+      selections: { chief: null, planner: null, worker: null, designer: null, "spec-writer": pick, reviewer: null, advisor: null, researcher: null, "research-helper": null },
       unusable: [],
     }],
   };
@@ -334,7 +334,7 @@ test("a picker re-reporting a service tier saves no role model", async () => {
     hosts: [{
       hostId: "host_1", hostName: "Local", connected: true, error: null,
       fallback: { providerId: "codex", model: "gpt-6-astra", reasoningLevel: "medium" as const },
-      selections: { chief: null, planner: null, worker: null, designer: null, "spec-writer": null, reviewer: null, advisor: null, architect: null, "research-helper": null },
+      selections: { chief: null, planner: null, worker: null, designer: null, "spec-writer": null, reviewer: null, advisor: null, researcher: null, "research-helper": null },
       unusable: [],
     }],
   };
@@ -348,18 +348,18 @@ test("a picker re-reporting a service tier saves no role model", async () => {
   expect(rendered.getAllByText("Not set · BB picks the model")).toHaveLength(6);
 });
 
-// Contract (Settings > Models, Architect row): Chief models by machine has a Architect row after Advisor that behaves like
+// Contract (Settings > Models, Researcher row): Chief models by machine has a Researcher row after Advisor that behaves like
 // the Worker row: an unset pick says BB picks the model, a stored pick offers "Use BB default", and clearing saves role
-// "architect" with a null selection. Regression: a wrong role string clears another role's pick; inheriting the Worker model
+// "researcher" with a null selection. Regression: a wrong role string clears another role's pick; inheriting the Worker model
 // shows the wrong text and button.
-test("the Architect row follows Advisor, uses the BB default, and clears its own pick", async () => {
+test("the Researcher row follows Advisor, uses the BB default, and clears its own pick", async () => {
   const section = app.settingsSections.find((candidate) => candidate.id === "models")!;
   const pick = { providerId: "codex", model: "gpt-6-astra", reasoningLevel: "high" as const };
   const configuration = {
     hosts: [{
       hostId: "host_1", hostName: "Local", connected: true, error: null,
       fallback: { providerId: "codex", model: "gpt-6-mini", reasoningLevel: "medium" as const },
-      selections: { chief: null, planner: null, worker: null, designer: null, "spec-writer": null, reviewer: null, advisor: null, architect: pick, "research-helper": null },
+      selections: { chief: null, planner: null, worker: null, designer: null, "spec-writer": null, reviewer: null, advisor: null, researcher: pick, "research-helper": null },
       unusable: [],
     }],
   };
@@ -370,18 +370,18 @@ test("the Architect row follows Advisor, uses the BB default, and clears its own
   await vi.waitFor(() => expect(rendered.getByText("Local")).toBeTruthy());
 
   const advisor = rendered.getByText("Advisor", { selector: "div" }).closest("div.mt-3") as HTMLElement;
-  const row = rendered.getByText("Architect", { selector: "div" }).closest("div.mt-3") as HTMLElement;
+  const row = rendered.getByText("Researcher", { selector: "div" }).closest("div.mt-3") as HTMLElement;
   expect(advisor.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const architect = within(row);
-  expect(architect.queryByText(/^Not set/)).toBeNull();
-  expect(architect.queryByRole("button", { name: "Use Worker model" })).toBeNull();
+  const researcher = within(row);
+  expect(researcher.queryByText(/^Not set/)).toBeNull();
+  expect(researcher.queryByRole("button", { name: "Use Worker model" })).toBeNull();
 
-  fireEvent.click(architect.getByRole("button", { name: "Use BB default" }));
+  fireEvent.click(researcher.getByRole("button", { name: "Use BB default" }));
   await vi.waitFor(() =>
-    expect(rendered.rpcCalls).toContainEqual({ method: "setRoleModel", input: { hostId: "host_1", role: "architect", selection: null } }),
+    expect(rendered.rpcCalls).toContainEqual({ method: "setRoleModel", input: { hostId: "host_1", role: "researcher", selection: null } }),
   );
   expect(rendered.rpcCalls.filter((call) => call.method === "setRoleModel")).toHaveLength(1);
-  await vi.waitFor(() => expect(architect.getByText("Not set · BB picks the model")).toBeTruthy());
+  await vi.waitFor(() => expect(researcher.getByText("Not set · BB picks the model")).toBeTruthy());
 });
 
 test("registers no thread panel action: the Chief to-do panel is removed", () => {
@@ -389,8 +389,8 @@ test("registers no thread panel action: the Chief to-do panel is removed", () =>
   expect(app.threadPanelActions.map((action) => action.id)).not.toContain("pending");
 });
 
-// Contract (Settings): the Architect on/off switch is a plugin setting beside the other Chief switches; the app registers
-// only the Chief models section (no "Chief architect" section, no Refresh button).
+// Contract (Settings): the Researcher on/off switch is a plugin setting beside the other Chief switches; the app registers
+// only the Chief models section (no "Chief researcher" section, no Refresh button).
 test("registers only the Chief models settings section", () => {
   expect(app.settingsSections.map((section) => section.id)).toEqual(["models"]);
 });
@@ -404,7 +404,7 @@ describe("Reviewer model pool UI", () => {
     fallback: { providerId: "codex", model: "gpt-6-astra", reasoningLevel: "medium" as const },
     selections: {
       chief: null, planner: null, worker: null, designer: null, "spec-writer": null,
-      reviewer: null, advisor: null, architect: null, "research-helper": null,
+      reviewer: null, advisor: null, researcher: null, "research-helper": null,
     },
     unusable: [],
     reviewerPool: [],

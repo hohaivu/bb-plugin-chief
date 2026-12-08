@@ -81,7 +81,7 @@ export function cleanupEligible(index: CleanupIndex, targets: (reviewerId: strin
         && workers.every((worker) => qualifies(worker.thread_id));
       return planned || (successors.get(row.thread_id) ?? []).some((other) => other.role === "planner" && same(other) && qualifies(other.thread_id));
     }
-    return false; // chief, architect
+    return false; // chief, researcher
   };
   return new Set(rows.filter((row) => qualifies(row.thread_id)).map((row) => row.thread_id));
 }

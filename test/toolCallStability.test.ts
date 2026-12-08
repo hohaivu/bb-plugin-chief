@@ -57,18 +57,18 @@ describe("tool-call stability", () => {
       if (entry.key.includes("| chief |")) {
         expect(at, entry.key).toBe(1);
         expect(at, entry.key).toBeLessThan(after("# Chief core rules (always apply)"));
-        // The dedicated Architect and research blocks, found by their own source text (not by a token the planner or core block shares), sit in order between the preload line and the core rules.
-        const offsets = ["planner", "architect-line", "research", "core-rules"].map((name) => entry.instructions!.indexOf(prompt(`chief/${name}.md`)));
+        // The dedicated Researcher and research blocks, found by their own source text (not by a token the planner or core block shares), sit in order between the preload line and the core rules.
+        const offsets = ["planner", "research-line", "research", "core-rules"].map((name) => entry.instructions!.indexOf(prompt(`chief/${name}.md`)));
         expect(offsets.every((offset) => offset > entry.instructions!.indexOf(lines[at]!)), entry.key).toBe(true);
         expect(offsets, entry.key).toEqual([...offsets].sort((x, y) => x - y));
-        expect(entry.tools, entry.key).toEqual(expect.arrayContaining(["chief_plan", "chief_architect"]));
+        expect(entry.tools, entry.key).toEqual(expect.arrayContaining(["chief_plan", "chief_research"]));
         continue;
       }
       expect(at, entry.key).toBe(2);
       expect(after("# Project rules marker"), entry.key).toBeGreaterThan(at);
       expect(after("## Lessons from earlier review rounds"), entry.key).toBeGreaterThan(at);
-      // A planner and a architect have no chief_architect and no research line.
-      if (entry.key.includes("| planner |") || entry.key.includes("| architect |")) expect(entry.instructions, entry.key).not.toContain("chief_architect");
+      // A planner and a researcher have no chief_research and no research line.
+      if (entry.key.includes("| planner |") || entry.key.includes("| researcher |")) expect(entry.instructions, entry.key).not.toContain("chief_research");
     }
     // The lines under test exist: Chief shows the cue check above, and a reviewer shows its review lessons.
     expect(entries.filter((entry) => entry.key.includes("| chief | claude-code"))).toHaveLength(1);
@@ -114,7 +114,7 @@ describe("tool-call stability", () => {
     const chief = await start(state);
     const { instructions, tools } = await state.harness.behavior.resolveAgentConfiguration(claudeContext(chief.threadId, "N".repeat(nameLength)));
     expect(tools.map((tool) => tool.name)).toContain("chief_plan");
-    expect(tools.map((tool) => tool.name)).toContain("chief_architect");
+    expect(tools.map((tool) => tool.name)).toContain("chief_research");
     // Only the 32,000-char chief.md reaches the SDK cap, so it still exercises the cut; the 5,000-char cases fit uncut.
     if (size === 32_000) expect(instructions!.length).toBe(32768);
     else expect(instructions!.length).toBeLessThanOrEqual(32768);
@@ -143,14 +143,14 @@ describe("tool-call stability", () => {
     const { planner } = await planTwoWaves(state, chief.threadId);
     await approvePlan(state, chief.threadId, planner.threadId);
     await state.harness.behavior.callAgentTool("chief_review", { branch: "feature/x" }, opts);
-    // Chief's chief_architect spawns a real architect row pinned to Chief's own provider and model.
+    // Chief's chief_research spawns a real researcher row pinned to Chief's own provider and model.
     state.live.set(chief.threadId, { ...state.live.get(chief.threadId)!, providerId: "codex" });
     state.setThreadExecution({ model: "gpt-6-astra" });
-    await state.harness.behavior.callAgentTool("chief_architect", { question: "Who calls this?" }, opts);
+    await state.harness.behavior.callAgentTool("chief_research", { question: "Who calls this?" }, opts);
     const spawned = await state.harness.behavior.callAgentTool("chief_spawn", { request: "Do the task", context: "Goal and evidence" }, opts);
     const child = /in thread (thr_\w+)/.exec(String(spawned))![1]!;
     const rows = (await status(state)).threads;
-    expect([...new Set(rows.map((row) => row.role))].sort()).toEqual(["advisor", "architect", "chief", "planner", "reviewer", "worker"]);
+    expect([...new Set(rows.map((row) => row.role))].sort()).toEqual(["advisor", "chief", "planner", "researcher", "reviewer", "worker"]);
     const env = (providerId: string, threadId: string) => state.harness.behavior.resolveProviderEnv(providerId, { threadId, projectId: "proj_1", hostId: "host_1" });
     const chiefIds = new Set([chief.threadId, child]);
     expect(rows.filter((row) => row.role === "chief").map((row) => row.threadId).sort()).toEqual([...chiefIds].sort());
@@ -271,9 +271,9 @@ describe("tool-call stability", () => {
     expect(fields("chief_complete")).toEqual(expect.arrayContaining(["threadId", "skipReview", "override"]));
     expect(fields("chief_review")).toEqual(expect.arrayContaining(["workerThreadId", "focus", "acceptedGaps"]));
     expect(fields("chief_consult")).toContain("planThreadId");
-    expect(fields("chief_consult")).not.toContain("architectThreadId");
+    expect(fields("chief_plan").filter((field) => field.endsWith("ThreadId"))).toEqual([]);
     expect(fields("chief_plan")).toContain("mode");
-    expect(fields("chief_architect")).not.toContain("mode");
+    expect(fields("chief_research")).not.toContain("mode");
     const state = await setup();
     const chief = await start(state);
     const opts = ctxOf(state, chief.threadId);

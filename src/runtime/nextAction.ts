@@ -8,7 +8,7 @@ import { BUSY_STATUSES, MAX_NUDGE_LENGTH } from "./constants";
 import { bounded } from "./exec";
 import { forgeEnv, prHead } from "../forge/forge";
 import type { Ctx } from "./context";
-import { architectNextLine, waitingLine } from "../architect/architect";
+import { researcherNextLine, waitingLine } from "../research/researcher";
 import { isEpicPlan } from "../plan/epic";
 
 const REVIEW_IDLE_WAIT_MS = 60_000;
@@ -285,8 +285,8 @@ export function createNextAction(ctx: Ctx) {
       }
       if (onSpecChain(row)) return `Blocked: ${clip(row.blocker ?? "", 200)} — decide or escalate to the user. ${inPlaceLine(row)} ${specRoutes(row)}`;
     }
-    if (row.role === "architect") {
-      const line = architectNextLine(row);
+    if (row.role === "researcher") {
+      const line = researcherNextLine(row);
       if (line) return line;
     }
     if (row.state === "blocked") return `${blockedLine(row)}${row.role === "worker" ? ` ${inPlaceLine(row)}` : ""}`;
@@ -308,7 +308,7 @@ export function createNextAction(ctx: Ctx) {
       : `The reviewer requires changes, and no managed worker owns branch ${row.branch}.${row.regression ? " The reviewer reports this change introduced a new problem; make the fix's brief name it." : ""} Hand the fix to a fresh worker with the findings in its context: chief_delegate (branch: ${row.branch}${row.pr_url ? `, prUrl: ${row.pr_url}` : ""}, unplannedReason: <why no plan is needed>), or first ${planCall(row.branch)} with the findings, then chief_delegate its waves with planThreadId and wave. Then chief_complete this review. Escalate if the disagreement is a genuine decision.`;
   }
 
-  /** A fresh chief_plan needs a design input: an approved Architect design or a stated reason. */
+  /** The chief_plan call that plans the next step, on the branch when there is one. */
   const planCall = (branch?: string | null) => `chief_plan${branch ? ` (branch: ${branch})` : ""}`;
 
   /** Live status of a worker. When its row is already ready, waits up to REVIEW_IDLE_WAIT_MS

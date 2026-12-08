@@ -28,7 +28,7 @@ test("the architect migration renames researcher rows, drops the two columns and
   const rows = () => db.prepare(`SELECT ${kept.join(", ")} FROM managed_threads ORDER BY thread_id`).all() as Record<string, unknown>[];
   const before = rows().map((row) => ({ ...row, role: row.role === "researcher" ? "architect" : row.role }));
 
-  bb.storage.migrate(db, MIGRATIONS);
+  bb.storage.migrate(db, MIGRATIONS.slice(0, MIGRATIONS.findIndex((statement) => statement.includes("CREATE TABLE managed_threads_v6"))));
 
   expect(columnsOf()).toEqual([...kept, "architect_mode", "plan_simplify_wave", "rev"]); // architect_mode, plan_simplify_wave, rev: later migrations
   expect(rows()).toEqual(before);

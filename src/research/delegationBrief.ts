@@ -6,7 +6,7 @@ import { bullets, clip, clipMiddle } from "../core/text";
 import { quote } from "../forge/forge";
 import type { HostCommands } from "../host/port";
 import type { ModelSelection } from "../types";
-import { researchStages } from "../architect/architect";
+import { researchStages } from "./researcher";
 import { commandValues, fill, template } from "../prompts";
 
 // The delegation split, like reviewBrief in reviewStart.ts: resolve what a replaces: successor inherits, and render
@@ -376,8 +376,6 @@ export type PlannerBriefInput = {
   branch?: string;
   /** chief_plan mode epic: the raw epic-rules.md text; epic mode replaces the wave contract. */
   epic?: { rules: string; maxResultLength: number };
-  /** The user-approved design snapshots of a legacy Architect binding (chief_plan architectThreadId, or inherited by a revision). */
-  design?: { architectThreadId: string; designPath: string; factsPath: string };
   /** Set for chief_plan revises: the plan its one advisor review sent back, and that advice. */
   revision?: {
     plannerThreadId: string;
@@ -387,24 +385,18 @@ export type PlannerBriefInput = {
     advisorSummary: string | null;
     blocker?: string | null;
     recommendation?: string | null;
-    /** The bound write-once snapshots: the facts always, the design only for a legacy Architect binding. */
-    factsPath?: string; designPath?: string;
+    /** The bound write-once facts snapshot. */
+    factsPath?: string;
   };
 };
 
-/** A planner's prompt: the problem, research when it has neither a design nor a revision, and the plan contract. */
+/** A planner's prompt: the problem, research unless it is a revision, and the plan contract. */
 export function plannerBrief(input: PlannerBriefInput): string {
-  const { title, chiefThreadId, mission, context, revision, branch, design, epic, commands, helperExecution, helperPermissionMode } = input;
-  const research = !design && !revision;
+  const { title, chiefThreadId, mission, context, revision, branch, epic, commands, helperExecution, helperPermissionMode } = input;
+  const research = !revision;
   return [
     `You are the managed planner for “${title}”. Report to Chief thread ${chiefThreadId}.`,
     ...(branch ? [branchLine(branch), `Chain heads of this plan stack on ${branch}: chief_forge_init bases their branches and pull requests on it.`] : []),
-    ...(design && !revision ? [
-      "", "## Approved design",
-      `The user approved this design in Architect ${design.architectThreadId}. It is your brief; the title and mission only route the task. Read the design and the fact report in full. Its resolved decisions are settled: do not reopen them. Follow its patterns. Every wave that depends on a fact under the fact report's \`## Unconfirmed\` gets a \`## Depends on unconfirmed facts\` heading naming each fact.`,
-      `- Design: ${design.designPath}`,
-      `- Fact report: ${design.factsPath}`,
-    ] : []),
     "", "## Problem", mission,
     ...(context ? ["", "## Context", context] : []),
     ...(research ? ["", "## Research", researchStages(commands, helperExecution, helperPermissionMode), fill(PLANNER_RESEARCH, {}, "planner/research.md", commandValues(commands))] : []),
@@ -414,7 +406,6 @@ export function plannerBrief(input: PlannerBriefInput): string {
       ...revision.planPaths.map((path) => `- ${path}`),
       ...(revision.advisorReportPath ? [`- Advisor report: ${revision.advisorReportPath}`] : []),
       ...(revision.factsPath ? [`- Fact report: ${revision.factsPath}`] : []),
-      ...(revision.designPath ? [`- Design: ${revision.designPath}`] : []),
       ...(revision.advisorSummary && !revision.advisorReportPath ? [`Advisor summary: ${revision.advisorSummary}`] : []),
       ...(revision.blocker ? [`The advisor reported blocked: ${revision.blocker}`, `Its recommendation: ${revision.recommendation ?? ""}`] : []),
       "- Keep the parts no finding touches. Fix every blocking finding.",

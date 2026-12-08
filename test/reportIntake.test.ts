@@ -182,7 +182,7 @@ describe("owner order: required state commits before any optional step", () => {
     },
     {
       name: "the checkout stamp",
-      seed: (w: ReturnType<typeof world>) => w.seed("s1", "architect"),
+      seed: (w: ReturnType<typeof world>) => w.seed("s1", "researcher"),
       thread: "s1",
       params: { state: "ready", result: "Found it." } as ReportParams,
       over: { reportStamp: never },
