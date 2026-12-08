@@ -75,6 +75,14 @@ export function contractsOf(body: string): string | undefined {
   return sectionOf(body, "contracts to verify")?.trim() || undefined;
 }
 
+/** A wave body's `Success criteria` section, trimmed; else its Automated and Manual Verification sections with their headings; else undefined. */
+export function criteriaOf(body: string): string | undefined {
+  const criteria = sectionOf(body, "success criteria")?.trim();
+  if (criteria) return criteria;
+  const parts = ["Automated Verification", "Manual Verification"].flatMap((name) => { const text = sectionOf(body, name)?.trim(); return text ? [`${name}:\n${text}`] : []; });
+  return parts.length ? parts.join("\n\n") : undefined;
+}
+
 /** Whether a spec wave body has a `## Spec baseline` heading (any level). Read at intake only. */
 export function hasSpecBaseline(body: string): boolean {
   return /^[ \t]*#{1,6}[ \t]+spec baseline\b/im.test(body);
@@ -518,6 +526,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const scheduledWaves = planWaves && planInput
       ? planWaves.map((wave, index) => ({ ...wave, contracts: (typeof planInput === "string" ? undefined : planInput[index]!.contracts) ?? contractsOf(typeof planInput === "string" ? planInput : planInput[index]!.body)!,
         title: waveTitle(typeof planInput === "string" ? planInput : planInput[index]!.body),
+        ...((criteria) => criteria ? { criteria } : {})(criteriaOf(typeof planInput === "string" ? planInput : planInput[index]!.body)),
         ...(typeof planInput !== "string" && planInput[index]!.dependsOn ? { dependsOn: planInput[index]!.dependsOn } : {}),
         ...(typeof planInput !== "string" && planInput[index]!.stackOn !== undefined ? { stackOn: planInput[index]!.stackOn } : {}),
         ...(typeof planInput !== "string" && planInput[index]!.design ? { design: true } : {}),

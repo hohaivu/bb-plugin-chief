@@ -156,6 +156,19 @@ describe("plan intake: the Simplify pass wave", () => {
     }
   });
 
+  // Contract (plan-2 wave 2): each wave stores its success criteria, else its verification sections, else no criteria key.
+  test("criteria come from Success criteria, else Automated/Manual Verification, else none", async () => {
+    const plain = (await stored(waves(4))).list;
+    const { list } = await stored(waves(4, (n) => n === 2 ? { body: `${wave(2)}\n\n## Success criteria\n- Totals render` }
+      : n === 3 ? { body: `${wave(3)}\n\n## Automated Verification\n- npm test\n\n## Manual Verification\n- Look at it` } : {}));
+    expect(list[1]!.criteria).toBe("- Totals render");
+    expect(list[2]!.criteria).toContain("- npm test");
+    expect(list[2]!.criteria).toContain("- Look at it");
+    expect(list[3]).not.toHaveProperty("criteria");
+    const strip = ({ path: _p, criteria: _c, ...rest }: Record<string, unknown>) => rest;
+    for (const i of [0, 1, 2, 3, 4]) expect(strip(list[i]!)).toEqual(strip(plain[i]!));
+  });
+
   test("a string plan stores one wave", async () => {
     expect((await stored(PLAN_FIXTURE)).list).toHaveLength(1);
   });

@@ -6,6 +6,7 @@ import { computeImpactSlice, gitWithin, reviewedAncestry, type ImpactSlice } fro
 import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
 import { helperPrompt, lensSection, loadLenses, type Lens } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
+import { sectionOf } from "../report/reportIntake";
 import { clip, clipMiddle, recordedLines, type RecordedCommand } from "../core/text";
 import { terminal } from "../types";
 import type { HostCommands, HostThread, PermissionMode } from "../host/port";
@@ -341,6 +342,10 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const contractLines = waves.length === 1
         ? waves[0]!.contracts ? [clip(waves[0]!.contracts, 3_000)] : []
         : chain.filter((n) => !waves[n - 1]!.absent).flatMap((n) => waves[n - 1]!.contracts ? [`Wave ${n} of ${waves.length}:`, clip(waves[n - 1]!.contracts!, 3_000)] : []);
+      const criteriaLines = waves.length === 1
+        ? waves[0]!.criteria ? [clip(waves[0]!.criteria, 2_000)] : []
+        : chain.filter((n) => !waves[n - 1]!.absent).flatMap((n) => waves[n - 1]!.criteria ? [`Wave ${n} of ${waves.length}:`, clip(waves[n - 1]!.criteria!, 2_000)] : []);
+      const criteriaMissing = chain.filter((n) => !waves[n - 1]!.absent && !waves[n - 1]!.design && !waves[n - 1]!.criteria);
       const recorded = targets.length > 1 ? null : await host.recordedCommands(workerThreadId);
       const specWaves = chain.filter((n) => !!waves[n - 1]!.spec && !waves[n - 1]!.design && !waves[n - 1]!.specsSkipped);
       const specBaseline = specWaves.some((n) => !!waves[n - 1]!.baseline);
@@ -375,6 +380,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         hasResult: !!row.result, reportPath: row.report_path, head: pinned,
         ...(pinned ? {} : { planBase: deps.plan.planBaseOf?.(row) ?? null }),
         kind: row.kind, lane: laneOf(row), earlier: earlier.get(row.thread_id) ?? [],
+        excerpts: ["Deviations from plan", "Automated Verification"].flatMap((name) => { const text = row.result ? sectionOf(row.result, name)?.trim() : undefined; return text ? [`### ${name} (excerpt)`, clip(text, 1_500)] : []; }),
       });
       // Rule blocks. An implementation wave is neither design nor absent (a legacy test wave); a legacy wave has no `feature` key and keeps the native-design and reshape rules.
       const implementation = chain.filter((n) => !waves[n - 1]!.absent && !waves[n - 1]!.design);
@@ -398,6 +404,8 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         wavePaths: waves.map((wave) => wave.path),
         chain,
         contractLines,
+        criteriaLines,
+        criteriaMissing,
         specWaiverLines: chain.filter((n) => waves[n - 1]!.specsSkipped)
           .map((n) => `Wave ${n} of ${waves.length}: ${waves[n - 1]!.path}: specs skipped by Chief: ${clip(waves[n - 1]!.specsSkipped!, 500)}`),
         specWaves,
