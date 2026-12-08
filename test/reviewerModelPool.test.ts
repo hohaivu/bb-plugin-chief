@@ -4,6 +4,7 @@ import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { deduplicateSelections, drawFromShuffleBag, formatModelSelection, type PoolCandidate } from "../src/core/modelPool";
 import { MIGRATIONS } from "../src/db/migrations";
+import { rpcContract } from "../src/rpcContract";
 import { dailyWorld, restoreEnv } from "./dailyFixture";
 import { readyIdle, tool } from "./flowHelpers";
 import { forgeAnswers, forged } from "./gateForge";
@@ -34,9 +35,9 @@ describe("shuffle-bag model pool (unit)", () => {
 
   test("drawFromShuffleBag keeps counts equal per round and never lets a model lead by more than 1", () => {
     const entries = [
-      { key: "a", entry: MODEL_A, picked: false },
-      { key: "b", entry: MODEL_B, picked: false },
-      { key: "c", entry: MODEL_C, picked: false },
+      { key: "a", entry: MODEL_A, weight: 1, picked: 0 },
+      { key: "b", entry: MODEL_B, weight: 1, picked: 0 },
+      { key: "c", entry: MODEL_C, weight: 1, picked: 0 },
     ] satisfies PoolCandidate[];
     const counts = new Map<string, number>([["a", 0], ["b", 0], ["c", 0]]);
     // Deterministic pseudo-random sequence covering all positions across rounds.
@@ -47,9 +48,9 @@ describe("shuffle-bag model pool (unit)", () => {
       const draw = drawFromShuffleBag(entries, rng)!;
       expect(draw).not.toBeNull();
       if (draw.resetRound) {
-        for (const item of entries) item.picked = false;
+        for (const item of entries) item.picked = 0;
       }
-      draw.chosen.picked = true;
+      draw.chosen.picked++;
       counts.set(draw.chosen.key, (counts.get(draw.chosen.key) ?? 0) + 1);
       const values = [...counts.values()];
       expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(1);
@@ -60,16 +61,16 @@ describe("shuffle-bag model pool (unit)", () => {
   test("adding a model mid-round or recovering from cooldown causes no catch-up storm", () => {
     // Models B and C ran for 5 rounds while A was cooling; A returns with picked=false.
     const bag: PoolCandidate<string>[] = [
-      { key: "b", entry: "B", picked: true },
-      { key: "c", entry: "C", picked: false },
-      { key: "a", entry: "A", picked: false },
+      { key: "b", entry: "B", weight: 1, picked: 1 },
+      { key: "c", entry: "C", weight: 1, picked: 0 },
+      { key: "a", entry: "A", weight: 1, picked: 0 },
     ];
     // Remaining in current round: C and A (each picked at most once before reset).
     const roundPicks: string[] = [];
     for (let i = 0; i < 2; i++) {
       const draw = drawFromShuffleBag(bag, () => 0.99)!;
       expect(draw.resetRound).toBe(false);
-      draw.chosen.picked = true;
+      draw.chosen.picked++;
       roundPicks.push(draw.chosen.entry);
     }
     expect(roundPicks.sort()).toEqual(["A", "C"]);
@@ -77,9 +78,82 @@ describe("shuffle-bag model pool (unit)", () => {
     const next = drawFromShuffleBag(bag, () => 0)!;
     expect(next.resetRound).toBe(true);
   });
+
+  test("weights 3/1/1 give 3/1/1 picks in every round", () => {
+    const bag: PoolCandidate<string>[] = [
+      { key: "a", entry: "A", weight: 3, picked: 0 },
+      { key: "b", entry: "B", weight: 1, picked: 0 },
+      { key: "c", entry: "C", weight: 1, picked: 0 },
+    ];
+    let step = 0;
+    const rng = () => ((step++ * 0.37) % 1);
+    const total = new Map<string, number>();
+    let round = new Map<string, number>();
+    for (let i = 0; i < 25; i++) {
+      const draw = drawFromShuffleBag(bag, rng)!;
+      expect(draw.resetRound).toBe(i > 0 && i % 5 === 0);
+      if (draw.resetRound) {
+        expect(Object.fromEntries(round)).toEqual({ A: 3, B: 1, C: 1 });
+        round = new Map();
+        for (const item of bag) item.picked = 0;
+      }
+      draw.chosen.picked++;
+      expect(draw.chosen.picked).toBeLessThanOrEqual(draw.chosen.weight);
+      round.set(draw.chosen.entry, (round.get(draw.chosen.entry) ?? 0) + 1);
+      total.set(draw.chosen.entry, (total.get(draw.chosen.entry) ?? 0) + 1);
+    }
+    expect(Object.fromEntries(total)).toEqual({ A: 15, B: 5, C: 5 });
+  });
+
+  test("with every weight 1 the draw matches the old equal-share formula", () => {
+    const oldDraw = (bag: PoolCandidate<string>[], r: number) => {
+      const unpicked = bag.filter((c) => c.picked === 0);
+      const pool = unpicked.length === 0 ? bag : unpicked;
+      const clamped = Math.max(0, Math.min(0.999999999999, r));
+      return { chosen: pool[Math.min(pool.length - 1, Math.floor(clamped * pool.length))]!, resetRound: unpicked.length === 0 };
+    };
+    for (const pickedBits of [[0, 0, 0, 0], [1, 0, 1, 0], [0, 1, 1, 1], [1, 1, 1, 1]]) {
+      const bag = pickedBits.map((picked, i) => ({ key: String(i), entry: String(i), weight: 1, picked }));
+      for (let r = -0.1; r <= 1.1; r += 0.013) {
+        expect(drawFromShuffleBag(bag, () => r)).toEqual(oldDraw(bag, r));
+      }
+    }
+  });
+
+  test("a weight lowered below picked counts as used up, never negative", () => {
+    const bag: PoolCandidate<string>[] = [
+      { key: "a", entry: "A", weight: 1, picked: 3 },
+      { key: "b", entry: "B", weight: 2, picked: 1 },
+    ];
+    for (const r of [0, 0.5, 0.99]) {
+      expect(drawFromShuffleBag(bag, () => r)).toMatchObject({ chosen: { entry: "B" }, resetRound: false });
+    }
+    bag[1]!.picked = 2;
+    expect(drawFromShuffleBag(bag, () => 0)).toMatchObject({ chosen: { entry: "A" }, resetRound: true });
+  });
+
+  test("setReviewerPool input accepts weights 1-10 only and defaults a missing weight to 1", () => {
+    const input = rpcContract.setReviewerPool.input;
+    expect(input.parse({ hostId: "h", selections: [MODEL_A] }).selections[0]!.weight).toBe(1);
+    expect(input.parse({ hostId: "h", selections: [{ ...MODEL_A, weight: 10 }] }).selections[0]!.weight).toBe(10);
+    for (const weight of [0, -1, 1.5, 11]) {
+      expect(input.safeParse({ hostId: "h", selections: [{ ...MODEL_A, weight }] }).success).toBe(false);
+    }
+  });
 });
 
 describe("reviewer pool migration", () => {
+  test("weight column defaults existing pool rows to 1 and keeps picked and position", async () => {
+    const { bb, harness } = createFakePluginHost({ pluginId: "chief-pool-weight-migration", agentSkillIds: AGENT_SKILL_IDS });
+    const db = bb.storage.database();
+    bb.storage.migrate(db, MIGRATIONS.slice(0, -1));
+    db.prepare(`INSERT INTO chief_model_pool (host_id, role, provider_id, model, reasoning_level, picked, position, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run("host_1", "reviewer", "codex", "gpt-6-astra", "high", 1, 2, 5);
+    bb.storage.migrate(db, MIGRATIONS);
+    expect(db.prepare(`SELECT picked, position, weight FROM chief_model_pool`).all()).toEqual([{ picked: 1, position: 2, weight: 1 }]);
+    await harness.lifecycle.dispose();
+  });
+
   test("seeds chief_model_pool from existing reviewer rows while keeping chief_models intact", async () => {
     const { bb, harness } = createFakePluginHost({ pluginId: "chief-pool-migration", agentSkillIds: AGENT_SKILL_IDS });
     const db = bb.storage.database();
@@ -112,6 +186,46 @@ describe("reviewer pool migration", () => {
 });
 
 describe("reviewer model pool integration", () => {
+  test("setReviewerPool round-trips weights in order and keeps each kept entry's picked count", async () => {
+    const state = await setup({ projectPath: "/oracle/checkout" });
+    await state.harness.behavior.callRpc("setReviewerPool", { hostId: "host_1", selections: [{ ...MODEL_A, weight: 3 }, MODEL_B] });
+    state.db.prepare(`UPDATE chief_model_pool SET picked=2 WHERE model=?`).run(MODEL_A.model);
+    await state.harness.behavior.callRpc("setReviewerPool", {
+      hostId: "host_1",
+      selections: [{ ...MODEL_C, weight: 10 }, { ...MODEL_A, weight: 3 }, { ...MODEL_B, weight: 2 }],
+    });
+    const config = await state.harness.behavior.callRpc("modelConfiguration", null);
+    expect(config.hosts[0]!.reviewerPool.map((entry: { model: string; weight: number }) => [entry.model, entry.weight])).toEqual([
+      [MODEL_C.model, 10], [MODEL_A.model, 3], [MODEL_B.model, 2],
+    ]);
+    expect(state.db.prepare(`SELECT picked FROM chief_model_pool WHERE model=?`).get(MODEL_A.model)).toEqual({ picked: 2 });
+  });
+
+  test("a draw paused in catalog discovery uses the weights and counts current when it resumes", async () => {
+    const state = await setup({ projectPath: "/oracle/checkout" });
+    stubPr();
+    await state.harness.behavior.callRpc("setReviewerPool", { hostId: "host_1", selections: [MODEL_A, MODEL_B] });
+    state.db.prepare(`UPDATE chief_model_pool SET picked=1`).run();
+    const chief = (await start(state)).threadId;
+    state.setCallerPermissionMode("auto");
+    const reads = state.catalogReads.length;
+    const release = state.pauseCatalog();
+    const paused = tool(state, "chief_review", { branch: "feature/r1" }, chief);
+    await vi.waitFor(() => expect(state.catalogReads.length).toBeGreaterThan(reads));
+    await state.harness.behavior.callRpc("setReviewerPool", { hostId: "host_1", selections: [{ ...MODEL_A, weight: 10 }, MODEL_B] });
+    // A second Reviewer draw that took A while the first one waited.
+    state.db.prepare(`UPDATE chief_model_pool SET picked=2 WHERE model=?`).run(MODEL_A.model);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.95);
+    release();
+    await paused;
+    random.mockRestore();
+    // Stale weights (1, 1) would reset the round and pick B; current weights leave A eight picks.
+    expect(state.spawned.filter((s) => s.pluginMetadata?.role === "reviewer").map((s) => s.model)).toEqual([MODEL_A.model]);
+    expect(state.db.prepare(`SELECT model, picked FROM chief_model_pool ORDER BY position`).all()).toEqual([
+      { model: MODEL_A.model, picked: 3 }, { model: MODEL_B.model, picked: 1 },
+    ]);
+  });
+
   const PR = "https://github.com/acme/shop/pull/8";
 
   function stubPr() {
@@ -239,8 +353,8 @@ describe("reviewer model pool integration", () => {
     });
     const config1 = await state.harness.behavior.callRpc("modelConfiguration", null);
     expect(config1.hosts[0]!.reviewerPool).toEqual([
-      { ...STALE, unusable: true },
-      { ...MODEL_B, unusable: false },
+      { ...STALE, weight: 1, unusable: true },
+      { ...MODEL_B, weight: 1, unusable: false },
     ]);
     expect(config1.hosts[0]!.unusable).not.toContain("reviewer");
 

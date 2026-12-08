@@ -126,6 +126,7 @@ export async function setup(options: { /** projects.get rejects these ids, as th
   const spawned: any[] = [];
   const stopped: string[] = [];
   const catalogReads: (string | undefined)[] = [];
+  let catalogGate: Promise<void> | null = null;
   const tabsStore = new Map<string, { revision: number; tabs: any[] }>();
   let tabsUpdateFailures = options.failTabsUpdates ?? 0;
   let failedWrites: RegExp | null = null;
@@ -208,6 +209,7 @@ export async function setup(options: { /** projects.get rejects these ids, as th
         ],
         models: async (args?: { providerId?: string }) => {
           catalogReads.push(args?.providerId);
+          await catalogGate;
           return {
             modelLoadError: null,
             providers: [],
@@ -342,6 +344,8 @@ export async function setup(options: { /** projects.get rejects these ids, as th
     stopped,
     live,
     catalogReads,
+    /** Holds every catalog read until the returned release runs. */
+    pauseCatalog() { let release!: () => void; catalogGate = new Promise((resolve) => { release = () => { catalogGate = null; resolve(); }; }); return release; },
     archivedEnvs,
     archivedThreads,
     section: () => section,

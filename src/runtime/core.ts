@@ -98,7 +98,7 @@ export function createCore(ctx: Ctx) {
     `SELECT provider_id, model, reasoning_level FROM chief_models WHERE host_id=? AND role=?`,
   );
   const roleModelPoolRows = db.prepare<[string, string]>(
-    `SELECT provider_id, model, reasoning_level, picked FROM chief_model_pool WHERE host_id=? AND role=? ORDER BY position ASC, provider_id ASC, model ASC, reasoning_level ASC`,
+    `SELECT provider_id, model, reasoning_level, picked, weight FROM chief_model_pool WHERE host_id=? AND role=? ORDER BY position ASC, provider_id ASC, model ASC, reasoning_level ASC`,
   );
   // chief_todos.chief_thread_id is the owning Chief (NULL = legacy, from before ownership).
   const todosForProject = db.prepare<[string]>(

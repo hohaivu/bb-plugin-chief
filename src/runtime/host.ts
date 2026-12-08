@@ -191,7 +191,7 @@ export function registerHost(ctx: Ctx) {
           Promise.all(reviewerEntries.map(async (entry) => {
             const selection = { providerId: entry.providerId, model: entry.model, reasoningLevel: entry.reasoningLevel };
             const unusable = connected ? !(await ctx.usableSelection(host.id, selection, read)) : false;
-            return { ...selection, unusable };
+            return { ...selection, weight: entry.weight, unusable };
           })),
         ]);
         const unusable = flagged.filter((role): role is ModelRole => role !== null);
