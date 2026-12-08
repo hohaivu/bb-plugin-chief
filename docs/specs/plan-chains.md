@@ -51,7 +51,7 @@ Seven modules own the plan chains domain:
 
 1. `src/plan/waveSchedule.ts` owns graph traversal, wave relationships, wave absence, the lane predicate `sideLane`, `writerPending`, the plan base of a chain head (`planBase`), and the Simplify pass wave (`simplifyWave`).
 2. `src/plan/planLifecycle.ts` owns delegation admission, role progression, and waivers.
-3. `src/runtime/delegation.ts` owns `startWorker`, which launches workers and Spec Writers. It also owns `approvedDesign` for read-only lookup of a fact snapshot by planner ID and report sequence. `src/tools/forgeInit.ts` owns forge initialization. `src/runtime/cleanup.ts` owns cleanup steps and the merge cache. `src/forge/cleanup.ts` owns `cleanupIndex` and `taskPullRequests`.
+3. `src/runtime/delegation.ts` owns `startWorker`, which launches workers and Spec Writers. It also owns `boundFacts`, which returns the path of a planner's fact snapshot for its stored report sequence. `src/tools/forgeInit.ts` owns forge initialization. `src/runtime/cleanup.ts` owns cleanup steps and the merge cache. `src/forge/cleanup.ts` owns `cleanupIndex` and `taskPullRequests`.
 4. `src/plan/planProgress.ts` owns progress checks, review readiness, legacy restack rules, and `gateDecision`.
 5. `src/runtime/nextAction.ts` and `src/runtime/completion.ts` own the text of the next call and the completion rules. `src/runtime/host.ts` (`chiefCoreRules`) owns the core rule that sends follow-up work to a fresh worker, with its one in-place exception.
 6. `src/research/delegationBrief.ts` owns the worker brief. `src/review/reviewStart.ts` owns review launch preparation and brief generation.
@@ -76,7 +76,7 @@ Callers interact with these entry points:
 - `planWriterWave(waves)`: returns the plan Spec Writer wave, or null. It is the single anchor of the plan's one Spec Writer.
 - `chief_forge_init(params)`: initializes the forge repository branch, pull request, and issue.
 - `chief_plan(params)`: starts a planner. A fresh planner runs research first. With `mode: "epic"`, it starts an epic planner. See [Planner Research Binding](#planner-research-binding) and [Epic Planner](#epic-planner).
-- `approvedDesign(plannerId, seq, projectId)`: reads the fact snapshot for the stored report sequence of a planner. It returns the path and the text. It creates a missing snapshot only for a planner bound to itself, once, from its `facts.md`. For a legacy Architect binding it reads the design and fact snapshots as before.
+- `boundFacts(boundId, seq, projectId)`: returns `{ factsPath }` for the snapshot `facts-approved-r<seq>.md` of a bound row. It returns the path only, not the text. It writes a missing snapshot once from `facts.md`, and only when the bound row has role `planner`. Any other missing snapshot refuses.
 - `startWorker(params)`: prepares and launches a worker thread in an environment.
 - `restackOf(worker, waves)`: determines whether a legacy wave requires a restack.
 - `newestVerdictAt(threadIds)`: returns the newest reviewer verdict and its time for a set of worker threads.
@@ -362,7 +362,7 @@ Only a Spec Writer changes `docs/`. This covers every file under `docs/`, includ
 - A worker brief renders `## Contracts to verify` as a pointer to that section of its plan file. The pointer names the plan file path. The brief still orders the agent to keep every item and to confirm each one with evidence. It also says that the reviewer checks the same list. Reason: the brief already orders a full read of the plan file, so an inline copy doubled the text.
 - The reviewer brief keeps its full-plan read order and its inline contracts preview. Reason: the reviewer checks the contracts against the plan.
 - A Spec Writer brief has no `## Contracts to verify`.
-- An implementation-lane Spec Writer brief lists one `Wave n of N: <plan path>` line for each wave of the chain under `## Read-only context`. It lists the fact report line when one exists. It adds the contracts of its own wave only, clipped at 3,000 characters. Reason: the contracts of the other waves belong to their workers. The writer can read each plan file.
+- An implementation-lane Spec Writer brief lists one `Wave n of N: <plan path>` line for each wave of the chain under `## Read-only context`. It lists the fact report line when one exists. It adds the contracts of its own wave only, clipped at 3,000 characters. Reason: the contracts of the other waves belong to their workers. The writer can read each plan file. For each design wave of the chain, it adds one `Approved design` line with the wave's artboards, the owner's approval and the designer report. It adds no fact report line.
 - A side-lane Spec Writer brief lists one `Wave n of N: <plan path>` line for each non-absent wave of the plan, across all chains. It adds no contracts. Reason: the plan Spec Writer covers the delta of every spec wave, and the contracts belong to the workers.
 - The plan Spec Writer brief adds a `Baseline` line when any unbypassed spec wave has `baseline`. Reason: the writer must know which new spec file the plan names.
 - For each kind, `admitDelegation` accepts and refuses exactly the same requests as before the brief change. Only the source list of a Spec Writer changes. Reason: the change affects text, not admission.
@@ -552,17 +552,20 @@ Decision on the provider hooks: [Command guard runs in provider hooks](../decisi
 ### Planner Research Binding
 
 - A fresh planner is a `chief_plan` call with no `revises`. Its brief holds a `## Research` section with the shared stages (`research/stages.md`) and the planner's research rules. Reason: a fresh plan starts from ticket-blind facts.
-- The research helpers run on the Research helper pick when one is stored, else on the planner's own execution. Reason: the pick sets the helper model.
-- The planner launches with Chief's permission mode when the provider declares one. Its environment is the project default, or a worktree on `branch`. Reason: planning reads code and writes no code.
+- The research helpers run on the research-helper pick when one is stored, else on the planner's own execution. Reason: the pick sets the helper model.
+- The planner launches with Chief's permission mode only when `chief_plan` verifies the caller as the active Chief. Otherwise it keeps the project default mode. Its environment is the project default, or a worktree on `branch`. Reason: planning reads code and writes no code.
 - The planner writes `facts.md` in its storage folder with `## Facts`, `## Unconfirmed` and `## Recommendation`. Reason: the ready report binds that file.
-- The ready result starts with `Helpers: <n>`, then one `Decision:` line for each answer the user gave. Reason: the roster shows each decision in full.
-- The server refuses a fresh planner's ready report with a plan when `facts.md` is missing, blank or over 40,000 characters. The refusal changes no row state. Reason: a plan must not start without its facts.
+- The ready result starts with `Helpers: <n>`, then one `Decision:` line for each answer the user gave. Reason: the owner answers stay in BB and in the report.
+- The roster shows at most 8 `Decision:` lines, each clipped at 300 characters. Past that bound, it adds a `Decisions cut` line that names the full report. Reason: the roster budget never cuts a decision silently.
+- The server refuses a fresh planner's ready report with a plan when `facts.md` is missing, blank or over 40,000 characters. The refusal inserts no row and changes no row state. Reason: a plan must not start without its facts.
 - An accepted fresh report sets `research_thread_id` to the planner's own ID and `research_report_seq` to the report sequence. Reason: the binding names the planner's own facts.
+- A binding of `''` marks a planner that was migrated from before research. It is unbound: its report needs no facts, and its forge body has no fact report line. Reason: not stated in the code.
 - The snapshot `facts-approved-r<seq>.md` holds `facts.md` as it was at report time. A later read never rewrites it. Reason: a plan must read the same facts on every run.
-- When `approvedDesign` finds the snapshot missing, it writes the snapshot once from `facts.md`. Reason: a failed write at intake must not block revision or forge.
+- When `boundFacts` finds the snapshot missing and the bound row is a planner, it writes the snapshot once from `facts.md`. Reason: a failed write at intake must not block revision or forge.
 - A revision (`revises`) runs no research and keeps the original binding. Its brief names `- Fact report: <snapshot path>`, and it reads the old plan and the advisor report. Reason: a revision builds on the same facts.
-- `chief_forge_init` puts `Fact report: <snapshot path>` in the plan details of the pull request body. A fresh plan's body has no design block. Reason: reviewers read the facts that the plan used.
-- A legacy Architect-bound plan keeps its design block and marker in the pull request body. Reason: existing pull requests keep their content.
+- `chief_forge_init` puts `Fact report: <snapshot path>` in the plan details of the pull request body when the planner is bound. The pull request body and the tracking issue omit every `Decision:` line. Reason: owner answers stay in BB, and reviewers read the facts that the plan used.
+- A fresh plan's pull request body has no design block. Reason: not stated in the code.
+- An existing pull request body keeps the text it had when it was opened. The server does not rewrite it. Reason: existing pull requests keep their content.
 
 ### Epic Planner
 

@@ -281,6 +281,22 @@ An epic advisor is the advisor row whose `plan_thread_id` names an epic planner.
 - An epic advisor gets no Missing-Report line. Reason: its `nextAction` returns only the relay line. The `noreport` alert still applies to it.
 - The roster row reads `reviews epic: <planner id>`. Its idle text tells Chief to relay the findings with `chief_continue`, or to escalate. Reason: an epic gets one advisor round, so no new consult starts.
 
+### Planner waiting on the user
+
+`waitingLine` in `src/runtime/nextAction.ts` gives the line of a planner with `waiting_on_user` set to 1. It applies only to a planner row. Its file is `epic.md` for an epic, else `facts.md`.
+
+- An `active` planner gets a line with its thread link. The line says the discussion waits on the user in that thread. It names no timeout. Reason: the planner asks the user in its own thread.
+- A `blocked` planner gets the `chief_escalate` route. The route names the round in the file that its blocker names, and asks the user to answer in the planner thread. Reason: the code says the questions could not be asked in the planner's thread.
+- A planner that is not waiting on the user gets no waiting line.
+- A row with `waiting_on_user` set to 1 is skipped by the stall check in `src/runtime/lifecycle.ts`. Reason: not stated in the code.
+
+### Planner Decision lines
+
+`decisionLines` in `src/runtime/roster.ts` shows a row's `Decision:` lines in the roster.
+
+- It shows at most 8 `Decision:` lines (`MAX_DECISIONS`). Each line is clipped at 300 characters (`MAX_DECISION_LENGTH`).
+- When it cuts a line or drops a line past the bound, it adds `Decisions cut: read every Decision line in full in <report path>`. Without a report path, it names `chief_inspect`. Reason: the roster budget never cuts a Decision line silently.
+
 ### Alert
 
 The alert is separate from Pending. It reaches Chief once per turn.
@@ -297,6 +313,7 @@ The alert is separate from Pending. It reaches Chief once per turn.
 | Item | Code |
 | --- | --- |
 | Roster Pending block | `src/runtime/roster.ts`: `pendingBlock`, `pendingLines`, `todoLines`, `clipPendingBlock` |
+| Planner waiting line and Decision lines | `src/runtime/nextAction.ts`: `waitingLine`. `src/runtime/roster.ts`: `decisionLines` |
 | Missing-Report line | `src/runtime/lifecycle.ts`: `turnMissingReport`. `src/runtime/nextAction.ts`: `nextAction`, `missingReportLine`, `planChainAction`. `src/runtime/alerts.ts`: `stillDue` |
 | Plan chain owner | `src/plan/planReview.ts`: `owner`, `status`, `advisors`, `revisions`, `consultRefusal`, `revisionRefusal`, `reportRefusal`. `src/runtime/delegation.ts`: `startPlanConsult` |
 | Epic planner and advisor | `src/runtime/nextAction.ts`: `planChainAction` (the epic branch and the epic advisor relay line). `src/plan/planReview.ts`: `reviewsEpic` |

@@ -161,6 +161,10 @@ Each contract carries its reason.
 - An epic planner's `active` report with `epicReview` sets `plan_review` to `requested`, unless a review already runs or ended. Reason: one advisor round per epic.
 - A ready report from an epic planner is refused unless `plan_review` is `approved` or `changes`. Reason: the advisor review must finish before the owner's approval counts.
 - A ready report from an epic planner is refused while the live epic.md fails `parseEpic`. The refusal lists each parser error on its own line. Reason: chief_epic creates issues only from a valid epic.
+- A `plan` on an epic planner's report is refused by `checkReport`. Reason: chief_epic creates issues from epic.md only.
+- A fresh planner's ready report with a plan is refused when `facts.md` is missing, blank or over 40,000 characters. The refusal inserts no row and changes no row state. Reason: a plan must not start without its facts.
+- A revision and a planner bound to another row do not read `facts.md` at intake. Reason: the fresh-planner rule covers only a planner that binds itself.
+- The intake checks a ready report in this order: the `checkReport` lines, then the fresh-planner facts, then the insert of a recovered pending row, then the epic gate. Reason: the facts refusal runs before the insert, so it changes nothing.
 - A ready Researcher has no review gate. Reason: a Researcher answers and asks the user nothing.
 - A task planner's reports keep their existing admission. Reason: the epic gate covers only epic planners.
 - A report refused by validation or eligibility writes nothing. This covers every `checkReport` line, a `chief` caller, and a `complete`, `archived`, or `deleted` row. A pending row is not inserted. Reason: a refusal must change nothing.

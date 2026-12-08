@@ -297,6 +297,7 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 - The one-time role migration from #314 still runs on upgrade. `createCore` in `src/runtime/core.ts` runs it, and it changes the role `researcher` to `architect` in `chief_events`, `chief_scores`, `chief_lessons` and `chief_research_calls`.
 - Lessons that the retro filed (rows with `rubric_version` set) stay ordinary `chief_lessons` rows and follow the same lifecycle.
 - Reason: the owner allows no destructive migration. The #314 migration changes only the `role` value.
+- The current migrations `managed_threads_v6` and `chief_models_v12` change the role `architect` to `researcher`. They do the same in `chief_events`, `chief_scores`, `chief_lessons` and `chief_research_calls`. Role values that are not `architect` stay unchanged. Reason: old rows keep their meaning.
 
 ## Related decisions
 

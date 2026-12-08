@@ -25,7 +25,7 @@ sequenceDiagram
   participant Forge as Forge / GitHub
 
   Owner->>Chief: request
-  opt research needed
+  opt question that needs no plan
     Chief->>Researcher: chief_research
     Researcher-->>Chief: report (Answer)
   end
@@ -40,6 +40,15 @@ sequenceDiagram
       Chief->>Planner: chief_plan revises (fresh planner)
       Planner-->>Chief: revised plan, no second review
     end
+  end
+
+  opt mode epic, an epic with no waves
+    Chief->>Planner: chief_plan mode epic
+    Planner-->>Chief: active with epicReview, epic.md written
+    Chief->>Advisor: chief_consult planThreadId, one review
+    Owner->>Planner: approves epic.md
+    Planner-->>Chief: ready with no plan
+    Chief->>Forge: chief_epic creates the GitHub issues
   end
 
   Chief->>Forge: chief_forge_init, once per chain head
@@ -146,9 +155,9 @@ A plan chain has one branch, one pull request and one implementation worktree. T
 | Spec Writer | `kind: "spec-writer"` | Changes only `docs/`. Runs once, after every wave of the plan is ready, in its own worktree, and covers the `## Spec delta` of every `spec: true` wave. Folds `docs/` onto the chain branch. Writes from the plan's Spec delta and reads code only to check names. | `chief_skip_specs` |
 | Worker | `kind: "worker"` | Implements one wave and writes and runs the tests of that wave. A reshape wave is also a worker. | n/a |
 | Reviewer | thread role `reviewer` | Reports a `verdict` of `approve` or `request_changes`. It never edits. | `skipReview` |
-| Planner | thread role `planner` | Read-only. Splits the work into waves. | `unplannedReason` |
+| Planner | thread role `planner` | Read-only for code. Researches, asks the user its open decisions in its own thread, writes `facts.md`, and splits the work into waves. With `mode: "epic"` it writes `epic.md` and creates no waves. | `unplannedReason` |
 | Advisor | thread role `advisor` | Read-only. Reviews a plan or helps a stuck review. | n/a |
-| Researcher | thread role `researcher` | Read-only research by a Researcher thread: neutral questions, ticket-blind helpers, then an Answer. Reports through chief_report. | Optional |
+| Researcher | thread role `researcher` | Read-only research by a Researcher thread: neutral questions, ticket-blind helpers, then an Answer. It never designs and never asks the user. Reports through chief_report. | Optional |
 
 A fresh worker takes every follow-up through `replaces:`. A worker that already reported is never reused.
 

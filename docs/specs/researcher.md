@@ -15,7 +15,7 @@ The Researcher reports through `chief_report`.
 - **Answer**: the ready result of a Researcher. It holds the facts, the answer and a recommendation for Chief.
 - **Stage**: one step of the Researcher's brief. Stage 1 writes neutral questions. Stage 2 gathers facts from helpers.
 - **Helper thread**: a plain BB thread that a Researcher spawns for one part of its question. It has no managed row and no `chief_*` tools.
-- **Researcher pick**: the `researcher` row of Chief models by machine, for one host. A Researcher and its helper threads run on that model.
+- **Researcher pick**: the `researcher` row of Chief models by machine, for one host. A Researcher runs on that model. Its helpers run on the research-helper pick when one is stored.
 - **Research call**: one `chief_research` call. Each call writes one `chief_research_calls` row.
 - **Lifecycle alert**: the Chief alert that `chief_report` creates. [report-intake.md](report-intake.md) defines it.
 - **Stall alert**: the generic alert from the supervisor loop in `src/runtime/lifecycle.ts`.
@@ -63,7 +63,8 @@ The first failing check decides the refusal.
 
 ### Researcher model
 
-- A usable Researcher pick sets the execution. The Researcher runs on that model, and its helper command carries the same `--provider` and `--model`.
+- A usable Researcher pick sets the Researcher's execution. The Researcher runs on that model.
+- Its helpers run on the research-helper pick when one is stored and usable. Otherwise they run on the Researcher's execution.
 - With no pick, or an unusable pick, the execution is empty. The Researcher runs on the BB default.
 - Chief's own model is not read at runtime.
 
@@ -145,7 +146,7 @@ The Researcher reports ready with the Answer: the fact report, the answer and a 
 
 - A Researcher spawns at most 6 helper threads (`RESEARCH_MAX_HELPERS`). Reason: a fixed bound keeps quota use safe. The bound is in the prompt only, and no server code enforces it.
 - A helper shares the Researcher's environment. It starts with `--parent-self` and `--lifecycle-owner-thread` set to the Researcher. Reason: the helper reads the same checkout and reports to its Researcher.
-- A helper gets `--provider` and `--model` only when the Researcher has a pick. Reason: the helper runs on the Researcher's model.
+- A helper gets `--provider` and `--model` from its helper execution: the research-helper pick when stored, else the Researcher's execution. Reason: not stated in the code.
 - Each helper prompt states the read-only rule and the facts-only rule. Helpers do not spawn threads.
 - A helper has no managed row and no `chief_*` tools. Reason: not stated in the code.
 
