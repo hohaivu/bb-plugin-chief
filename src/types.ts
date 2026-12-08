@@ -10,7 +10,12 @@ export const modelSelectionSchema = z.object({
 });
 export type ModelSelection = z.infer<typeof modelSelectionSchema>;
 
-export const modelPoolEntrySchema = modelSelectionSchema.extend({
+export const POOL_WEIGHT_MAX = 10;
+export const poolWeightSchema = z.number().int().min(1).max(POOL_WEIGHT_MAX);
+export const poolSelectionSchema = modelSelectionSchema.extend({ weight: poolWeightSchema.default(1) });
+export type PoolSelection = z.infer<typeof poolSelectionSchema>;
+
+export const modelPoolEntrySchema = poolSelectionSchema.extend({
   unusable: z.boolean(),
 });
 export type ModelPoolEntry = z.infer<typeof modelPoolEntrySchema>;
@@ -56,7 +61,7 @@ export const modelConfigurationSchema = z.object({
     }),
     /** Roles whose stored pick this machine can no longer serve, so spawns use BB's default. */
     unusable: z.array(modelRoleSchema),
-    /** Equal-share model pool for reviewers on this machine. */
+    /** Weighted model pool for reviewers on this machine. */
     reviewerPool: z.array(modelPoolEntrySchema),
   })),
 });

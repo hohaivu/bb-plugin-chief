@@ -1,7 +1,7 @@
 import { modelSelectionSchema } from "../research/researcher";
 import { deduplicateSelections, drawFromShuffleBag, formatModelSelection, isPooledRole, selectionKey, type PooledRole } from "../core/modelPool";
 import { MODEL_FALLBACK, type ModelRole } from "../core/roles";
-import { type ManagedRow, type ModelSelection } from "../types";
+import { POOL_WEIGHT_MAX, type ManagedRow, type ModelSelection, type PoolSelection } from "../types";
 import type { PermissionMode } from "../host/port";
 import { clip } from "../core/text";
 import { BUILT_IN_RULES } from "./prompts";
@@ -83,30 +83,30 @@ export function createSettingsRuntime(ctx: Ctx) {
     return parsed.success ? parsed.data : null;
   }
 
-  function readRoleModelPool(hostId: string, role: PooledRole): Array<ModelSelection & { picked: boolean }> {
-    return (roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number }>)
+  function readRoleModelPool(hostId: string, role: PooledRole): Array<PoolSelection & { picked: number }> {
+    return (roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number; weight: number }>)
       .flatMap((row) => {
         const parsed = parseSelectionRow(row);
-        return parsed ? [{ ...parsed, picked: row.picked !== 0 }] : [];
+        return parsed ? [{ ...parsed, weight: Math.min(POOL_WEIGHT_MAX, Math.max(1, Math.trunc(row.weight) || 1)), picked: row.picked }] : [];
       });
   }
 
-  function writeRoleModelPool(hostId: string, role: PooledRole, selections: readonly ModelSelection[]) {
+  function writeRoleModelPool(hostId: string, role: PooledRole, selections: readonly PoolSelection[]) {
     const deduped = deduplicateSelections(selections);
     const now = Date.now();
     db.transaction(() => {
-      const existingRows = roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number }>;
+      const existingRows = roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number; weight: number }>;
       const existingPicked = new Map<string, number>();
       for (const row of existingRows) {
         existingPicked.set(selectionKey({ providerId: row.provider_id, model: row.model, reasoningLevel: row.reasoning_level }), row.picked);
       }
       db.prepare(`DELETE FROM chief_model_pool WHERE host_id=? AND role=?`).run(hostId, role);
       const insert = db.prepare(
-        `INSERT INTO chief_model_pool (host_id, role, provider_id, model, reasoning_level, picked, position, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chief_model_pool (host_id, role, provider_id, model, reasoning_level, picked, weight, position, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       deduped.forEach((selection, index) => {
         const picked = existingPicked.get(selectionKey(selection)) ?? 0;
-        insert.run(hostId, role, selection.providerId, selection.model, selection.reasoningLevel, picked, index, now);
+        insert.run(hostId, role, selection.providerId, selection.model, selection.reasoningLevel, picked, selection.weight, index, now);
       });
     })();
   }
@@ -121,7 +121,7 @@ export function createSettingsRuntime(ctx: Ctx) {
 
   function writeRoleModel(hostId: string, role: ModelRole, selection: ModelSelection | null) {
     if (isPooledRole(role)) {
-      writeRoleModelPool(hostId, role, selection ? [selection] : []);
+      writeRoleModelPool(hostId, role, selection ? [{ ...selection, weight: 1 }] : []);
       return;
     }
     if (!selection) {
@@ -276,7 +276,7 @@ export function createSettingsRuntime(ctx: Ctx) {
     }
   }
 
-  /** Draws `count` models equally (via shuffle-bag) from `role`'s pool on `hostId`, skipping unservable and cooling entries. */
+  /** Draws `count` models by weight (via shuffle-bag) from `role`'s pool on `hostId`, skipping unservable and cooling entries. */
   async function pickPoolModels(
     role: PooledRole,
     hostId: string | null,
@@ -301,13 +301,13 @@ export function createSettingsRuntime(ctx: Ctx) {
     const checked = await Promise.all(entries.map(async (entry) => {
       const stored: ModelSelection = { providerId: entry.providerId, model: entry.model, reasoningLevel: entry.reasoningLevel };
       const resolved = await usableSelection(hostId, stored, read);
-      return resolved ? { stored, resolved } : null;
+      return resolved ? { stored, resolved, weight: entry.weight } : null;
     }));
-    const servable = checked.filter((item): item is { stored: ModelSelection; resolved: ModelSelection } => item !== null);
+    const servable = checked.filter((item): item is { stored: ModelSelection; resolved: ModelSelection; weight: number } => item !== null);
     if (servable.length === 0) return fallbackDefault();
 
     const now = Date.now();
-    const eligible: Array<{ stored: ModelSelection; resolved: ModelSelection }> = [];
+    const eligible: Array<{ stored: ModelSelection; resolved: ModelSelection; weight: number }> = [];
     const cooling: Array<{ stored: ModelSelection; untilAt: number }> = [];
     for (const item of servable) {
       const row = cooldownFor.get(item.stored.providerId, item.stored.model, now) as { until_at: number } | undefined;
@@ -328,30 +328,30 @@ export function createSettingsRuntime(ctx: Ctx) {
     }
 
     const drawn = db.transaction(() => {
-      const currentRows = roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number }>;
-      const pickedMap = new Map<string, boolean>();
+      const currentRows = roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number; weight: number }>;
+      const pickedMap = new Map<string, number>();
       for (const row of currentRows) {
-        pickedMap.set(selectionKey({ providerId: row.provider_id, model: row.model, reasoningLevel: row.reasoning_level }), row.picked !== 0);
+        pickedMap.set(selectionKey({ providerId: row.provider_id, model: row.model, reasoningLevel: row.reasoning_level }), row.picked);
       }
       const resetStmt = db.prepare(`UPDATE chief_model_pool SET picked=0 WHERE host_id=? AND role=?`);
       const markStmt = db.prepare(
-        `UPDATE chief_model_pool SET picked=1 WHERE host_id=? AND role=? AND provider_id=? AND model=? AND reasoning_level=?`,
+        `UPDATE chief_model_pool SET picked=picked+1 WHERE host_id=? AND role=? AND provider_id=? AND model=? AND reasoning_level=?`,
       );
       const picks: ModelSelection[] = [];
       for (let i = 0; i < count; i++) {
         const candidates = eligible.map((item) => {
           const key = selectionKey(item.stored);
-          return { key, entry: item, picked: pickedMap.get(key) ?? false };
+          return { key, entry: item, weight: item.weight, picked: pickedMap.get(key) ?? 0 };
         });
         const draw = drawFromShuffleBag(candidates, opts?.random);
         if (!draw) break;
         if (draw.resetRound) {
           resetStmt.run(hostId, role);
-          for (const key of pickedMap.keys()) pickedMap.set(key, false);
+          for (const key of pickedMap.keys()) pickedMap.set(key, 0);
         }
         const { stored, resolved } = draw.chosen.entry;
         markStmt.run(hostId, role, stored.providerId, stored.model, stored.reasoningLevel);
-        pickedMap.set(draw.chosen.key, true);
+        pickedMap.set(draw.chosen.key, (pickedMap.get(draw.chosen.key) ?? 0) + 1);
         picks.push(resolved);
       }
       return picks;

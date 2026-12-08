@@ -9,7 +9,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "./src/rpcContract";
-import type { ModelConfiguration, ModelPoolEntry, ModelSelection } from "./src/types";
+import { POOL_WEIGHT_MAX, type ModelConfiguration, type ModelPoolEntry, type ModelSelection, type PoolSelection } from "./src/types";
 
 const poolKey = (selection: Pick<ModelSelection, "providerId" | "model" | "reasoningLevel">) =>
   `${selection.providerId}\u0000${selection.model}\u0000${selection.reasoningLevel}`;
@@ -183,7 +183,7 @@ function ChiefModelSettings() {
   );
 
   const saveReviewerPool = useCallback(
-    (hostId: string, selections: ModelSelection[]) => {
+    (hostId: string, selections: PoolSelection[]) => {
       setError(null);
       setPoolDuplicateError((current) => ({ ...current, [hostId]: null }));
       setDraftAddHost((current) => (current[hostId] ? { ...current, [hostId]: false } : current));
@@ -245,13 +245,14 @@ function ChiefModelSettings() {
           {ROLES.map(({ role, label, hint }) => {
             if (role === "reviewer") {
               const pool: ModelPoolEntry[] = host.reviewerPool
-                ?? (host.selections.reviewer ? [{ ...host.selections.reviewer, unusable: host.unusable.includes("reviewer") }] : []);
+                ?? (host.selections.reviewer ? [{ ...host.selections.reviewer, weight: 1, unusable: host.unusable.includes("reviewer") }] : []);
               const isDrafting = Boolean(draftAddHost[host.hostId]);
               const duplicateMessage = poolDuplicateError[host.hostId];
-              const toSelection = (entry: ModelPoolEntry): ModelSelection => ({
+              const toSelection = (entry: ModelPoolEntry): PoolSelection => ({
                 providerId: entry.providerId,
                 model: entry.model,
                 reasoningLevel: entry.reasoningLevel,
+                weight: entry.weight,
               });
               const addModel = () => {
                 if (!host.fallback) return;
@@ -260,7 +261,7 @@ function ChiefModelSettings() {
                   setDraftAddHost((current) => ({ ...current, [host.hostId]: true }));
                   return;
                 }
-                saveReviewerPool(host.hostId, [...pool.map(toSelection), host.fallback]);
+                saveReviewerPool(host.hostId, [...pool.map(toSelection), { ...host.fallback, weight: 1 }]);
               };
               return (
                 <div key={role} className="mt-3 flex flex-wrap items-start gap-3">
@@ -276,7 +277,7 @@ function ChiefModelSettings() {
                             hostId={host.hostId}
                             value={host.fallback}
                             disabled={!host.connected}
-                            onPick={(next) => saveReviewerPool(host.hostId, [next])}
+                            onPick={(next) => saveReviewerPool(host.hostId, [{ ...next, weight: 1 }])}
                           />
                         ) : (
                           <span className="text-xs text-muted-foreground">No model catalog to choose from.</span>
@@ -299,10 +300,24 @@ function ChiefModelSettings() {
                                 }
                                 saveReviewerPool(
                                   host.hostId,
-                                  pool.map((item, itemIndex) => (itemIndex === index ? next : toSelection(item))),
+                                  pool.map((item, itemIndex) => (itemIndex === index ? { ...next, weight: item.weight } : toSelection(item))),
                                 );
                               }}
                             />
+                            {pool.length >= 2 ? (
+                              <select
+                                aria-label="Weight"
+                                value={entry.weight}
+                                disabled={!host.connected}
+                                onChange={(event) => saveReviewerPool(
+                                  host.hostId,
+                                  pool.map((item, itemIndex) => ({ ...toSelection(item), weight: itemIndex === index ? Number(event.target.value) : item.weight })),
+                                )}
+                                className="h-7 rounded-md border border-input px-2 text-xs"
+                              >
+                                {Array.from({ length: POOL_WEIGHT_MAX }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+                              </select>
+                            ) : null}
                             {entry.unusable ? (
                               <span className="text-xs text-destructive">
                                 This machine cannot serve that model; skipped at review time.
@@ -330,7 +345,7 @@ function ChiefModelSettings() {
                                   return;
                                 }
                                 setDraftAddHost((current) => ({ ...current, [host.hostId]: false }));
-                                saveReviewerPool(host.hostId, [...pool.map(toSelection), next]);
+                                saveReviewerPool(host.hostId, [...pool.map(toSelection), { ...next, weight: 1 }]);
                               }}
                             />
                             <span className="text-xs text-muted-foreground">Pick a different model to add</span>
@@ -358,7 +373,7 @@ function ChiefModelSettings() {
                           ) : null}
                           {pool.length >= 2 ? (
                             <span className="text-xs text-muted-foreground">
-                              Equal pool · picks randomly without repeating until all healthy models run.
+                              Weighted pool · a model with weight N gets N picks per round.
                             </span>
                           ) : null}
                         </div>

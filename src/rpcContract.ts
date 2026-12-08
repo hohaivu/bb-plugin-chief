@@ -1,7 +1,7 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { modelRoleSchema, roleSchema, workerKindSchema } from "./core/roles";
-import { managedThreadSchema, modelConfigurationSchema, modelSelectionSchema } from "./types";
+import { managedThreadSchema, modelConfigurationSchema, modelSelectionSchema, poolSelectionSchema } from "./types";
 
 export const rpcContract = defineRpcContract({
   status: {
@@ -31,7 +31,7 @@ export const rpcContract = defineRpcContract({
   setReviewerPool: {
     input: z.object({
       hostId: z.string().trim().min(1),
-      selections: z.array(modelSelectionSchema),
+      selections: z.array(poolSelectionSchema),
     }).strict(),
     output: z.object({ ok: z.literal(true) }).strict(),
   },

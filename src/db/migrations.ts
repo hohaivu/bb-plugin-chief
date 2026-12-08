@@ -706,4 +706,6 @@ export const MIGRATIONS = [
     `UPDATE chief_research_calls SET role='researcher' WHERE role='architect'`,
     // A planner launched before research moved into the planner never got a facts.md order: '' marks it unbound, so its plan is admitted without facts.
     `UPDATE managed_threads SET research_thread_id='' WHERE role='planner' AND research_thread_id IS NULL`,
+    // Weighted Reviewer pool: an entry with weight N gets N picks per round.
+    `ALTER TABLE chief_model_pool ADD COLUMN weight INTEGER NOT NULL DEFAULT 1`,
 ];

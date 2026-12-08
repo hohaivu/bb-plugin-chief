@@ -415,10 +415,11 @@ describe("Reviewer model pool UI", () => {
     const section = app.settingsSections.find((candidate) => candidate.id === "models")!;
     const opus = { providerId: "claude-code", model: "claude-opus-5", reasoningLevel: "high" as const };
     const gemini = { providerId: "acp-antigravity", model: "gemini-3-pro", reasoningLevel: "high" as const };
+    const w = <T extends object>(selection: T) => ({ ...selection, weight: 1 });
     const configuration = {
       hosts: [baseHost({
         selections: { ...baseHost().selections, reviewer: opus },
-        reviewerPool: [{ ...opus, unusable: false }],
+        reviewerPool: [{ ...opus, weight: 1, unusable: false }],
       })],
     };
     const rendered = renderSlot<Record<string, never>, typeof rpcContract>(section, {}, {
@@ -432,17 +433,18 @@ describe("Reviewer model pool UI", () => {
 
     const reviewerRow = () => within(rendered.getByText("Reviewer", { selector: "div" }).closest("div.mt-3") as HTMLElement);
     expect(reviewerRow().getByRole("button", { name: "Use BB default" })).toBeTruthy();
-    expect(reviewerRow().queryByText(/Equal pool/)).toBeNull();
+    expect(reviewerRow().queryByText(/Weighted pool/)).toBeNull();
+    expect(reviewerRow().queryByLabelText("Weight")).toBeNull();
 
     // 1. Clicking "Add model" when fallback is not in pool appends immediately.
     fireEvent.click(reviewerRow().getByRole("button", { name: "Add model" }));
     await vi.waitFor(() =>
       expect(rendered.rpcCalls).toContainEqual({
         method: "setReviewerPool",
-        input: { hostId: "host_1", selections: [opus, baseHost().fallback] },
+        input: { hostId: "host_1", selections: [w(opus), w(baseHost().fallback)] },
       }),
     );
-    expect(reviewerRow().getByText(/Equal pool/)).toBeTruthy();
+    expect(reviewerRow().getByText(/Weighted pool/)).toBeTruthy();
     expect(reviewerRow().getAllByRole("button", { name: "Remove" })).toHaveLength(2);
 
     const pickIn = (picker: HTMLElement, next: { providerId: string; model: string; reasoningLevel: string }) => {
@@ -468,7 +470,7 @@ describe("Reviewer model pool UI", () => {
     await vi.waitFor(() =>
       expect(rendered.rpcCalls).toContainEqual({
         method: "setReviewerPool",
-        input: { hostId: "host_1", selections: [opus, baseHost().fallback, gemini] },
+        input: { hostId: "host_1", selections: [w(opus), w(baseHost().fallback), w(gemini)] },
       }),
     );
     expect(reviewerRow().queryByText("Pick a different model to add")).toBeNull();
@@ -484,14 +486,14 @@ describe("Reviewer model pool UI", () => {
     await vi.waitFor(() =>
       expect(rendered.rpcCalls).toContainEqual({
         method: "setReviewerPool",
-        input: { hostId: "host_1", selections: [opus, baseHost().fallback] },
+        input: { hostId: "host_1", selections: [w(opus), w(baseHost().fallback)] },
       }),
     );
     fireEvent.click(reviewerRow().getAllByRole("button", { name: "Remove" })[0]!);
     await vi.waitFor(() =>
       expect(rendered.rpcCalls).toContainEqual({
         method: "setReviewerPool",
-        input: { hostId: "host_1", selections: [baseHost().fallback] },
+        input: { hostId: "host_1", selections: [w(baseHost().fallback)] },
       }),
     );
     fireEvent.click(reviewerRow().getByRole("button", { name: "Use BB default" }));
@@ -512,6 +514,15 @@ describe("Reviewer model pool UI", () => {
     expect(reviewerRow().getByText("Pick a different model to add")).toBeTruthy();
     fireEvent.click(reviewerRow().getByRole("button", { name: "Cancel" }));
     expect(reviewerRow().queryByText("Pick a different model to add")).toBeNull();
+
+    // 5. Changing a row's Weight sends that weight and keeps the others.
+    fireEvent.change(reviewerRow().getAllByLabelText("Weight")[1]!, { target: { value: "4" } });
+    await vi.waitFor(() =>
+      expect(rendered.rpcCalls).toContainEqual({
+        method: "setReviewerPool",
+        input: { hostId: "host_1", selections: [w(opus), { ...baseHost().fallback, weight: 4 }] },
+      }),
+    );
   });
 
   test("shows per-entry unusable warning and prevents save loops when picker re-reports serviceTier", async () => {
@@ -522,7 +533,7 @@ describe("Reviewer model pool UI", () => {
     const configuration = {
       hosts: [baseHost({
         selections: { ...baseHost().selections, reviewer: stale },
-        reviewerPool: [{ ...stale, unusable: true }, { ...opus, unusable: false }],
+        reviewerPool: [{ ...stale, weight: 1, unusable: true }, { ...opus, weight: 1, unusable: false }],
       })],
     };
     const rendered = renderSlot<Record<string, never>, typeof rpcContract>(section, {}, {
