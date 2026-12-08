@@ -9,7 +9,7 @@ import { chiefInstructions } from "../src/runtime/host";
 const { roleRules } = createRoleRules(bbCommands);
 import { reviewerPrompt } from "../src/review/reviewBrief";
 import { helperPrompt, LENSES, lensSection, loadLenses } from "../src/review/lenses";
-import { architectBrief } from "../src/architect/architect";
+import { researcherBrief } from "../src/research/researcher";
 
 const dir = join(__dirname, "../src/prompts");
 
@@ -73,7 +73,7 @@ test("a missing required prompt names its source path", () => {
 });
 
 test("every role and kind gets filled rules", () => {
-  const cases = [["planner"], ["advisor"], ["architect"], ["reviewer"], ["worker", null], ["worker", "designer"], ["worker", "spec-writer"]] as const;
+  const cases = [["planner"], ["advisor"], ["researcher"], ["reviewer"], ["worker", null], ["worker", "designer"], ["worker", "spec-writer"]] as const;
   for (const [role, kind] of cases) {
     const text = roleRules(role, kind);
     expect(text.trim()).not.toBe("");
@@ -81,7 +81,7 @@ test("every role and kind gets filled rules", () => {
   }
 });
 
-test("reviewer, helper and Architect prompts are filled in every case", () => {
+test("reviewer, helper and Researcher prompts are filled in every case", () => {
   const texts: string[] = [];
   const b = [true, false];
   for (const feature of b) for (const reshape of b) for (const contextFile of b) for (const pinned of b)
@@ -89,7 +89,7 @@ test("reviewer, helper and Architect prompts are filled in every case", () => {
   const lens = { name: "UX", text: "t" };
   for (const n of [1, 4]) for (const context of ["## Impact slice\n- x", ""]) texts.push(helperPrompt({ targets: "- t", context, slice: context !== "", lens, offered: LENSES.slice(0, n) }));
   for (const n of [1, 4]) texts.push(lensSection(loadLenses().slice(0, n), "/d", {}, bbCommands).join("\n"));
-  for (const helperExecution of [{}, { providerId: "codex", model: "m" }]) for (const epicRules of [undefined, "rules"])
-    texts.push(architectBrief({ chiefThreadId: "thr_c", question: "q", helperExecution, maxResultLength: 1, epicRules, commands: bbCommands }));
+  for (const helperExecution of [{}, { providerId: "codex", model: "m" }])
+    texts.push(researcherBrief({ chiefThreadId: "thr_c", question: "q", helperExecution, maxResultLength: 1, commands: bbCommands }));
   for (const text of texts) expect(text).not.toContain("{{");
 });

@@ -128,7 +128,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;

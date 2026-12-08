@@ -72,7 +72,7 @@ describe("Chief backend", () => {
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts,
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"], opts,
     );
     const worker = await delegate(state, chief.threadId);
     const branchReview = await chiefReview(state, chief.threadId, { branch: "feature/legacy-fix" });
@@ -176,7 +176,7 @@ describe("Chief backend", () => {
     const alert = state.sent.at(-1).input[0].text as string;
     const planArgs = /chief_plan \(([^)]*)\)/.exec(alert)![1]!;
     const params = Object.fromEntries(planArgs.split(", ").map((pair) => pair.split(": ")));
-    expect(Object.keys(params).sort()).toEqual(["branch", "undesignedReason"]);
+    expect(Object.keys(params).sort()).toEqual(["branch"]);
     await tool(state, "chief_plan", { mission: "Fix the findings", ...params }, chief.threadId);
     expect((await status(state)).threads.filter((row) => row.role === "planner")).toHaveLength(1);
     const { params: delegated } = await followRoute(state, chief.threadId, alert);
@@ -196,14 +196,14 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     const configured = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chief.threadId));
-    expect(inOrder(configured.instructions, ["chief_architect", "chief_plan", "chief_forge_init", "chief_delegate"])).toBe(true);
+    expect(inOrder(configured.instructions, ["chief_plan", "chief_forge_init", "chief_delegate"])).toBe(true);
   });
 
   test("does not double a role prefix Chief already typed", async () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.callAgentTool("chief_plan", {
-      title: "Plan · X", mission: "Propose how to fix totals", undesignedReason: "small fix",
+      title: "Plan · X", mission: "Propose how to fix totals",
     }, { threadId: chief.threadId, projectId: "proj_1" });
     expect(state.spawned.at(-1)?.title).toBe("Plan · X");
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -220,7 +220,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     const plan = await state.harness.behavior.callAgentTool("chief_plan", {
-      title: "Rework checkout", mission: "Propose how to fix totals", undesignedReason: "small fix",
+      title: "Rework checkout", mission: "Propose how to fix totals",
     }, { threadId: chief.threadId, projectId: "proj_1" });
 
     const spawned = state.spawned.at(-1);
@@ -245,7 +245,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -285,7 +285,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -313,7 +313,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -366,7 +366,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -404,7 +404,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -420,7 +420,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -450,7 +450,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -476,7 +476,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -505,7 +505,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -526,7 +526,7 @@ describe("Chief backend", () => {
   // Contract (wave 1, flag storage): an array plan stores each wave's feature and reshape as exact booleans (false by default); a raw string plan never reaches storage.
   // Catches: storing both flags false for every wave (a reported feature plan then loses its native-design check), swapping the two flags, or storing keys on a string plan.
   const plannerOf = async (state: Awaited<ReturnType<typeof setup>>, chiefId: string) => {
-    await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], { threadId: chiefId, projectId: "proj_1" });
+    await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"], { threadId: chiefId, projectId: "proj_1" });
     return (await status(state)).threads.find((row) => row.role === "planner")!;
   };
   const persistedWaves = (state: Awaited<ReturnType<typeof setup>>, plannerId: string) =>
@@ -594,7 +594,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
-    await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);
+    await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"], opts);
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
     await state.harness.behavior.callAgentTool("chief_report", {
       state: "ready", result: "One wave", plan: [{ body: PLAN_FIXTURE, dependsOn: [] }],

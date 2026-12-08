@@ -24,12 +24,12 @@ const ROLES = [
   { role: "spec-writer", label: "Spec Writer", hint: "Keeps docs/specs, docs/INDEX.md and docs/decisions current." },
   { role: "reviewer", label: "Reviewer", hint: "Reviews finished work." },
   { role: "advisor", label: "Advisor", hint: "Diagnoses work that keeps failing review." },
-  { role: "architect", label: "Architect", hint: "Designs work and answers Chief's questions, read-only." },
-  { role: "research-helper", label: "Research helper", hint: "Reads code for the Architect; a cheaper model fits." },
+  { role: "researcher", label: "Researcher", hint: "Answers Chief's questions, read-only." },
+  { role: "research-helper", label: "Research helper", hint: "Reads code for the Researcher and the planner; a cheaper model fits." },
 ] as const;
 
 /** A role with no pick of its own that runs on another role's pick. */
-const INHERITS = { designer: "worker", "spec-writer": "worker", "research-helper": "architect" } as const;
+const INHERITS = { designer: "worker", "spec-writer": "worker", "research-helper": "researcher" } as const;
 
 function Crown({ plus = false }: { plus?: boolean }) {
   return (
@@ -223,7 +223,7 @@ function ChiefModelSettings() {
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          Chief, its planners, workers, designers, reviewers, advisors, and architects can each run on their own model. A role
+          Chief, its planners, workers, designers, reviewers, advisors, and researchers can each run on their own model. A role
           without a selection uses BB&apos;s own default for the project.
         </p>
         <button
@@ -373,7 +373,7 @@ function ChiefModelSettings() {
             }
             const selection = host.selections[role];
             const inherits = role in INHERITS ? INHERITS[role as keyof typeof INHERITS] : null;
-            const inheritsLabel = inherits === "worker" ? "Worker" : "Architect";
+            const inheritsLabel = inherits === "worker" ? "Worker" : "Researcher";
             const value = selection ?? (inherits ? host.selections[inherits] : null) ?? host.fallback;
             return (
               <div key={role} className="mt-3 flex flex-wrap items-center gap-3">

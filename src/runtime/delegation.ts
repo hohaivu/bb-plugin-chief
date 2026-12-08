@@ -6,10 +6,11 @@ import { worktreeEnvironment } from "../research/managedSpawn";
 import { heavySlotCount } from "../research/heavySlots";
 import { isReady, isSettled } from "../plan/waveSchedule";
 import { repairTarget, type ReviewGate } from "../db/threadStore";
-import { CONTINUE_REMINDERS, planAdmissions, planOnly } from "../core/roles";
-import { type FailEntry, type ManagedRow, type ReportFinding, terminal } from "../types";
+import { CONTINUE_REMINDERS, EPIC_ONLY, planAdmissions, planOnly } from "../core/roles";
+import { type FailEntry, type ManagedRow, type ModelSelection, type ReportFinding, terminal } from "../types";
 import { clip } from "../core/text";
-import { isEpicArchitect, parseEpic } from "../architect/epic";
+import { isEpicPlan, loadEpicRules, parseEpic } from "../plan/epic";
+import { MAX_RESULT_LENGTH } from "./constants";
 import { prMerged } from "../forge/forge";
 import { z } from "zod";
 import { consultParams, delegateParams, logParams, planParams } from "../tools/shapes";
@@ -29,47 +30,52 @@ export function createDelegation(ctx: Ctx) {
     return branch ? worktreeEnvironment(await ctx.projectHost(projectId), branch) : { type: "project-default" as const };
   }
 
+  /** The spawn modes of one launch (a planner or a Researcher) and its research helpers, all checked against one read of Chief's mode.
+   * With `research`, the helpers run on the explicit Research helper pick (cooldown-checked) when one is stored, else on the role's own `execution`.
+   * Without `inheritChiefMode` (an unverified caller, e.g. the CLI) every launch keeps the project default permission mode. */
+  async function launchModes(chiefThreadId: string, hostId: string | null, projectId: string, execution: Partial<ModelSelection>, research = true, inheritChiefMode = true) {
+    const chiefMode = inheritChiefMode ? (await ctx.host.threads.defaults(chiefThreadId).catch(() => null))?.permissionMode ?? null : null;
+    const permissionMode = await ctx.permissionModeFor(chiefThreadId, hostId, projectId, execution.providerId, chiefMode);
+    const picked = research && hostId && ctx.readRoleModel(hostId, "research-helper") ? await ctx.spawnExecution("research-helper", hostId, projectId) : null;
+    const helperExecution: Partial<ModelSelection> = picked ?? execution;
+    const helperPermissionMode = helperExecution.providerId === execution.providerId ? permissionMode
+      : await ctx.permissionModeFor(chiefThreadId, hostId, projectId, helperExecution.providerId, chiefMode);
+    return { permissionMode, helperExecution, helperPermissionMode };
+  }
+
   /** A plan is read-only work in the project-default environment — its own worktree in projects whose default is a worktree, else the project checkout; with a branch, a fresh worktree on it. Nothing is implemented until Chief delegates. */
-  async function startPlan(params: z.infer<typeof planParams>, callerThreadId?: string | null) {
+
+  /** `verifiedChief`: only the chief_plan tool, which verified the caller as the active Chief, lends the planner Chief's permission mode. */
+  async function startPlan(params: z.infer<typeof planParams>, callerThreadId?: string | null, verifiedChief = false) {
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
-    const revision = params.revises ? revisionInput(params.revises, chief.thread_id) : undefined;
-    // A revision keeps the design its original planner was bound to; every refusal below runs before any freshen or spawn.
-    const revised = params.revises ? store.get(params.revises) : undefined;
-    const architectThreadId = params.architectThreadId ?? revised?.research_thread_id ?? undefined;
-    if (!architectThreadId && !params.revises && !params.undesignedReason) {
-      throw new Error("chief_plan needs architectThreadId (an Architect with an approved design) or undesignedReason.");
+    const epicRules = params.mode === "epic" ? loadEpicRules() : undefined;
+    if (params.mode === "epic" && epicRules === undefined) {
+      throw new Error("chief_plan did not start: epic mode needs the plugin's epic rules file epic-rules.md (dist/prompts/epic-rules.md or src/prompts/epic-rules.md), which is missing. Reinstall or rebuild the plugin.");
     }
-    let design: { architectThreadId: string; designPath: string; factsPath: string } | undefined;
+    const revision = params.revises ? revisionInput(params.revises, chief.thread_id) : undefined;
+    // A revision keeps the binding its original planner had; every refusal below runs before any freshen or spawn.
+    const revised = params.revises ? store.get(params.revises) : undefined;
     let researchReportSeq: number | null = null;
     if (revised?.research_thread_id) {
-      // A revision reads only the exact snapshot pair its original plan was bound to.
-      const bound = await approvedDesign(revised.research_thread_id, revised.research_report_seq, projectId);
-      design = { architectThreadId: revised.research_thread_id, designPath: bound.designPath, factsPath: bound.factsPath };
+      // A revision reads only the exact facts snapshot its original plan was bound to.
+      revision!.factsPath = (await boundFacts(revised.research_thread_id, revised.research_report_seq, projectId)).factsPath;
       researchReportSeq = revised.research_report_seq;
-    } else if (architectThreadId) {
-      const architect = store.get(architectThreadId);
-      if (!architect || architect.role !== "architect" || !ctx.controlsThread(architect, chief.thread_id)) throw new Error(`No managed Architect ${architectThreadId} for this Chief.`);
-      if (isEpicArchitect(architect)) throw new Error(`Architect ${architectThreadId} is an epic Architect: its epic becomes issues through chief_epic, not a plan. Plan each slice later with its own chief_architect or chief_plan.`);
-      if (architect.last_report_state !== "ready" || (architect.state !== "ready" && architect.state !== "complete")) {
-        throw new Error(`Architect ${architectThreadId} has no approved design yet: its last report is ${architect.last_report_state ?? "missing"}; wait for its ready report.`);
-      }
-      // bindDesign refuses a missing or empty design.md: the file is the Design signal.
-      const bound = await bindDesign(architect, projectId);
-      researchReportSeq = architect.report_seq;
-      design = { architectThreadId, designPath: bound.designPath, factsPath: bound.factsPath };
     }
     // A revision stays on the branch its original planner read.
     const branch = params.branch ?? revised?.branch ?? undefined;
-    const prepared = await ctx.managedSpawn.prepare(projectId, { role: "planner", hostId: await ctx.projectHostId(projectId) });
-    const title = `Plan · ${params.title.replace(/^Plan · /, "")}`;
+    const hostId = (await ctx.projectHostId(projectId)) ?? null;
+    const prepared = await ctx.managedSpawn.prepare(projectId, { role: "planner", hostId });
+    // A revision runs no research, so its helpers (none) keep the planner's execution.
+    const { permissionMode, helperExecution, helperPermissionMode } = await launchModes(chief.thread_id, hostId, projectId, prepared.execution, !revision, verifiedChief);
+    const title = epicRules !== undefined ? `Epic · ${params.title.replace(/^Epic · /, "")}` : `Plan · ${params.title.replace(/^Plan · /, "")}`;
     const prompt = plannerBrief({
       title: params.title, chiefThreadId: chief.thread_id, mission: params.mission, context: params.context,
-      revision, branch, design, undesignedReason: params.undesignedReason,
+      revision, branch, ...(epicRules !== undefined ? { epic: { rules: epicRules, maxResultLength: MAX_RESULT_LENGTH } } : {}), commands: ctx.host.commands, helperExecution, helperPermissionMode,
     });
     const warning = branch ? null : await ctx.freshenChiefCheckout(chief, "planner");
     const thread = await ctx.managedSpawn.launch(prepared,
-      { projectId, environment: await readerEnvironment(projectId, branch), title, prompt },
-      { role: "planner", chiefThreadId: chief.thread_id, replacesThreadId: params.revises ?? null, researchThreadId: architectThreadId ?? null, researchReportSeq, ...(branch ? { branch } : {}) },
+      { projectId, environment: await readerEnvironment(projectId, branch), title, prompt, extra: permissionMode ? { permissionMode } : {} },
+      { role: "planner", chiefThreadId: chief.thread_id, replacesThreadId: params.revises ?? null, researchThreadId: revised?.research_thread_id ?? null, researchReportSeq, planMode: params.mode ?? null, ...(branch ? { branch } : {}) },
       // Earlier revision attempts that failed or stopped are superseded atomically with the new one.
       params.revises ? (newId) => {
         const now = Date.now();
@@ -80,47 +86,32 @@ export function createDelegation(ctx: Ctx) {
     return { threadId: thread.id, title, projectId, ...(warning ? { warning } : {}) };
   }
 
-  /** The user-approved design bound to a plan: write-once snapshots of design.md and the full ready result, keyed by the architect's
-   * ready report, in its Chief artifact dir. An existing snapshot is reused and never rewritten, so the design cannot change under a plan. */
-  async function bindDesign(architect: ManagedRow, projectId: string) {
-    const id = architect.thread_id;
-    const designName = `design-approved-r${architect.report_seq}.md`;
-    const factsName = `facts-approved-r${architect.report_seq}.md`;
-    const snapshot = async (name: string, source: () => Promise<string>) => {
-      // A failed read must not look like "absent": the snapshot is write-once.
-      const existing = await ctx.readArtifactIfPresent(id, projectId, name).catch((error) => {
-        throw new Error(`Could not read ${name} for architect ${id} (${String((error as Error)?.message ?? error).slice(0, 200)}); nothing was started. Retry chief_plan.`);
-      });
-      if (existing) return existing;
-      const text = await source();
-      return { path: await ctx.writeArtifact(id, projectId, name, text), text };
-    };
-    const designSnap = await snapshot(designName, async () => {
-      const text = await ctx.readStorageFile(id, "design.md");
-      if (!text?.trim()) throw new Error(`Architect ${id}'s design.md is missing or empty; it cannot be planned.`);
-      if (text.length > 40_000) throw new Error(`Architect ${id}'s design.md is ${text.length} characters, over the 40,000 limit; ask it to shorten the design.`);
-      return text;
+  /** A write-once snapshot artifact of `ownerId`: an existing one is reused and never rewritten; else `source` is written once. A failed read never looks like "absent". */
+  async function snapshot(ownerId: string, projectId: string, name: string, source: () => Promise<string>) {
+    const existing = await ctx.readArtifactIfPresent(ownerId, projectId, name).catch((error) => {
+      throw new Error(`Could not read ${name} for ${ownerId} (${String((error as Error)?.message ?? error).slice(0, 200)}); nothing was started. Retry.`);
     });
-    const factsSnap = await snapshot(factsName, async () => {
-      if (!architect.result?.trim()) throw new Error(`Architect ${id}'s ready report has no result (fact report).`);
-      return architect.result;
-    });
-    return { designPath: designSnap.path, factsPath: factsSnap.path, designText: designSnap.text };
+    if (existing) return existing;
+    const text = await source();
+    return { path: await ctx.writeArtifact(ownerId, projectId, name, text), text };
   }
 
-  /** A plan's bound design: reads only the exact snapshot pair of ready report `seq`; never design.md, never creates. Missing or unreadable refuses. */
-  async function approvedDesign(architectId: string, seq: number | null, projectId: string) {
-    if (seq == null) throw new Error(`The plan's design binding to architect ${architectId} has no ready report; nothing was started.`);
-    const read = async (name: string) => {
-      const found = await ctx.readArtifactIfPresent(architectId, projectId, name).catch((error) => {
-        throw new Error(`Could not read ${name} for architect ${architectId} (${String((error as Error)?.message ?? error).slice(0, 200)}); nothing was started. Retry.`);
-      });
-      if (!found) throw new Error(`The approved design snapshot ${name} of architect ${architectId} is missing; nothing was started.`);
-      return found;
-    };
-    const designSnap = await read(`design-approved-r${seq}.md`);
-    const factsSnap = await read(`facts-approved-r${seq}.md`);
-    return { designPath: designSnap.path, factsPath: factsSnap.path, designText: designSnap.text };
+  /** A planner's facts.md text, refused when missing, empty or over 40,000 characters. */
+  async function plannerFacts(plannerId: string) {
+    const text = await ctx.readStorageFile(plannerId, "facts.md");
+    if (!text?.trim()) throw new Error(`planner ${plannerId}'s facts.md is missing or empty; write the fact report to facts.md in your storage folder first.`);
+    if (text.length > 40_000) throw new Error(`planner ${plannerId}'s facts.md is ${text.length} characters, over the 40,000 limit; shorten it.`);
+    return text;
+  }
+
+  /** A plan's bound facts snapshot of ready report `seq`, recreated once from a planner's facts.md when intake's write failed. Missing or unreadable refuses. */
+  async function boundFacts(boundId: string, seq: number | null, projectId: string): Promise<{ factsPath: string }> {
+    if (seq == null) throw new Error(`The plan's facts binding to ${boundId} has no ready report; nothing was started.`);
+    const name = `facts-approved-r${seq}.md`;
+    const facts = await snapshot(boundId, projectId, name, store.get(boundId)?.role === "planner"
+      ? () => plannerFacts(boundId)
+      : async () => { throw new Error(`The facts snapshot ${name} of ${boundId} is missing; nothing was started.`); });
+    return { factsPath: facts.path };
   }
 
   /** chief_plan revises: P is allowed only once P's one review asked for changes and no revision is in or working; returns the revision brief input. */
@@ -130,6 +121,7 @@ export function createDelegation(ctx: Ctx) {
     const refusal = ctx.planReview.revisionRefusal(planner);
     if (refusal.kind !== "ok") {
       switch (refusal.kind) {
+        case "epic": throw new Error(`${plannerId} is an epic planner: an epic is not revised. Relay the advisor's findings with chief_continue (threadId: ${plannerId}); the planner corrects epic.md.`);
         case "isRevision": throw new Error(`${plannerId} is already the revision of ${planner.replaces_thread_id}; a revision gets no review — delegate its waves.`);
         case "notChanges": throw new Error(ctx.planReviewRefusal(planner) ?? `Plan ${plannerId} needs no revision: only a plan whose one advisor review asked for changes is revised. Delegate it.`);
         case "delivered": throw new Error(`Plan ${plannerId} was revised by ${refusal.by?.thread_id ?? "an earlier revision"}: delegate ${refusal.by?.thread_id ?? "its"} waves.`);
@@ -150,39 +142,43 @@ export function createDelegation(ctx: Ctx) {
 
   async function startConsult(params: z.infer<typeof consultParams>, callerThreadId?: string | null) {
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
-    if (params.architectThreadId) return startEpicConsult(params, params.architectThreadId, chief.thread_id, projectId);
-    return startPlanConsult(params, params.planThreadId!, chief.thread_id, projectId);
+    if (isEpicPlan(store.get(params.planThreadId))) return startEpicConsult(params, params.planThreadId, chief.thread_id, projectId);
+    return startPlanConsult(params, params.planThreadId, chief.thread_id, projectId);
   }
 
-  /** A write-once snapshot `<name>` of an Architect's live epic.md, in its Chief artifact dir: an existing one is reused, never rewritten.
+  /** A write-once snapshot `<name>` of an epic planner's live epic.md, in its Chief artifact dir: an existing one is reused, never rewritten.
    * The live file must exist and parse before a new snapshot is written. Returns the snapshot path and its parsed epic. */
-  async function epicSnapshot(architect: ManagedRow, projectId: string, name: string) {
-    const id = architect.thread_id;
-    const existing = await ctx.readArtifactIfPresent(id, projectId, name).catch((error) => {
-      throw new Error(`Could not read ${name} for Architect ${id} (${clip(String((error as Error)?.message ?? error), 200)}); nothing was started. Retry.`);
+  async function epicSnapshot(planner: ManagedRow, projectId: string, name: string) {
+    const id = planner.thread_id;
+    const parse = (text: string) => {
+      const epic = parseEpic(text);
+      if ("errors" in epic) throw new Error(`Planner ${id}'s epic.md does not parse:\n${epic.errors.map((e) => `- ${e}`).join("\n")}`);
+      return epic;
+    };
+    let parsed: ReturnType<typeof parse> | undefined;
+    const { path, text } = await snapshot(id, projectId, name, async () => {
+      const live = await ctx.readStorageFile(id, "epic.md");
+      if (!live?.trim()) throw new Error(`Planner ${id}'s epic.md is missing or empty.`);
+      parsed = parse(live);
+      return live;
     });
-    const text = existing?.text ?? await ctx.readStorageFile(id, "epic.md");
-    if (!text?.trim()) throw new Error(`Architect ${id}'s epic.md is missing or empty.`);
-    const epic = parseEpic(text);
-    if ("errors" in epic) throw new Error(`Architect ${id}'s epic.md does not parse:\n${epic.errors.map((e) => `- ${e}`).join("\n")}`);
-    const path = existing?.path ?? await ctx.writeArtifact(id, projectId, name, text);
-    return { path, epic };
+    return { path, epic: parsed ?? parse(text) };
   }
 
-  /** chief_consult architectThreadId: the one advisor round of an epic Architect's epic.md, reviewed from a write-once snapshot. */
-  async function startEpicConsult(params: z.infer<typeof consultParams>, architectId: string, chiefThreadId: string, projectId: string) {
-    const architect = store.get(architectId);
-    if (!architect || !isEpicArchitect(architect) || !ctx.controlsThread(architect, chiefThreadId)) {
-      throw new Error(`No managed epic Architect ${architectId} for this Chief.`);
+  /** chief_consult planThreadId on an epic planner: the one advisor round of its epic.md, reviewed from a write-once snapshot. */
+  async function startEpicConsult(params: z.infer<typeof consultParams>, plannerId: string, chiefThreadId: string, projectId: string) {
+    const planner = store.get(plannerId);
+    if (!planner || !isEpicPlan(planner) || !ctx.controlsThread(planner, chiefThreadId)) {
+      throw new Error(`No managed epic planner ${plannerId} for this Chief.`);
     }
-    if (architect.plan_review !== "requested") {
-      throw new Error(architect.plan_review
-        ? `Epic Architect ${architectId} already had its one advisor round (${architect.plan_review}); an epic gets one round only.`
-        : `Epic Architect ${architectId} has not asked for its review: wait for its chief_report with epicReview.`);
+    if (planner.plan_review !== "requested") {
+      throw new Error(planner.plan_review
+        ? `Epic planner ${plannerId} already had its one advisor round (${planner.plan_review}); an epic gets one round only.`
+        : `Epic planner ${plannerId} has not asked for its review: wait for its chief_report with epicReview.`);
     }
-    return launchAdvisor(params, architectId, `Epic ${architectId} is already entering review.`, architect.branch, chiefThreadId, projectId, async () => {
-      const { path } = await epicSnapshot(architect, projectId, `epic-review-r${architect.report_seq}.md`);
-      return { epic: { architectThreadId: architectId, snapshotPath: path } };
+    return launchAdvisor(params, plannerId, `Epic ${plannerId} is already entering review.`, planner.branch, chiefThreadId, projectId, async () => {
+      const { path } = await epicSnapshot(planner, projectId, `epic-review-r${planner.report_seq}.md`);
+      return { epic: { plannerThreadId: plannerId, snapshotPath: path } };
     });
   }
 
@@ -490,11 +486,11 @@ export function createDelegation(ctx: Ctx) {
     if (instruction.trim().length > MAX_NUDGE_LENGTH) {
       throw new Error(`chief_continue is a short nudge of at most ${MAX_NUDGE_LENGTH} characters to a thread that is still working. ${row.role === "worker" ? handoff : ctx.rerouteSteps(row)}`);
     }
-    // Planners, reviewers, advisors, and architects all stay out of the files; only a worker
+    // Planners, reviewers, advisors, and researchers all stay out of the files; only a worker
     // edits. The instruction leads so the child reads what it says first, ahead of
     // the read-only reminder. steer-if-active steers a running turn instead of
     // waiting in BB's queue, and starts a turn when the thread is idle.
-    const reminder = row.role === "planner" ? planOnly() : CONTINUE_REMINDERS[row.role] ?? null;
+    const reminder = row.role === "planner" ? (isEpicPlan(row) ? EPIC_ONLY : planOnly()) : CONTINUE_REMINDERS[row.role] ?? null;
     const text = reminder ? `${instruction}\n\n${reminder}` : instruction;
     await ctx.host.threads.send(threadId, text, { mode: "steer-if-active", senderThreadId: effectiveChiefId });
     ctx.observe.event("nudge", row, `chars=${instruction.length}`);
@@ -556,6 +552,6 @@ export function createDelegation(ctx: Ctx) {
       }),
     ].filter((line) => line !== null).join("\n");
   }
-  return { appendPlanLog, approvedDesign, epicSnapshot, continueThread, delegate, planLog, stallCapNote, startConsult, startPlan };
+  return { appendPlanLog, boundFacts, launchModes, plannerFacts, snapshot, epicSnapshot, continueThread, delegate, planLog, stallCapNote, startConsult, startPlan };
 }
 

@@ -28,7 +28,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     await state.harness.behavior.runCli(
-      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+      ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
       { threadId: chief.threadId, projectId: "proj_1" },
     );
     const planner = (await status(state)).threads.find((row) => row.role === "planner")!;
@@ -47,7 +47,7 @@ describe("Chief backend", () => {
     const state = await setup();
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
-    if (role === "planner") await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], opts);
+    if (role === "planner") await state.harness.behavior.runCli(["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"], opts);
     if (role === "reviewer") await chiefReview(state, chief.threadId, { workerThreadId: (await readyWorker(state, chief.threadId)).threadId });
     if (role === "advisor") await planAdvisor(state, chief.threadId);
     const target = (await status(state)).threads.find((row) => row.role === role)!;

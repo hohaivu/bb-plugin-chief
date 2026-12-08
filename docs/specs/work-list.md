@@ -175,11 +175,11 @@ A `chief_report` writes a `report:<active_cycle>:` key for a row with a Chief. T
 
 A plan-chain row (a planner, a plan advisor or a revision) takes `planChainAction` first. It skips the steps below.
 
-1. Earlier role-specific lines: a gate line, a chat fix run, a `blocked` row, and an Architect line.
+1. Earlier role-specific lines: a gate line, a chat fix run, a `blocked` row, and a Researcher line.
 2. The Missing-Report line, for a worker row when `turnMissingReport` is true.
 3. The ready-state routes of the row.
 
-An idle design wave whose latest report is `ready` skips step 2. It keeps the approved-design route in step 3. Reason: `chief_owner_approval` admits that report. The reply and the Pending line must name the same route.
+An idle design wave whose latest report is `ready` skips step 2. It keeps the design route in step 3. Reason: `chief_owner_approval` admits that report. The reply and the Pending line must name the same route.
 
 A gated row is a worker or reviewer row that is not `complete` and that has one of these gates:
 
@@ -190,7 +190,7 @@ The gate route takes precedence for every gated row. This holds even where the r
 
 ### Plan chains: one owner
 
-A plan chain has one original planner P. Its plan advisors are the rows whose `plan_thread_id` is P. Its revisions are the planners whose `replaces_thread_id` is P. A chain is one level deep. Chief cannot consult a revision, and cannot revise a revision. An epic advisor's `plan_thread_id` names an Architect, so an epic advisor is not a plan advisor. See [Epic Architect and its advisor](#epic-architect-and-its-advisor).
+A plan chain has one original planner P. Its plan advisors are the rows whose `plan_thread_id` is P. Its revisions are the planners whose `replaces_thread_id` is P. A chain is one level deep. Chief cannot consult a revision, and cannot revise a revision. An epic advisor's `plan_thread_id` names an epic planner, so an epic advisor is not a plan advisor. See [Epic planner and its advisor](#epic-planner-and-its-advisor).
 
 `owner(row)` in `src/plan/planReview.ts` names one owner for each chain. Every row of a chain gets the same result. `planChainAction` in `src/runtime/nextAction.ts` renders the owner's line. Reason: four readers used different rules, and the advisor row repeated the planner line.
 
@@ -259,27 +259,43 @@ Only the owner row renders a line in Pending. The lines are:
 - After the delivered revision is archived or deleted, the owner table applies to the remaining rows. A completed task stays closed and refused. Reason: the removed revision no longer holds the result.
 - `chief_plan revises` still admits a new revision over an idle or blocked undelivered attempt. The new revision supersedes it, as at a219693. Reason: an undelivered attempt holds no result, so superseding it loses none. A busy attempt still refuses.
 
-### Epic Architect and its advisor
+### Epic planner and its advisor
 
-An epic Architect has `architect_mode` `epic`. No plan chain owns it. Its line comes from `architectNextLine` in `src/architect/architect.ts`. The first matching check gives the line:
+An epic planner has `plan_mode` `epic`. No plan chain owns it. Its line comes from `planChainAction` in `src/runtime/nextAction.ts`. The first matching check gives the line:
 
 | Order | Condition | Line |
 | --- | --- | --- |
-| 1 | `active` or `blocked`, `waitingOnUser` | Owner-wait route. `active` gives the design discussion line. `blocked` reads epic.md, escalates the round with `chief_escalate`, and writes it under Need you. |
-| 2 | `ready` | The user approved epic.md. Create the issues with `chief_epic`, then complete the Architect. |
-| 3 | `plan_review` `requested` | Start the one advisor review: `chief_consult` with `architectThreadId`. |
+| 1 | `active` or `blocked`, `waitingOnUser` | Owner-wait route (`waitingLine`). The planner waits for the user's answer. |
+| 2 | `ready` | The user approved epic.md. Create the epic issues with `chief_epic`, then complete the planner. |
+| 3 | `plan_review` `requested` | epic.md is complete. Start the one advisor review: `chief_consult` with `planThreadId`. |
 | 4 | `plan_review` `required` | Wait for the advisor's report, then relay it with `chief_continue`. |
 | 5 | None of the above | Generic fallback: the generic line of `nextAction`. No epic line applies. |
 
-- Checks 3 and 4 do not require `active`. A `blocked` epic without `waitingOnUser` gets the consult or wait line when its `plan_review` matches. Reason: the review state, not the Architect state, decides the epic's next step.
+- Checks 3 and 4 do not require `active`. A `blocked` epic without `waitingOnUser` gets the consult or wait line when its `plan_review` matches. Reason: the review state, not the planner state, decides the epic's next step.
 - Checks 1 and 2 never match together, because each needs a different state. Reason: `ready` never waits on the owner.
 
-An epic advisor is the advisor row whose `plan_thread_id` names an Architect. Reason: the row reviews epic.md, not a plan.
+An epic advisor is the advisor row whose `plan_thread_id` names an epic planner. Reason: the row reviews epic.md, not a plan.
 
 - `owner` in `src/plan/planReview.ts` gives an epic advisor no owner line. Reason: no plan chain holds it. `reviewsEpic` tells it apart.
-- When the advisor is `ready` or `blocked`, its line tells Chief to relay its report: `chief_continue` with the Architect id and the report path. Reason: the Architect corrects epic.md.
+- When the advisor is `ready` or `blocked`, its line tells Chief to relay its report: `chief_continue` with the planner id and the report path. Reason: the planner corrects epic.md.
 - An epic advisor gets no Missing-Report line. Reason: its `nextAction` returns only the relay line. The `noreport` alert still applies to it.
-- The roster row reads `reviews epic: <Architect id>`. Its idle text tells Chief to relay the findings with `chief_continue`, or to escalate. Reason: an epic gets one advisor round, so no new consult starts.
+- The roster row reads `reviews epic: <planner id>`. Its idle text tells Chief to relay the findings with `chief_continue`, or to escalate. Reason: an epic gets one advisor round, so no new consult starts.
+
+### Planner waiting on the user
+
+`waitingLine` in `src/runtime/nextAction.ts` gives the line of a planner with `waiting_on_user` set to 1. It applies only to a planner row. Its file is `epic.md` for an epic, else `facts.md`.
+
+- An `active` planner gets a line with its thread link. The line says the discussion waits on the user in that thread. It names no timeout. Reason: the planner asks the user in its own thread.
+- A `blocked` planner gets the `chief_escalate` route. The route names the round in the file that its blocker names, and asks the user to answer in the planner thread. Reason: the code says the questions could not be asked in the planner's thread.
+- A planner that is not waiting on the user gets no waiting line.
+- A row with `waiting_on_user` set to 1 is skipped by the stall check in `src/runtime/lifecycle.ts`. Reason: not stated in the code.
+
+### Planner Decision lines
+
+`decisionLines` in `src/runtime/roster.ts` shows a row's `Decision:` lines in the roster.
+
+- It shows at most 8 `Decision:` lines (`MAX_DECISIONS`). Each line is clipped at 300 characters (`MAX_DECISION_LENGTH`).
+- When it cuts a line or drops a line past the bound, it adds `Decisions cut: read every Decision line in full in <report path>`. Without a report path, it names `chief_inspect`. Reason: the roster budget never cuts a Decision line silently.
 
 ### Alert
 
@@ -297,9 +313,10 @@ The alert is separate from Pending. It reaches Chief once per turn.
 | Item | Code |
 | --- | --- |
 | Roster Pending block | `src/runtime/roster.ts`: `pendingBlock`, `pendingLines`, `todoLines`, `clipPendingBlock` |
+| Planner waiting line and Decision lines | `src/runtime/nextAction.ts`: `waitingLine`. `src/runtime/roster.ts`: `decisionLines` |
 | Missing-Report line | `src/runtime/lifecycle.ts`: `turnMissingReport`. `src/runtime/nextAction.ts`: `nextAction`, `missingReportLine`, `planChainAction`. `src/runtime/alerts.ts`: `stillDue` |
 | Plan chain owner | `src/plan/planReview.ts`: `owner`, `status`, `advisors`, `revisions`, `consultRefusal`, `revisionRefusal`, `reportRefusal`. `src/runtime/delegation.ts`: `startPlanConsult` |
-| Epic Architect and advisor | `src/architect/architect.ts`: `architectNextLine`. `src/plan/planReview.ts`: `reviewsEpic`. `src/runtime/nextAction.ts`: `nextAction` (the epic advisor relay line) |
+| Epic planner and advisor | `src/runtime/nextAction.ts`: `planChainAction` (the epic branch and the epic advisor relay line). `src/plan/planReview.ts`: `reviewsEpic` |
 | Decisions after-section | `src/runtime/decisions.ts`: `writeDecisions`. `src/tools/roster.ts` calls it for a todo-only change. |
 | Todo storage | `src/runtime/core.ts`: `chief_todos`, `todosForProject`, `closedTodosForProject` |
 | Chief to another Chief | `src/runtime/chiefs.ts`: `handOver` |

@@ -32,8 +32,8 @@ async function abandon(state: Awaited<ReturnType<typeof setup>>, hit: Promise<vo
   await service.done;
 }
 
-const architectStates = (state: Awaited<ReturnType<typeof setup>>) => state.db.prepare("SELECT thread_id, state FROM managed_threads WHERE role='architect' ORDER BY thread_id").all();
-const absorbedArchitect = (db: any, id: string) => db.prepare("INSERT INTO managed_threads (thread_id, role, project_id, title, state, status, created_at, updated_at) VALUES (?, 'architect', 'proj_1', ?, 'ready', 'idle', 1, 1)").run(id, id);
+const researcherStates = (state: Awaited<ReturnType<typeof setup>>) => state.db.prepare("SELECT thread_id, state FROM managed_threads WHERE role='researcher' ORDER BY thread_id").all();
+const absorbedResearcher = (db: any, id: string) => db.prepare("INSERT INTO managed_threads (thread_id, role, project_id, title, state, status, created_at, updated_at) VALUES (?, 'researcher', 'proj_1', ?, 'ready', 'idle', 1, 1)").run(id, id);
 
 describe("an abandoned supervisor tick", () => {
   test("bounded never starts its call under an already aborted signal", async () => {
@@ -86,7 +86,7 @@ describe("an abandoned supervisor tick", () => {
     let armed = false;
     const state = await setup({
       seed: ({ db }) => {
-        const insert = db.prepare("INSERT INTO managed_threads (thread_id, role, project_id, title, state, status, created_at, updated_at) VALUES (?, 'architect', 'proj_1', ?, 'ready', 'idle', 1, 1)");
+        const insert = db.prepare("INSERT INTO managed_threads (thread_id, role, project_id, title, state, status, created_at, updated_at) VALUES (?, 'researcher', 'proj_1', ?, 'ready', 'idle', 1, 1)");
         insert.run("thr_r1", "First"); insert.run("thr_r2", "Second");
       },
     });
@@ -104,7 +104,7 @@ describe("an abandoned supervisor tick", () => {
     first.release();
     await pause();
     expect(reads).toEqual(["thr_r1"]);
-    expect(state.db.prepare("SELECT thread_id, state FROM managed_threads WHERE role='architect' ORDER BY thread_id").all())
+    expect(state.db.prepare("SELECT thread_id, state FROM managed_threads WHERE role='researcher' ORDER BY thread_id").all())
       .toEqual([{ thread_id: "thr_r1", state: "ready" }, { thread_id: "thr_r2", state: "ready" }]);
   }, STOP_GRACE_MS + 5_000);
 
@@ -197,7 +197,7 @@ describe("an abandoned supervisor tick", () => {
     let armed = false;
     const state = await setup({
       seed: ({ db }) => {
-        db.prepare("INSERT INTO managed_threads (thread_id, role, project_id, title, state, status, created_at, updated_at) VALUES (?, 'architect', 'proj_1', ?, 'ready', 'idle', 1, 1)").run("thr_r1", "First");
+        db.prepare("INSERT INTO managed_threads (thread_id, role, project_id, title, state, status, created_at, updated_at) VALUES (?, 'researcher', 'proj_1', ?, 'ready', 'idle', 1, 1)").run("thr_r1", "First");
       },
     });
     const base = state.live.values().next().value;
@@ -222,7 +222,7 @@ describe("an abandoned supervisor tick", () => {
   test("a sweep started by the tick's own reconcile write reads and completes nothing after abandonment", async () => {
     const reads: string[] = [];
     const first = parked();
-    const state = await setup({ seed: ({ db }) => { absorbedArchitect(db, "thr_t"); absorbedArchitect(db, "thr_r2"); } });
+    const state = await setup({ seed: ({ db }) => { absorbedResearcher(db, "thr_t"); absorbedResearcher(db, "thr_r2"); } });
     const base = state.live.values().next().value;
     let tReads = 0;
     // Live thr_t reports another parent, so the tick's reconcile writes it; that write's reload starts the sweep, whose first read (the second read of thr_t) is parked.
@@ -238,14 +238,14 @@ describe("an abandoned supervisor tick", () => {
     first.release();
     await pause(100);
     expect(reads).toHaveLength(readsAtAbandon);
-    expect(architectStates(state)).toEqual([{ thread_id: "thr_r2", state: "ready" }, { thread_id: "thr_t", state: "ready" }]);
+    expect(researcherStates(state)).toEqual([{ thread_id: "thr_r2", state: "ready" }, { thread_id: "thr_t", state: "ready" }]);
     expect(state.db.prepare("SELECT COUNT(*) AS n FROM alert_outbox").get()).toEqual(alertsAtAbandon);
   }, STOP_GRACE_MS + 5_000);
 
   test("the tick joining an independent sweep flight queues no pass that reads after abandonment, and the independent pass is not cut off", async () => {
     const reads: string[] = [];
     const first = parked();
-    const state = await setup({ seed: ({ db }) => { absorbedArchitect(db, "thr_r1"); absorbedArchitect(db, "thr_r2"); } });
+    const state = await setup({ seed: ({ db }) => { absorbedResearcher(db, "thr_r1"); absorbedResearcher(db, "thr_r2"); } });
     const base = state.live.values().next().value;
     let calls = 0;
     let released = false;
@@ -268,13 +268,13 @@ describe("an abandoned supervisor tick", () => {
     await pause(100);
     // The independent pass ran to the end (it read and completed thr_r2); the tick-only queued pass was skipped (thr_r1 was not read again).
     expect(reads).toEqual(["thr_r2"]);
-    expect(architectStates(state)).toEqual([{ thread_id: "thr_r1", state: "ready" }, { thread_id: "thr_r2", state: "complete" }]);
+    expect(researcherStates(state)).toEqual([{ thread_id: "thr_r1", state: "ready" }, { thread_id: "thr_r2", state: "complete" }]);
   }, STOP_GRACE_MS + 5_000);
 
   test("an independent request and the tick's request queued in the same pass run it unsignalled after abandonment", async () => {
     const reads: string[] = [];
     const first = parked();
-    const state = await setup({ seed: ({ db }) => { absorbedArchitect(db, "thr_r1"); absorbedArchitect(db, "thr_r2"); } });
+    const state = await setup({ seed: ({ db }) => { absorbedResearcher(db, "thr_r1"); absorbedResearcher(db, "thr_r2"); } });
     const base = state.live.values().next().value;
     let calls = 0;
     let released = false;
@@ -298,7 +298,7 @@ describe("an abandoned supervisor tick", () => {
     await pause(100);
     // The shared queued pass is independent work: it ran to the end and completed thr_r1 as well.
     expect(reads).toEqual(["thr_r2", "thr_r1"]);
-    expect(architectStates(state)).toEqual([{ thread_id: "thr_r1", state: "complete" }, { thread_id: "thr_r2", state: "complete" }]);
+    expect(researcherStates(state)).toEqual([{ thread_id: "thr_r1", state: "complete" }, { thread_id: "thr_r2", state: "complete" }]);
   }, STOP_GRACE_MS + 5_000);
 
   test("requests during a flight collapse into one more pass, and only one flight runs at a time", async () => {
@@ -306,7 +306,7 @@ describe("an abandoned supervisor tick", () => {
     let peak = 0;
     const reads: string[] = [];
     const first = parked();
-    const state = await setup({ seed: ({ db }) => absorbedArchitect(db, "thr_r1") });
+    const state = await setup({ seed: ({ db }) => absorbedResearcher(db, "thr_r1") });
     const base = state.live.values().next().value;
     state.harness.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) => {
       if (threadId !== "thr_r1") return state.live.get(threadId);
@@ -562,7 +562,7 @@ describe("an abandoned supervisor tick's Chief spawn", () => {
 
   test("a late spawn's aborted reload starts no sweep flight, so a later independent request still sweeps", async () => {
     const gate: { current: ReturnType<typeof parked> | null } = { current: null };
-    const state = await setup({ onSpawn: async () => { await gate.current?.hold(); }, seed: ({ db }) => absorbedArchitect(db, "thr_r1") });
+    const state = await setup({ onSpawn: async () => { await gate.current?.hold(); }, seed: ({ db }) => absorbedResearcher(db, "thr_r1") });
     const base = state.live.values().next().value;
     let busy = true;
     state.harness.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) =>
@@ -590,7 +590,7 @@ describe("an abandoned supervisor tick's Chief spawn", () => {
     const sweepRead = parked();
     const probe = parked();
     const reads: string[] = [];
-    const state = await setup({ onSpawn: () => { if (++spawns === 3) armed = true; }, seed: ({ db }) => { absorbedArchitect(db, "thr_r1"); absorbedArchitect(db, "thr_r2"); } });
+    const state = await setup({ onSpawn: () => { if (++spawns === 3) armed = true; }, seed: ({ db }) => { absorbedResearcher(db, "thr_r1"); absorbedResearcher(db, "thr_r2"); } });
     const base = state.live.values().next().value;
     const old = (await start(state)).threadId;
     const worker = (await delegate(state, old, "Fix totals")).threadId;
@@ -613,14 +613,14 @@ describe("an abandoned supervisor tick's Chief spawn", () => {
     const next = (state.db.prepare("SELECT thread_id FROM managed_threads WHERE role='chief' AND thread_id<>?").get(old) as { thread_id: string }).thread_id;
     expect(row(state, worker).chief_thread_id).toBe(next); // the spawn returned and handed over before the abandonment
     const readsAtAbandon = [...reads];
-    const statesAtAbandon = architectStates(state);
+    const statesAtAbandon = researcherStates(state);
     const alertsAtAbandon = state.db.prepare("SELECT COUNT(*) AS n FROM alert_outbox").get();
     sweepRead.release();
     probe.release([]);
     await pause(100);
     expect(readsAtAbandon).toEqual(["thr_r1"]);
     expect(reads).toEqual(readsAtAbandon);
-    expect(architectStates(state)).toEqual(statesAtAbandon);
+    expect(researcherStates(state)).toEqual(statesAtAbandon);
     expect(state.db.prepare("SELECT COUNT(*) AS n FROM alert_outbox").get()).toEqual(alertsAtAbandon);
     expect(sends).toEqual([]);
   }, STOP_GRACE_MS + 10_000);
@@ -710,7 +710,7 @@ describe("an abandoned supervisor tick's host and notice lookups", () => {
 
   test("a Coordinator-gone notice is neither created nor sent by a sweep pass the abandoned tick owned, and is sent by the next live tick", async () => {
     const first = parked();
-    const state = await setup({ seed: ({ db }) => absorbedArchitect(db, "thr_t") });
+    const state = await setup({ seed: ({ db }) => absorbedResearcher(db, "thr_t") });
     const base = state.live.values().next().value;
     const coord = await makeCoordinator(state);
     const child = await spawnChild(state, coord);

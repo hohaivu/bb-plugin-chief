@@ -147,7 +147,10 @@ export interface Ctx {
   stallCapNote: ReturnType<typeof createDelegation>["stallCapNote"];
   startConsult: ReturnType<typeof createDelegation>["startConsult"];
   startPlan: ReturnType<typeof createDelegation>["startPlan"];
-  approvedDesign: ReturnType<typeof createDelegation>["approvedDesign"];
+  boundFacts: ReturnType<typeof createDelegation>["boundFacts"];
+  launchModes: ReturnType<typeof createDelegation>["launchModes"];
+  plannerFacts: ReturnType<typeof createDelegation>["plannerFacts"];
+  snapshot: ReturnType<typeof createDelegation>["snapshot"];
   epicSnapshot: ReturnType<typeof createDelegation>["epicSnapshot"];
   busyRejection: ReturnType<typeof createNextAction>["busyRejection"];
   nextAction: ReturnType<typeof createNextAction>["nextAction"];
@@ -237,7 +240,7 @@ export interface Ctx {
   lastProviderError: ReturnType<typeof createInspect>["lastProviderError"];
   noteCooldown: ReturnType<typeof createInspect>["noteCooldown"];
   recordedCommands: ReturnType<typeof createInspect>["recordedCommands"];
-  architect: ReturnType<typeof createResearchWiring>["architect"];
+  research: ReturnType<typeof createResearchWiring>["research"];
   registerChiefTool: ReturnType<typeof createToolRegistry>["registerChiefTool"];
   touchCallerChief: ReturnType<typeof createToolRegistry>["touchCallerChief"];
 }

@@ -22,8 +22,8 @@ export function chiefInstructions(cmd: HostCommands) {
   /** The plugin persists the planner's wave schedule and names the exact next call, so Chief relays it without reading the plan itself. */
   const PLANNER_CHIEF_INSTRUCTIONS = chief("planner");
 
-  /** Chief-only line and cue for when to reach for chief_architect. */
-  const ARCHITECT_LINE = chief("architect-line");
+  /** Chief-only line and cue for when to reach for chief_research. */
+  const RESEARCH_LINE = chief("research-line");
   const RESEARCH_CHIEF_INSTRUCTIONS = chief("research");
 
   /** chief_roster's Pending block is the canonical work list; keep Chief calling it
@@ -50,13 +50,13 @@ export function chiefInstructions(cmd: HostCommands) {
   const TOOL_SCHEMA = chiefTemplate("tool-schema");
   const toolSchemaLine = (tools: string[]) => fill(TOOL_SCHEMA, { tools: tools.map((name) => `${cmd.toolPrefix}${name}`).join(",") }, "chief/tool-schema.md", offered);
   const { roleRules, CHIEF_PROCEDURE } = createRoleRules(cmd);
-  return { CORE_RULES, PLANNER_CHIEF_INSTRUCTIONS, ARCHITECT_LINE, RESEARCH_CHIEF_INSTRUCTIONS, ROSTER_CHIEF_INSTRUCTIONS, WAIT_CHIEF_INSTRUCTIONS, COORDINATOR_INSTRUCTIONS, identity, coordinatorSupervises, managedHeader, toolSchemaLine, roleRules, CHIEF_PROCEDURE };
+  return { CORE_RULES, PLANNER_CHIEF_INSTRUCTIONS, RESEARCH_LINE, RESEARCH_CHIEF_INSTRUCTIONS, ROSTER_CHIEF_INSTRUCTIONS, WAIT_CHIEF_INSTRUCTIONS, COORDINATOR_INSTRUCTIONS, identity, coordinatorSupervises, managedHeader, toolSchemaLine, roleRules, CHIEF_PROCEDURE };
 }
 
 export function registerHost(ctx: Ctx) {
   const { bb, db, store } = ctx;
   const {
-    CORE_RULES, PLANNER_CHIEF_INSTRUCTIONS, ARCHITECT_LINE, RESEARCH_CHIEF_INSTRUCTIONS, ROSTER_CHIEF_INSTRUCTIONS, WAIT_CHIEF_INSTRUCTIONS, COORDINATOR_INSTRUCTIONS, identity, coordinatorSupervises, managedHeader, toolSchemaLine,
+    CORE_RULES, PLANNER_CHIEF_INSTRUCTIONS, RESEARCH_LINE, RESEARCH_CHIEF_INSTRUCTIONS, ROSTER_CHIEF_INSTRUCTIONS, WAIT_CHIEF_INSTRUCTIONS, COORDINATOR_INSTRUCTIONS, identity, coordinatorSupervises, managedHeader, toolSchemaLine,
     roleRules, CHIEF_PROCEDURE,
   } = chiefInstructions(ctx.host.commands);
   bb.agents.configure((context) => {
@@ -88,7 +88,7 @@ export function registerHost(ctx: Ctx) {
       const tools = coordinator ? COORDINATOR_TOOLS : [
         "chief_plan", "chief_consult", "chief_spawn",
         "chief_forge_init", "chief_delegate", "chief_roster", "chief_inspect", "chief_continue", "chief_stop", "chief_review", "chief_complete", "chief_owner_approval", "chief_skip_specs", "chief_escalate", "chief_sync",
-        "chief_architect", "chief_epic",
+        "chief_research", "chief_epic",
         // A child Chief is already supervised: it may not upgrade itself. chief_attach is listed here too because BB applies tools only when a session is built: a Chief upgraded by chief_coordinate could not attach until a restart. Its handler refuses a non-Coordinator.
         ...(child ? [] : ["chief_coordinate", "chief_attach"]),
       ];
@@ -107,7 +107,7 @@ export function registerHost(ctx: Ctx) {
             "",
             PLANNER_CHIEF_INSTRUCTIONS,
             "",
-            ARCHITECT_LINE,
+            RESEARCH_LINE,
             RESEARCH_CHIEF_INSTRUCTIONS,
             "",
             CORE_RULES,
@@ -171,7 +171,7 @@ export function registerHost(ctx: Ctx) {
             ? { providerId: reviewerEntries[0].providerId, model: reviewerEntries[0].model, reasoningLevel: reviewerEntries[0].reasoningLevel }
             : null,
           advisor: ctx.readRoleModel(host.id, "advisor"),
-          architect: ctx.readRoleModel(host.id, "architect"),
+          researcher: ctx.readRoleModel(host.id, "researcher"),
           "research-helper": ctx.readRoleModel(host.id, "research-helper"),
         };
         // A connected machine can answer for its own picks, so say which ones it

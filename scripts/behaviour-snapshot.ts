@@ -102,7 +102,7 @@ function die(message: string): never {
 const TERMINAL = ["complete", "archived", "deleted"];
 const HOST = "host_snap";
 const FILES_ROOT = "/snap-files";
-const ROLES = ["chief", "planner", "worker", "reviewer", "advisor", "architect"];
+const ROLES = ["chief", "planner", "worker", "reviewer", "advisor", "researcher"];
 
 /** Sorted-key JSON, so object key order never shows up as a difference. */
 function stable(value: unknown): string {
@@ -267,13 +267,13 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
       ]), report_seq: 1, last_report_state: "ready", brief: "Fixture approval planner brief" }, 144);
       worker("thr_fx_oa_w", 145, { kind: "designer", plan_thread_id: "thr_fx_oa_planner", plan_wave: 1 });
     };
-    // The absorbed-sweep fixtures: a complete worker with two advisors and a ready architect. Seeded by the store category
+    // The absorbed-sweep fixtures: a complete worker with two advisors and a ready researcher. Seeded by the store category
     // itself, because a Chief idle event (the reload) sweeps them at once.
     seedAbsorbed = () => {
       insert({ thread_id: "thr_fx_ab_w", role: "worker", title: "Fixture absorbed worker", state: "complete", result: "Fixture result", summary: "Fixture summary", report_seq: 1, last_report_state: "ready", brief: "Fixture absorbed worker brief" }, 140);
       insert({ thread_id: "thr_fx_ab_adv", role: "advisor", title: "Fixture absorbed advisor", state: "idle", worker_thread_id: "thr_fx_ab_w", brief: "Fixture absorbed advisor brief" }, 141);
       insert({ thread_id: "thr_fx_ab_busy", role: "advisor", title: "Fixture busy advisor", state: "idle", worker_thread_id: "thr_fx_ab_w", brief: "Fixture busy advisor brief" }, 142);
-      insert({ thread_id: "thr_fx_ab_res", role: "architect", title: "Fixture ready architect", state: "ready", result: "Fixture research result", brief: "Fixture architect brief" }, 143);
+      insert({ thread_id: "thr_fx_ab_res", role: "researcher", title: "Fixture ready researcher", state: "ready", result: "Fixture research result", brief: "Fixture researcher brief" }, 143);
     };
     // The stall fixture: a worker whose turn began agedMs ago. Seeded with the clock at seed time, aged again by the caller.
     seedStall = (agedMs: number) => {
@@ -944,7 +944,7 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
     await step("rpc setRoleModel designer cleared", () => rpc("setRoleModel", { hostId: HOST, role: "designer", selection: null }));
     await step("rpc modelConfiguration designer cleared", () => rpc("modelConfiguration", null));
 
-    // e2-research: chief_research. A architect is a normal managed thread, so the calls here only start (or refuse to start) a thread;
+    // e2-research: chief_research. A researcher is a normal managed thread, so the calls here only start (or refuse to start) a thread;
     // the fake host spawns it and nothing waits on a workflow run.
     begin("e2-research");
     {
@@ -964,13 +964,13 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
       // 2. A planner is refused, and an empty question fails the schema first.
       await step("planner call: refused", () => askedAs(planner?.thread_id, planner?.project_id, question));
       await step("chief call with an empty question", () => askedAs(owner?.id, owner?.project, { question: "" }));
-      // 3. Chief starts a architect on the Architect role pick (else BB's default model).
-      await step("rpc setRoleModel architect", () => rpc("setRoleModel", { hostId: HOST, role: "architect", selection: { providerId: "codex", model: "gpt-6-mini", reasoningLevel: "high" } }));
-      await step("chief call: architect thread spawned", () => askedAs(owner?.id, owner?.project, question));
-      const architect = () => database.prepare(`SELECT thread_id, project_id FROM managed_threads WHERE role='architect' AND title LIKE 'Research · Snapshot question%' AND thread_id LIKE 'thr_snap_%' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get() as { thread_id: string; project_id: string } | undefined;
-      const spawned = architect();
-      await step("architect call: refused", () => askedAs(spawned?.thread_id, spawned?.project_id, question));
-      await step("rpc setRoleModel architect cleared", () => rpc("setRoleModel", { hostId: HOST, role: "architect", selection: null }));
+      // 3. Chief starts a researcher on the Researcher role pick (else BB's default model).
+      await step("rpc setRoleModel researcher", () => rpc("setRoleModel", { hostId: HOST, role: "researcher", selection: { providerId: "codex", model: "gpt-6-mini", reasoningLevel: "high" } }));
+      await step("chief call: researcher thread spawned", () => askedAs(owner?.id, owner?.project, question));
+      const researcher = () => database.prepare(`SELECT thread_id, project_id FROM managed_threads WHERE role='researcher' AND title LIKE 'Research · Snapshot question%' AND thread_id LIKE 'thr_snap_%' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get() as { thread_id: string; project_id: string } | undefined;
+      const spawned = researcher();
+      await step("researcher call: refused", () => askedAs(spawned?.thread_id, spawned?.project_id, question));
+      await step("rpc setRoleModel researcher cleared", () => rpc("setRoleModel", { hostId: HOST, role: "researcher", selection: null }));
       // 4. The research line and tools each role is configured with.
       const researchConfigured = async (id: string | undefined, project: string | undefined) => {
         if (!id || !project) return "no such thread";
@@ -980,7 +980,7 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
       const configureAll = async () => {
         await step("configure Chief", () => researchConfigured(owner?.id, owner?.project));
         await step("configure the planner", () => researchConfigured(planner?.thread_id, planner?.project_id));
-        await step("configure the architect", () => researchConfigured(spawned?.thread_id, spawned?.project_id));
+        await step("configure the researcher", () => researchConfigured(spawned?.thread_id, spawned?.project_id));
       };
       await configureAll();
       // 5. One chief_research_calls row per call that reached the tool (the empty-question call fails the schema first).
@@ -1080,7 +1080,7 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
         overrides.set("thr_fx_ab_busy", { status: "active" });
         await e7Reload();
         for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve)); // the sweep is fire-and-forget: let it finish
-        await storeStep("completeAbsorbed: the sweep after an idle event completes the advisor and the architect, and leaves the busy advisor", () => "sweep ran");
+        await storeStep("completeAbsorbed: the sweep after an idle event completes the advisor and the researcher, and leaves the busy advisor", () => "sweep ran");
         overrides.delete("thr_fx_ab_busy");
         // b. reconcileThread, through one supervisor pass (the sweep runs in it too, and now finds the advisor idle).
         overrides.set("thr_fx_rc_del", { deletedAt: 1 });

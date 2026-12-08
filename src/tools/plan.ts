@@ -13,7 +13,7 @@ export function registerPlanTool(ctx: Ctx) {
       if (!ctx.isActiveChief(caller)) {
         throw new Error("chief_plan requires an active registered Chief thread.");
       }
-      const result = await ctx.startPlan(params, context.threadId);
+      const result = await ctx.startPlan(params, context.threadId, true);
       return `Started planner “${result.title}” in thread ${result.threadId}. Its ready alert lists the wave schedule and the exact next call.${result.warning ? `\n${result.warning}` : ""}`;
     },
   });}

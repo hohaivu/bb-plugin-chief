@@ -245,6 +245,11 @@ export async function setup(options: { /** projects.get rejects these ids, as th
           });
           live.set(id, thread);
           if (args.pluginMetadata) pluginMetadataStore.set(id, args.pluginMetadata);
+          // A fresh planner's ready report needs its fact report; tests that exercise the refusal remove it.
+          if (String(args.title ?? "").startsWith("Plan · ")) {
+            await mkdir(join(storageRoot, id), { recursive: true });
+            await writeFile(join(storageRoot, id, "facts.md"), "## Facts\n- fixture fact\n");
+          }
           return thread;
         },
         list: async ({ environmentId, archived, includeHidden }: { environmentId: string; archived?: boolean; includeHidden?: boolean }) => {
@@ -479,7 +484,7 @@ export async function status(state: Awaited<ReturnType<typeof setup>>) {
 // we're NOT doing" section) shared by every delegate()-from-plan test below.
 export async function planTwoWaves(state: Awaited<ReturnType<typeof setup>>, chiefThreadId: string) {
   await state.harness.behavior.runCli(
-    ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"],
+    ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"],
     { threadId: chiefThreadId, projectId: state.live.get(chiefThreadId)!.projectId },
   );
   const planner = (await status(state)).threads.find((row) => row.role === "planner" && row.chiefThreadId === chiefThreadId)!;

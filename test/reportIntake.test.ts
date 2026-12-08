@@ -88,6 +88,9 @@ function world(over: Partial<ReportIntakeAdapters> = {}) {
     actionLine: () => { log.push("actionLine"); return "Next: continue."; },
     recordedCommands: async () => { log.push("recordedCommands"); return []; },
     reportStamp: async () => { log.push("reportStamp"); return "Read at abc1234"; },
+    readEpic: async () => null,
+    readFacts: async () => "## Facts\n- fixture fact\n",
+    snapshot: async (id, _project, name, source) => { writes.push({ name, content: await source() }); return { path: `/storage/${id}/${name}` }; },
     warn: (message) => { warned.push(message); },
     event: createObserve({ bb, db } as unknown as Ctx).observe.event,
     ...over,
@@ -179,7 +182,7 @@ describe("owner order: required state commits before any optional step", () => {
     },
     {
       name: "the checkout stamp",
-      seed: (w: ReturnType<typeof world>) => w.seed("s1", "architect"),
+      seed: (w: ReturnType<typeof world>) => w.seed("s1", "researcher"),
       thread: "s1",
       params: { state: "ready", result: "Found it." } as ReportParams,
       over: { reportStamp: never },
@@ -391,6 +394,24 @@ describe("a refusal writes nothing", () => {
 
     await w.intake.report("w9", { state: "ready", result: "Done." }, "proj");
     expect(w.rowOf("w9")).toMatchObject({ report_seq: 1, state: "ready" });
+  });
+
+  // Regression: a fresh planner's refused facts.md inserting the recovered row (the refusal ran after the insert).
+  test("a pending planner's ready plan refused for facts.md inserts no row", async () => {
+    const w = world({ readFacts: async () => { throw new Error("planner p9's facts.md is missing or empty"); } });
+    w.pendingRows.set("p9", { threadId: "p9", role: "planner", projectId: "proj", chiefThreadId: "chief1", title: "p9", state: "active" });
+    const before = w.stores();
+    await expect(w.intake.report("p9", { state: "ready", result: "One wave.", plan: [{ body: `${wave(1)}\n\n## What we're NOT doing\n- x`, dependsOn: [] }] }, "proj")).rejects.toThrow(/facts\.md/);
+    expect(w.stores()).toEqual(before);
+    expect(w.rowOf("p9")).toBeUndefined();
+  });
+
+  // Regression: a pending epic planner's review request refused as a normal planner because the candidate lost its mode.
+  test("a pending epic planner's review request is admitted as epic and inserts the row with its mode", async () => {
+    const w = world();
+    w.pendingRows.set("e9", { threadId: "e9", role: "planner", projectId: "proj", chiefThreadId: "chief1", title: "e9", state: "active", planMode: "epic" });
+    await w.intake.report("e9", { state: "active", result: "Epic ready for review: /s/epic.md", epicReview: true }, "proj");
+    expect(w.rowOf("e9")).toMatchObject({ plan_mode: "epic", plan_review: "requested" });
   });
 
   // Contract (docs/specs/report-intake.md, Target): a recovery candidate has no pull request or

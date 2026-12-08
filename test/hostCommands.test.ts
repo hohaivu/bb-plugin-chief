@@ -4,10 +4,11 @@ import { describe, expect, test } from "vitest";
 import type { HostCommands } from "../src/host/port";
 import { createRoleRules } from "../src/core/roleRules";
 import { chiefInstructions } from "../src/runtime/host";
-import { architectBrief, loadEpicRules } from "../src/architect/architect";
+import { researcherBrief } from "../src/research/researcher";
+import { loadEpicRules } from "../src/plan/epic";
 import { helperPrompt, lensSection } from "../src/review/lenses";
 import { branchReviewBrief, reviewBrief, reviewContext, reviewerPrompt, type BriefTarget, type ReviewBriefInput } from "../src/review/reviewBrief";
-import { advisorBrief, verdictPreview, workerBrief } from "../src/research/delegationBrief";
+import { advisorBrief, plannerBrief, verdictPreview, workerBrief } from "../src/research/delegationBrief";
 import { reportAlert } from "../src/report/reportIntake";
 import type { ReportParams } from "../src/types";
 import { briefMatrix } from "./briefMatrix";
@@ -33,16 +34,17 @@ describe("host commands", () => {
 
   test("every builder rendered with another vocabulary keeps none of the bb one", () => {
     const { roleRules, CHIEF_PROCEDURE } = createRoleRules(x);
-    for (const role of ["planner", "advisor", "architect", "reviewer"] as const) clean(role, roleRules(role, null));
+    for (const role of ["planner", "advisor", "researcher", "reviewer"] as const) clean(role, roleRules(role, null));
     for (const kind of ["worker", "designer", "spec-writer"]) clean(kind, roleRules("worker", kind));
     clean("procedure", CHIEF_PROCEDURE);
 
     const c = chiefInstructions(x);
     for (const on of [false, true]) clean("identity", c.identity(on, "P"));
-    for (const text of [c.PLANNER_CHIEF_INSTRUCTIONS, c.ARCHITECT_LINE, c.RESEARCH_CHIEF_INSTRUCTIONS, c.CORE_RULES, c.ROSTER_CHIEF_INSTRUCTIONS, c.WAIT_CHIEF_INSTRUCTIONS, c.COORDINATOR_INSTRUCTIONS, c.coordinatorSupervises("thr_c"), c.managedHeader("worker", "thr_c"), c.toolSchemaLine(["chief_report"])]) clean("chief", text);
+    for (const text of [c.PLANNER_CHIEF_INSTRUCTIONS, c.RESEARCH_LINE, c.RESEARCH_CHIEF_INSTRUCTIONS, c.CORE_RULES, c.ROSTER_CHIEF_INSTRUCTIONS, c.WAIT_CHIEF_INSTRUCTIONS, c.COORDINATOR_INSTRUCTIONS, c.coordinatorSupervises("thr_c"), c.managedHeader("worker", "thr_c"), c.toolSchemaLine(["chief_report"])]) clean("chief", text);
 
-    for (const epicRules of [undefined, loadEpicRules()]) for (const helperExecution of [{}, { providerId: "p", model: "m" }]) {
-      clean("architect", architectBrief({ chiefThreadId: "c", question: "q", helperExecution, maxResultLength: 9, epicRules, commands: x }));
+    for (const helperExecution of [{}, { providerId: "p", model: "m" }]) {
+      clean("researcher", researcherBrief({ chiefThreadId: "c", question: "q", helperExecution, maxResultLength: 9, commands: x }));
+      clean("epic planner", plannerBrief({ title: "t", chiefThreadId: "c", mission: "m", helperExecution, epic: { rules: loadEpicRules()!, maxResultLength: 9 }, commands: x }));
     }
     const reviewer = reviewerPrompt({ subject: "s", chiefThreadId: "c", provenance: [], contextFile: true, reshape: true, commands: x });
     clean("reviewer", reviewer);

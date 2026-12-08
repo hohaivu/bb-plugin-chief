@@ -1,3 +1,5 @@
+import { isEpicPlan } from "./epic";
+
 /** What the planner review reads of a managed_threads row; the server's ManagedRow satisfies it. */
 interface ReviewRow {
   thread_id: string;
@@ -10,6 +12,7 @@ interface ReviewRow {
   replaces_thread_id: string | null;
   last_report_state: string | null;
   advised_at: number | null;
+  plan_mode?: string | null;
 }
 
 /** One module owns how a plan chain reads from the rows: the advisors, the revisions, the typed status the callers switch on, and the one owner of
@@ -32,8 +35,8 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     return { attempt, decider };
   }
 
-  /** An advisor of an epic Architect's epic.md (its plan_thread_id names the Architect): no plan chain. */
-  const reviewsEpic = (row: Row) => row.role === "advisor" && !!row.plan_thread_id && get(row.plan_thread_id)?.role === "architect";
+  /** An advisor of an epic planner's epic.md (its plan_thread_id names the planner): no plan chain. */
+  const reviewsEpic = (row: Row) => row.role === "advisor" && !!row.plan_thread_id && isEpicPlan(get(row.plan_thread_id));
 
   /** A planner has a reviewable result, and a revision has delivered: its stored plan's waves. Live state never enters this rule. */
   const hasResult = (planner: Row) => !!planner.plan_waves;
@@ -50,6 +53,8 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     | { kind: "unreviewed" }
     | { kind: "inReview"; advisor: Row }
     | { kind: "unadvised" }
+    // An epic planner asked for its one advisor round; chief_consult has not started it.
+    | { kind: "requested" }
     | { kind: "approved"; decider?: Row }
     | { kind: "changes"; decider?: Row; by?: Row; busy?: Row; delivered: boolean }
     // A stored value no tool writes: no refusal or next action, only the roster's changes-requested wording.
@@ -61,6 +66,7 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     const { attempt, decider } = advisors(planner.thread_id);
     let review: Review;
     if (!planner.plan_review) review = { kind: "unreviewed" };
+    else if (planner.plan_review === "requested") review = { kind: "requested" };
     else if (planner.plan_review === "required") review = attempt ? { kind: "inReview", advisor: attempt } : { kind: "unadvised" };
     else if (planner.plan_review === "approved") review = { kind: "approved", decider };
     else if (planner.plan_review !== "changes") review = { kind: "unrecognized", decider, by: revisions(planner.thread_id).delivered };
@@ -83,6 +89,8 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
 
   /** Why chief_plan revises may not start a revision of planner P, or `ok` with the advisor that asked for changes. */
   function revisionRefusal(planner: Row) {
+    // An epic has one advisor round and no revision: its planner corrects epic.md itself.
+    if (isEpicPlan(planner)) return { kind: "epic" } as const;
     const s = status(planner);
     const r = s.review;
     if (r.kind !== "changes") return { kind: r.kind === "unreviewed" && s.revises ? "isRevision" : "notChanges" } as const;
@@ -95,7 +103,7 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
   const clearsReview = (planner: Row) => planner.plan_review == null || planner.plan_review === "required";
 
   /** A task revision's ready plan completes its original only when the original's review asked for changes. */
-  const completesOriginal = (original: Row | undefined) => original?.role === "planner" && original.plan_review === "changes";
+  const completesOriginal = (original: Row | undefined) => original?.role === "planner" && !isEpicPlan(original) && original.plan_review === "changes";
 
   /** A planner report the advisor review must guard: a ready report carrying a plan. */
   const reportGuard = (row: Row, readyWithPlan: boolean) => row.role === "planner" && readyWithPlan;
@@ -119,7 +127,7 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
    * a delivered revision is checked before an attempt so it keeps the chain when it goes busy or idle again. */
   function owner(row: Row): Chain {
     const P = row.role === "advisor" ? (row.plan_thread_id ? get(row.plan_thread_id) : undefined) : row.replaces_thread_id ? get(row.replaces_thread_id) : row;
-    if (!P || !usable(P) || reviewsEpic(row)) return { kind: "closed", owner: null };
+    if (!P || !usable(P) || isEpicPlan(P)) return { kind: "closed", owner: null };
     const { delivered, attempt } = revisions(P.thread_id);
     if (P.state === "complete") return delivered ? { kind: "revised", owner: delivered.thread_id } : { kind: "closed", owner: null };
     if (!hasResult(P)) return { kind: "planning", owner: P.thread_id };

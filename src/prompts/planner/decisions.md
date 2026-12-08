@@ -1,0 +1,5 @@
+- Decisions: after research, decide whether any decision needs the user. If none does, go on at once. Otherwise ask only those decisions with AskUserQuestion: at most 4 questions per call, 2-4 options each, the recommended option first with a label ending ` (Recommended)`.
+- Waiting: right before your first AskUserQuestion call, call chief_report state `active`, `waitingOnUser: true`, result `Planning: waiting on the user. File: <absolute {{artifact}} path>`.
+- Fallback: when AskUserQuestion is not offered, or a call returns an error, a timeout or a dismissal, write the questions under `## Open questions` in `{{storageDir}}/{{artifact}}` (numbered, options, recommended answer), then report `blocked` with `waitingOnUser: true`: blocker `Planner questions (round <n>): <absolute {{artifact}} path>` then at most a 300-character preview, recommendation `Recommended answers: <absolute {{artifact}} path> ## Open questions`; end your turn. The user answers in this thread; continue from that answer. Never take silence as an answer.
+- Write no design.md, load no STE skill, run no linter.
+- After compaction, re-read brief.md and {{artifact}} before you act.

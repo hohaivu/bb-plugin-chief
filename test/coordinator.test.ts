@@ -211,7 +211,7 @@ describe("Coordinator", () => {
   describe("purity (COORD-2)", () => {
     // The refused list is COORD-2's own list.
     const REFUSED: Array<[string, object]> = [
-      ["chief_plan", { undesignedReason: "small fix", title: "T", mission: "M" }],
+      ["chief_plan", { title: "T", mission: "M" }],
       ["chief_consult", { title: "T", mission: "M", planThreadId: "thr_x" }],
       ["chief_delegate", { title: "T", mission: "M", unplannedReason: "r" }],
       ["chief_forge_init", { title: "T" }],
@@ -224,7 +224,7 @@ describe("Coordinator", () => {
       ["chief_skip_specs", { planThreadId: "thr_x", wave: 1, reason: "r" }],
       ["chief_escalate", { request: "help" }],
       ["chief_sync", {}],
-      ["chief_architect", { question: "q" }],
+      ["chief_research", { question: "q" }],
     ];
 
     test("a Coordinator is configured with exactly chief_roster, chief_spawn and chief_attach, and no skills", async () => {
@@ -255,7 +255,7 @@ describe("Coordinator", () => {
     });
 
     test.each([
-      [["plan", "--title", "T", "--mission", "M", "--undesigned-reason", "small fix"]],
+      [["plan", "--title", "T", "--mission", "M"]],
       [["consult", "--title", "T", "--mission", "M"]],
       [["delegate", "--title", "T", "--mission", "M", "--unplanned-reason", "r", "--json"]],
       [["stop", "thr_x"]],
@@ -544,7 +544,7 @@ describe("Coordinator", () => {
     test("a chat-only escalation (planner with no tracking issue) and one without a threadId each alert once", async () => {
       const state = await setup();
       const { coord, child } = await linked(state);
-      const planned = await cli(state, ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals", "--undesigned-reason", "small fix"], child);
+      const planned = await cli(state, ["plan", "--title", "Rework checkout", "--mission", "Propose how to fix totals"], child);
       expect(planned.exitCode, planned.stderr).toBe(0);
       const planner = (await state.harness.behavior.callRpc("status", null) as any).threads.find((thread: any) => thread.role === "planner" && thread.chiefThreadId === child).threadId as string;
       const chatOnly = [
@@ -1024,7 +1024,7 @@ describe("Coordinator", () => {
       for (const config of [linked, plain]) {
         const names = config.tools.map((tool) => tool.name);
         expect(names).toContain("chief_plan");
-        expect(names).toContain("chief_architect");
+        expect(names).toContain("chief_research");
         expect(config.instructions).toContain(name);
       }
       expect(linked.instructions).toContain(coord);

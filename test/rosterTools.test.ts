@@ -426,7 +426,7 @@ describe("Chief backend", () => {
     const chief = await state.harness.behavior.resolveAgentConfiguration(configurationContext(chiefId));
     const worker = await state.harness.behavior.resolveAgentConfiguration(configurationContext(workerId));
     const ordinary = await state.harness.behavior.resolveAgentConfiguration(configurationContext("thr_other"));
-    expect(chief.tools.map((tool) => tool.name)).toEqual(["chief_forge_init", "chief_delegate", "chief_plan", "chief_spawn", "chief_coordinate", "chief_attach", "chief_consult", "chief_roster", "chief_inspect", "chief_continue", "chief_stop", "chief_review", "chief_complete", "chief_owner_approval", "chief_skip_specs", "chief_escalate", "chief_sync", "chief_architect", "chief_epic"]);
+    expect(chief.tools.map((tool) => tool.name)).toEqual(["chief_forge_init", "chief_delegate", "chief_plan", "chief_spawn", "chief_coordinate", "chief_attach", "chief_consult", "chief_roster", "chief_inspect", "chief_continue", "chief_stop", "chief_review", "chief_complete", "chief_owner_approval", "chief_skip_specs", "chief_escalate", "chief_sync", "chief_research", "chief_epic"]);
     expect(chief.skills).toEqual([]);
     expect(chief.instructions).toContain("# Chief procedure");
     expect(worker.tools.map((tool) => tool.name)).toEqual(["chief_report"]);
@@ -505,12 +505,12 @@ describe("Chief backend", () => {
 
   // Contract (plan-1 step 10): `bb chief stats` research counts a Chief `spawned` row as a call AND a success; an `error` row is a call only;
   // historical non-Chief rows count as before (succeeded/partial succeed, error does not). Regression: skipping `spawned` rows reports 0/N for a
-  // Chief that started architects, or dropping the historical outcomes.
+  // Chief that started researchers, or dropping the historical outcomes.
   test("research stats count Chief spawned rows as calls and successes and keep historical rows as before", async () => {
     const state = await setup();
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
-    for (const question of ["Who calls this?", "Where is it stored?"]) await state.harness.behavior.callAgentTool("chief_architect", { question }, opts);
+    for (const question of ["Who calls this?", "Where is it stored?"]) await state.harness.behavior.callAgentTool("chief_research", { question }, opts);
     const row = state.db.prepare(`INSERT INTO chief_research_calls (caller_thread_id, role, mode, run_id, outcome, started_at, ended_at) VALUES (?, ?, ?, NULL, ?, 1, 2)`);
     row.run(chief.threadId, "chief", null, "error");
     row.run(chief.threadId, "planner", "survey", "succeeded");
@@ -524,12 +524,12 @@ describe("Chief backend", () => {
     ]);
   });
 
-  // Regression (review thr_qcg8bngpwt): a fresh architect start records mode=null, and the text CLI rendered it as "chief resume 1/1".
+  // Regression (review thr_qcg8bngpwt): a fresh researcher start records mode=null, and the text CLI rendered it as "chief resume 1/1".
   // A normal start is not a resumed run; the text must call it "calls".
-  test("stats text labels a fresh chief_architect start as calls, never resume", async () => {
+  test("stats text labels a fresh chief_research start as calls, never resume", async () => {
     const state = await setup();
     const chief = await start(state);
-    await state.harness.behavior.callAgentTool("chief_architect", { question: "Who calls this?" }, { threadId: chief.threadId, projectId: "proj_1" });
+    await state.harness.behavior.callAgentTool("chief_research", { question: "Who calls this?" }, { threadId: chief.threadId, projectId: "proj_1" });
     const result = await state.harness.behavior.runCli(["stats", "--project", "proj_1"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Research: chief calls 1/1 succeeded");

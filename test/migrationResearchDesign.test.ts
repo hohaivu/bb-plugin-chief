@@ -33,7 +33,7 @@ describe("research_design, research_thread_id and waiting_on_user storage", () =
       VALUES ('thr_old', 'researcher', 'proj_1', 'thr_chief', 'Research · old', 'ready', 1, 2)`).run();
     bb.storage.migrate(db, MIGRATIONS);
     expect(db.prepare(`SELECT role, title, state, research_thread_id, waiting_on_user FROM managed_threads WHERE thread_id='thr_old'`).get())
-      .toEqual({ role: "architect", title: "Research · old", state: "ready", research_thread_id: null, waiting_on_user: 0 });
+      .toEqual({ role: "researcher", title: "Research · old", state: "ready", research_thread_id: null, waiting_on_user: 0 });
     expect(() => bb.storage.migrate(db, MIGRATIONS)).not.toThrow();
   });
 });

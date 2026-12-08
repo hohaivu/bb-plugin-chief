@@ -1,3 +1,10 @@
+import { readPrompt } from "../prompts";
+
+/** The epic rules (src/prompts/epic-rules.md), read at call time like every prompt file; undefined when neither dist/prompts/ nor src/prompts/ has it. */
+export function loadEpicRules(): string | undefined {
+  return readPrompt("epic-rules.md");
+}
+
 /** One slice of an epic.md: `### S<n>: <title>`, a `Demo:` line, a `Blocked by:` line and its text. */
 export interface EpicSlice { id: string; title: string; demo: string; blockedBy: string[]; body: string }
 export interface Epic { title: string; summary: string; decisions: string; slices: EpicSlice[] }
@@ -70,5 +77,5 @@ export function parseEpic(text: string): Epic | { errors: string[] } {
   return { title, summary: section("summary"), decisions: section("decisions"), slices };
 }
 
-/** An Architect in epic mode: its result is an epic.md that becomes issues through chief_epic, never a plan. */
-export const isEpicArchitect = (row: { role: string; architect_mode?: string | null } | undefined) => row?.role === "architect" && row.architect_mode === "epic";
+/** A planner in epic mode: its result is an epic.md that becomes issues through chief_epic, never a plan. */
+export const isEpicPlan = (row: { role: string; plan_mode?: string | null } | undefined) => row?.role === "planner" && row.plan_mode === "epic";

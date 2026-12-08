@@ -8,13 +8,28 @@ import { BUSY_STATUSES, MAX_NUDGE_LENGTH } from "./constants";
 import { bounded } from "./exec";
 import { forgeEnv, prHead } from "../forge/forge";
 import type { Ctx } from "./context";
-import { architectNextLine } from "../architect/architect";
+import { researcherNextLine } from "../research/researcher";
+import { isEpicPlan } from "../plan/epic";
 
 const REVIEW_IDLE_WAIT_MS = 60_000;
 
 const REVIEW_IDLE_POLL_MS = 2_000;
 
 const DESIGN_REVIEW_REFUSAL = "Design-only work is approved by the owner only: show the user the artboards and record their decision with chief_owner_approval.";
+
+/** The waiting-on-user next-action line of a planner, or null when it is not waiting. */
+function waitingLine(row: ManagedRow): string | null {
+  if (row.waiting_on_user !== 1 || row.role !== "planner") return null;
+  const id = row.thread_id;
+  const file = row.plan_mode === "epic" ? "epic.md" : "facts.md";
+  if (row.state === "active") {
+    return `Planning: planner ${id} is asking the user its questions in @thread:${id}. If you have not told the user since its last report, tell them in one line that the discussion waits on them there; then end your turn. Do not poll, nudge or stop it: it has no timeout and its stall alerts are muted.`;
+  }
+  if (row.state === "blocked") {
+    return `Its questions could not be asked in its thread. Read the full round in the ${file} named on its blocker's first line (the alert clips it), then call chief_escalate (threadId ${id}, request: that round verbatim with the recommended answers and @thread:${id}), write it under Need you, and ask the user to answer in that planner thread; the planner continues there. Do not answer them yourself.`;
+  }
+  return null;
+}
 
 export function createNextAction(ctx: Ctx) {
   const { bb, db, ledger, onSpecChain, planReview, planWavesFor, progress, reviewTargetsFor, schedule, settings, specWriters, store } = ctx;
@@ -215,12 +230,33 @@ export function createNextAction(ctx: Ctx) {
 
   const blockedLine = (row: ManagedRow) => `Blocked: ${clip(row.blocker ?? "", 200)} — decide or escalate to the user.`;
 
-  /** Every planner and plan-advisor row's line. planReview.owner names the chain's one owner: only it renders a line in Pending, any chain row renders the owner's line in an alert.
+  /** Every planner and plan-advisor row's line (an epic planner's own route first). planReview.owner names the chain's one owner: only it renders a line in Pending, any chain row renders the owner's line in an alert.
    * A busy owner waits; a held result (deliver, consult or complete route) comes before the missing-Report recovery. */
   function planChainAction(row: ManagedRow, forAlert: boolean): string | null {
+    // An epic planner and its advisor have no plan chain: epic.md becomes issues through chief_epic.
+    if (planReview.reviewsEpic(row)) {
+      const P = row.plan_thread_id;
+      if (row.state === "ready" || row.state === "blocked") return `The advisor reviewed epic planner ${P}'s epic.md. Relay its full report to the planner: chief_continue (threadId: ${P}) with the advisor's findings${row.report_path ? ` (${row.report_path})` : ""}; the planner corrects epic.md and asks the user to approve it.`;
+      return null;
+    }
+    if (isEpicPlan(row)) {
+      const id = row.thread_id;
+      const waiting = waitingLine(row);
+      if (waiting) return waiting;
+      if (row.state === "blocked") return blockedLine(row);
+      if (row.state === "ready") return `The user approved epic.md. Create the epic issues: chief_epic (planThreadId: ${id}). Then give the user the epic link and complete the planner ${id}.`;
+      if (row.plan_review === "requested") return `epic.md is complete. Start its one advisor review: chief_consult (planThreadId: ${id}).`;
+      if (row.plan_review === "required") return `The advisor is reviewing planner ${id}'s epic.md: wait for its report, then relay it with chief_continue.`;
+      return null;
+    }
     const chain = planReview.owner(row);
     if (!chain.owner || (!forAlert && chain.owner !== row.thread_id)) return null;
     const owner = store.get(chain.owner);
+    // A planner asking the user its research decisions (active or blocked) waits on the user, not on Chief.
+    if (owner && (chain.kind === "planning" || chain.kind === "revising" || chain.kind === "advising")) {
+      const waiting = waitingLine(owner);
+      if (waiting) return waiting;
+    }
     if (!owner || BUSY_STATUSES.has(owner.state)) return null;
     // A delivered revision keeps its held completion route once idle, failed or stopped: a second revision is refused.
     if (chain.kind === "revised") return plannerRoute(owner);
@@ -252,11 +288,6 @@ export function createNextAction(ctx: Ctx) {
    * chief_roster's Pending block so the two surfaces never disagree. Purely a
    * function of already-persisted row state — no new columns, no new tracking. */
   function nextAction(row: ManagedRow, forAlert = false): string | null {
-    if (planReview.reviewsEpic(row)) {
-      const A = row.plan_thread_id;
-      if (row.state === "ready" || row.state === "blocked") return `The advisor reviewed epic Architect ${A}'s epic.md. Relay its full report to the Architect: chief_continue (threadId: ${A}) with the advisor's findings${row.report_path ? ` (${row.report_path})` : ""}; the Architect corrects epic.md and asks the user to approve it.`;
-      return null;
-    }
     if (row.role === "planner" || (row.role === "advisor" && row.plan_thread_id)) return planChainAction(row, forAlert);
     // A gate target or actor renders the gate's one line: on the gate's display target, and on any row in an alert.
     const gated = (row.role === "worker" || row.role === "reviewer") && row.state !== "complete" ? gateOf(row) : null;
@@ -270,8 +301,8 @@ export function createNextAction(ctx: Ctx) {
       }
       if (onSpecChain(row)) return `Blocked: ${clip(row.blocker ?? "", 200)} — decide or escalate to the user. ${inPlaceLine(row)} ${specRoutes(row)}`;
     }
-    if (row.role === "architect") {
-      const line = architectNextLine(row);
+    if (row.role === "researcher") {
+      const line = researcherNextLine(row);
       if (line) return line;
     }
     if (row.state === "blocked") return `${blockedLine(row)}${row.role === "worker" ? ` ${inPlaceLine(row)}` : ""}`;
@@ -293,8 +324,8 @@ export function createNextAction(ctx: Ctx) {
       : `The reviewer requires changes, and no managed worker owns branch ${row.branch}.${row.regression ? " The reviewer reports this change introduced a new problem; make the fix's brief name it." : ""} Hand the fix to a fresh worker with the findings in its context: chief_delegate (branch: ${row.branch}${row.pr_url ? `, prUrl: ${row.pr_url}` : ""}, unplannedReason: <why no plan is needed>), or first ${planCall(row.branch)} with the findings, then chief_delegate its waves with planThreadId and wave. Then chief_complete this review. Escalate if the disagreement is a genuine decision.`;
   }
 
-  /** A fresh chief_plan needs a design input: an approved Architect design or a stated reason. */
-  const planCall = (branch?: string | null) => `chief_plan (${branch ? `branch: ${branch}, ` : ""}undesignedReason: <why no design is needed>) (or architectThreadId: <the Architect whose design the user approved> in place of undesignedReason)`;
+  /** The chief_plan call that plans the next step, on the branch when there is one. */
+  const planCall = (branch?: string | null) => `chief_plan${branch ? ` (branch: ${branch})` : ""}`;
 
   /** Live status of a worker. When its row is already ready, waits up to REVIEW_IDLE_WAIT_MS
    * for its turn to end: the ready alert is sent from inside the worker's chief_report call,

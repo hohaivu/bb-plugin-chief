@@ -15,6 +15,9 @@ export const spawnMetadataSchema = z.object({
   // Any string: a legacy seeded kind (tester) still parses and reads as worker.
   kind: z.string().optional(),
   planThreadId: z.string().optional(),
+  // A planner's mode and revised original: report intake reads them while the launch row is not inserted yet.
+  planMode: z.string().optional(),
+  replacesThreadId: z.string().optional(),
 });
 
 const delegateShape = z.object({
@@ -51,19 +54,15 @@ export const delegateParams = delegateShape.superRefine((value, ctx) => {
 export const planParams = delegateShape.pick({ title: true, mission: true, context: true }).extend({
   revises: z.string().trim().min(1).optional().describe("Planner whose plan its one advisor review sent back with changes: the new planner revises it with the advice attached; its plan is delegated with no second review."),
   branch: z.string().trim().min(1).max(300).optional().describe("Open branch (e.g. a stacked pull request's head) to read instead of the project default; the thread runs in a fresh worktree based on it. A plan's chain heads stack on it."),
-  architectThreadId: z.string().trim().min(1).optional().describe("Architect (chief_architect) whose design the user approved: its design and fact report become the planner's brief."),
-  undesignedReason: z.string().trim().min(1).max(300).optional().describe("Required with no architectThreadId or revises: why no design discussion is needed (e.g. a small fix). Not with revises."),
+  mode: z.enum(["epic"]).optional().describe("epic: the owner asked for an epic; the planner writes epic.md instead of a plan, gets one advisor round and owner approval, then chief_epic creates the issues. Omit otherwise."),
 }).superRefine((value, ctx) => {
-  if (value.architectThreadId && value.undesignedReason) ctx.addIssue({ code: "custom", path: ["undesignedReason"], message: "Pass architectThreadId or undesignedReason, not both." });
-  if (value.revises && (value.architectThreadId || value.undesignedReason)) ctx.addIssue({ code: "custom", path: ["revises"], message: "A revision inherits its original plan's design: omit architectThreadId and undesignedReason." });
+  if (value.mode && value.revises) ctx.addIssue({ code: "custom", path: ["mode"], message: "An epic planner starts fresh: omit revises with mode epic." });
 }).transform(titled((v) => v.mission));
 
 export const consultParams = delegateShape.pick({ title: true, mission: true, context: true }).extend({
-  planThreadId: z.string().trim().min(1).optional().describe("Planner whose open plan gets one advisor review before chief_forge_init or chief_delegate. Give this or architectThreadId, never both."),
-  architectThreadId: z.string().trim().min(1).optional().describe("Epic Architect whose epic.md gets its one advisor review (after it reports epicReview). Give this or planThreadId, never both."),
+  planThreadId: z.string().trim().min(1).describe("Planner whose open plan gets one advisor review before chief_forge_init or chief_delegate, or epic planner whose epic.md gets its one advisor review (after it reports epicReview)."),
   branch: z.string().trim().min(1).max(300).optional().describe("Open branch (e.g. a stacked pull request's head) to read instead of the project default; the thread runs in a fresh worktree based on it."),
-}).refine((v) => !v.planThreadId !== !v.architectThreadId, { message: "Pass exactly one of planThreadId or architectThreadId." })
-  .transform(titled((v) => v.mission));
+}).transform(titled((v) => v.mission));
 
 /** Why a worker is completed without a matching approve; recorded in its result. */
 export const overrideSchema = z.string().trim().min(1).max(500).optional();

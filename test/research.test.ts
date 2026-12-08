@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { modelSelectionSchema } from "../src/architect/architect";
+import { modelSelectionSchema } from "../src/research/researcher";
 
 describe("reasoningLevel validation", () => {
   const pick = { providerId: "codex", model: "gpt-6-astra" };

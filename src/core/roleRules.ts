@@ -30,7 +30,7 @@ export function createRoleRules(cmd: HostCommands) {
   const WORKER_TEXT = part("worker", { commitCadence: COMMIT_CADENCE, gitSync: gitSync("Local sync"), boundedOutput: BOUNDED_OUTPUT });
   const DESIGNER_TEXT = part("designer");
   const SPEC_WRITER_TEXT = part("spec-writer", { chiefInspect: cmd.chief("inspect", "<id>"), gitSync: gitSync("Base commit"), commitCadence: COMMIT_CADENCE, boundedOutput: BOUNDED_OUTPUT });
-  const PLANNER_TEXT = part("planner", { planOnly: planOnly(), spawnHelper: cmd.spawnHelper({}), waitHelper: cmd.wait("<id>") });
+  const PLANNER_TEXT = part("planner", { planOnly: planOnly() });
   const ADVISOR_TEXT = part("advisor", { adviseOnly: ADVISE_ONLY });
 
   const join = (...parts: string[]) => parts.join("\n");
@@ -39,7 +39,7 @@ export function createRoleRules(cmd: HostCommands) {
   /** Each managed role's static rules, in its own order; built once at load. */
   const PLANNER_RULES = join("# Planner rules", "", CORE(READY_CONTENT_PLANNER), PLANNER_TEXT);
   const ADVISOR_RULES = join("# Advisor rules", "", CORE(READY_CONTENT), ADVISOR_TEXT);
-  const ARCHITECT_RULES = join("# Architect rules", "", CORE(READY_CONTENT), `- ${RESEARCH_ONLY}`);
+  const RESEARCHER_RULES = join("# Researcher rules", "", CORE(READY_CONTENT), `- ${RESEARCH_ONLY}`);
   const REVIEWER_RULES = join("# Reviewer rules", "", CORE(READY_CONTENT), FAILS);
   const WORKER_RULES = join("# Worker rules", "", CORE(READY_CONTENT), VERIFY, HEAVY, TESTS_WORKER, FAILS, DEVIATIONS, WORKER_TEXT);
   const DESIGNER_RULES = join("# Designer rules", "", CORE(READY_CONTENT), VERIFY, HEAVY, NO_TESTS_DESIGNER, FAILS, DEVIATIONS, WORKER_TEXT, DESIGNER_TEXT);
@@ -47,7 +47,7 @@ export function createRoleRules(cmd: HostCommands) {
 
   /** The static rules a managed thread gets in its instructions, by role and worker kind; an unknown (legacy) kind gets worker rules. */
   function roleRules(role: Exclude<Role, "chief">, kind: string | null | undefined): string {
-    if (role !== "worker") return { planner: PLANNER_RULES, advisor: ADVISOR_RULES, architect: ARCHITECT_RULES, reviewer: REVIEWER_RULES }[role];
+    if (role !== "worker") return { planner: PLANNER_RULES, advisor: ADVISOR_RULES, researcher: RESEARCHER_RULES, reviewer: REVIEWER_RULES }[role];
     return kind === "designer" ? DESIGNER_RULES : kind === "spec-writer" ? SPEC_WRITER_RULES : WORKER_RULES;
   }
   return { roleRules, CHIEF_PROCEDURE };
