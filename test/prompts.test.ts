@@ -89,7 +89,7 @@ test("reviewer, helper and Researcher prompts are filled in every case", () => {
   const lens = { name: "UX", text: "t" };
   for (const n of [1, 4]) for (const context of ["## Impact slice\n- x", ""]) texts.push(helperPrompt({ targets: "- t", context, slice: context !== "", lens, offered: LENSES.slice(0, n) }));
   for (const n of [1, 4]) texts.push(lensSection(loadLenses().slice(0, n), "/d", {}, bbCommands).join("\n"));
-  for (const helperExecution of [{}, { providerId: "codex", model: "m" }]) for (const epicRules of [undefined, "rules"])
-    texts.push(researcherBrief({ chiefThreadId: "thr_c", question: "q", helperExecution, maxResultLength: 1, epicRules, commands: bbCommands }));
+  for (const helperExecution of [{}, { providerId: "codex", model: "m" }])
+    texts.push(researcherBrief({ chiefThreadId: "thr_c", question: "q", helperExecution, maxResultLength: 1, commands: bbCommands }));
   for (const text of texts) expect(text).not.toContain("{{");
 });

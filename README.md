@@ -156,16 +156,10 @@ lifecycle alert, so Chief ends its turn instead of polling. A report starts with
 and has `## Confirmed` and `## Unconfirmed` sections; a failed or stopped helper is named, and the
 result is marked partial.
 
-The Architect decides the outcome. For a feature it runs a design discussion: it asks the user its
-open questions in its own thread (AskUserQuestion, through Claude Code or bb's ask-user-question
-plugin), writes a `design.md` the user approved and puts a `Design:` line in its ready report. For an
-evidence check it reports an answer with a `## Recommendation` and no `Design:` line, and Chief
-relays it to the user. Chief plans a design with `chief_plan` and
-`architectThreadId` (`bb chief plan --architect-thread thr_id`): Chief binds write-once snapshots of
-the design and the fact report, the planner gets them as its brief, and `chief_forge_init` puts the
-full design in the pull request body. A ready Architect with no `design.md` is refused.
-There is no user review of the plan. A new plan without a design passes
-`undesignedReason` (`--undesigned-reason "…"`); a revision passes `revises` instead. A new plan with neither is refused.
+A fresh `chief_plan` planner runs its own research first: it asks the user its open questions in its
+own thread, writes a `facts.md` fact report, and its ready report binds a write-once snapshot of it;
+`chief_forge_init` links that snapshot in the pull request body. There is no user review of the plan.
+A revision passes `revises` and reads the snapshot its original plan was bound to.
 
 Planners do not get `chief_architect`; their planner rules tell them how to spawn their
 own read-only helper threads. Reviewers, workers and advisors never get it. The server refuses a
@@ -262,7 +256,7 @@ bb chief complete thr_... [--result "..."] [--json]
 
 `bb chief review` is retired for every caller, because the CLI cannot prove who is calling. Only the active Chief starts reviews, through its `chief_review` tool; the review rule is in its core rules (`CHIEF_CORE_RULES` in server.ts).
 
-Agent tools expose the lifecycle: `chief_plan` (`architectThreadId` or `undesignedReason` for a new plan; `revises` for a reviewed plan), `chief_consult` (`planThreadId` for a plan's one review), `chief_spawn` (hands one task to a new Chief), `chief_forge_init`, `chief_delegate`, project-scoped `chief_roster` (with an optional `todo` field), `chief_inspect`, `chief_continue`, `chief_stop`, `chief_review`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate`, `chief_sync` (fast-forwards Chief's own checkout before it reads code), and worker/reviewer/advisor `chief_report`.
+Agent tools expose the lifecycle: `chief_plan` (`revises` for a reviewed plan; `mode: epic` for an epic), `chief_consult` (`planThreadId` for a plan's one review), `chief_spawn` (hands one task to a new Chief), `chief_forge_init`, `chief_delegate`, project-scoped `chief_roster` (with an optional `todo` field), `chief_inspect`, `chief_continue`, `chief_stop`, `chief_review`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate`, `chief_sync` (fast-forwards Chief's own checkout before it reads code), and worker/reviewer/advisor `chief_report`.
 
 `chief_spawn` starts a second Chief for the project with the task's request and context as its first message, with no link back. It moves at most one of the caller's open todos, and a task moves only when none of the source Chief's unfinished workers holds it: `chief_stop` and a ready report do not release a worker, only `chief_complete` does.
 

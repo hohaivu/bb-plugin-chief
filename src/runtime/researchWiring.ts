@@ -9,9 +9,9 @@ export function createResearchWiring(ctx: Ctx) {
   const { research } = createResearcher({
     db, log: ctx.bb.log, host: ctx.host, managedRow: ctx.managedRow, terminal, isActiveChief: ctx.isActiveChief,
     environmentHostId: ctx.environmentHostId, discover: ctx.discover, managedSpawn: ctx.managedSpawn,
-    helperExecution: ctx.helperExecution,
+    launchModes: ctx.launchModes,
     freshenCheckout: (chief) => ctx.freshenChiefCheckout(chief, "researcher"), projectHost: ctx.projectHost, projectHostId: ctx.projectHostId,
-    clip, maxResultLength: MAX_RESULT_LENGTH, permissionModeFor: ctx.permissionModeFor,
+    clip, maxResultLength: MAX_RESULT_LENGTH,
   });
   return { research };
 }

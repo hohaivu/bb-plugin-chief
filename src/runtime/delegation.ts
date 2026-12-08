@@ -30,10 +30,19 @@ export function createDelegation(ctx: Ctx) {
     return branch ? worktreeEnvironment(await ctx.projectHost(projectId), branch) : { type: "project-default" as const };
   }
 
+  /** The spawn modes of one launch (a planner or a Researcher) and its research helpers, all checked against one read of Chief's mode.
+   * With `research`, the helpers run on the explicit Research helper pick (cooldown-checked) when one is stored, else on the role's own `execution`. */
+  async function launchModes(chiefThreadId: string, hostId: string | null, projectId: string, execution: Partial<ModelSelection>, research = true) {
+    const chiefMode = (await ctx.host.threads.defaults(chiefThreadId).catch(() => null))?.permissionMode ?? null;
+    const permissionMode = await ctx.permissionModeFor(chiefThreadId, hostId, projectId, execution.providerId, chiefMode);
+    const picked = research && hostId && ctx.readRoleModel(hostId, "research-helper") ? await ctx.spawnExecution("research-helper", hostId, projectId) : null;
+    const helperExecution: Partial<ModelSelection> = picked ?? execution;
+    const helperPermissionMode = helperExecution.providerId === execution.providerId ? permissionMode
+      : await ctx.permissionModeFor(chiefThreadId, hostId, projectId, helperExecution.providerId, chiefMode);
+    return { permissionMode, helperExecution, helperPermissionMode };
+  }
+
   /** A plan is read-only work in the project-default environment — its own worktree in projects whose default is a worktree, else the project checkout; with a branch, a fresh worktree on it. Nothing is implemented until Chief delegates. */
-  /** The explicit Research helper pick, cooldown-checked; null when none is stored, so the helpers reuse the caller's resolved execution. */
-  const helperExecution = async (hostId: string | null, projectId: string) =>
-    hostId && ctx.readRoleModel(hostId, "research-helper") ? ctx.spawnExecution("research-helper", hostId, projectId) : null;
 
   async function startPlan(params: z.infer<typeof planParams>, callerThreadId?: string | null) {
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
@@ -54,17 +63,12 @@ export function createDelegation(ctx: Ctx) {
     const branch = params.branch ?? revised?.branch ?? undefined;
     const hostId = (await ctx.projectHostId(projectId)) ?? null;
     const prepared = await ctx.managedSpawn.prepare(projectId, { role: "planner", hostId });
-    const { providerId } = prepared.execution;
-    // One snapshot of Chief's mode for the planner and a helper on another provider, as startResearcher does.
-    const chiefMode = (await ctx.host.threads.defaults(chief.thread_id).catch(() => null))?.permissionMode ?? null;
-    const permissionMode = await ctx.permissionModeFor(chief.thread_id, hostId, projectId, providerId, chiefMode);
-    const research = !revision;
-    const helper: Partial<ModelSelection> = research ? (await helperExecution(hostId, projectId)) ?? prepared.execution : prepared.execution;
-    const helperPermissionMode = helper.providerId === providerId ? permissionMode : await ctx.permissionModeFor(chief.thread_id, hostId, projectId, helper.providerId, chiefMode);
+    // A revision runs no research, so its helpers (none) keep the planner's execution.
+    const { permissionMode, helperExecution, helperPermissionMode } = await launchModes(chief.thread_id, hostId, projectId, prepared.execution, !revision);
     const title = epicRules !== undefined ? `Epic · ${params.title.replace(/^Epic · /, "")}` : `Plan · ${params.title.replace(/^Plan · /, "")}`;
     const prompt = plannerBrief({
       title: params.title, chiefThreadId: chief.thread_id, mission: params.mission, context: params.context,
-      revision, branch, ...(epicRules !== undefined ? { epic: { rules: epicRules, maxResultLength: MAX_RESULT_LENGTH } } : {}), commands: ctx.host.commands, helperExecution: helper, helperPermissionMode,
+      revision, branch, ...(epicRules !== undefined ? { epic: { rules: epicRules, maxResultLength: MAX_RESULT_LENGTH } } : {}), commands: ctx.host.commands, helperExecution, helperPermissionMode,
     });
     const warning = branch ? null : await ctx.freshenChiefCheckout(chief, "planner");
     const thread = await ctx.managedSpawn.launch(prepared,
@@ -143,15 +147,18 @@ export function createDelegation(ctx: Ctx) {
    * The live file must exist and parse before a new snapshot is written. Returns the snapshot path and its parsed epic. */
   async function epicSnapshot(planner: ManagedRow, projectId: string, name: string) {
     const id = planner.thread_id;
-    const existing = await ctx.readArtifactIfPresent(id, projectId, name).catch((error) => {
-      throw new Error(`Could not read ${name} for planner ${id} (${clip(String((error as Error)?.message ?? error), 200)}); nothing was started. Retry.`);
+    const parse = (text: string) => {
+      const epic = parseEpic(text);
+      if ("errors" in epic) throw new Error(`Planner ${id}'s epic.md does not parse:\n${epic.errors.map((e) => `- ${e}`).join("\n")}`);
+      return epic;
+    };
+    const { path, text } = await snapshot(id, projectId, name, async () => {
+      const live = await ctx.readStorageFile(id, "epic.md");
+      if (!live?.trim()) throw new Error(`Planner ${id}'s epic.md is missing or empty.`);
+      parse(live);
+      return live;
     });
-    const text = existing?.text ?? await ctx.readStorageFile(id, "epic.md");
-    if (!text?.trim()) throw new Error(`Planner ${id}'s epic.md is missing or empty.`);
-    const epic = parseEpic(text);
-    if ("errors" in epic) throw new Error(`Planner ${id}'s epic.md does not parse:\n${epic.errors.map((e) => `- ${e}`).join("\n")}`);
-    const path = existing?.path ?? await ctx.writeArtifact(id, projectId, name, text);
-    return { path, epic };
+    return { path, epic: parse(text) };
   }
 
   /** chief_consult planThreadId on an epic planner: the one advisor round of its epic.md, reviewed from a write-once snapshot. */
@@ -541,6 +548,6 @@ export function createDelegation(ctx: Ctx) {
       }),
     ].filter((line) => line !== null).join("\n");
   }
-  return { appendPlanLog, approvedDesign, helperExecution, plannerFacts, snapshot, epicSnapshot, continueThread, delegate, planLog, stallCapNote, startConsult, startPlan };
+  return { appendPlanLog, approvedDesign, launchModes, plannerFacts, snapshot, epicSnapshot, continueThread, delegate, planLog, stallCapNote, startConsult, startPlan };
 }
 

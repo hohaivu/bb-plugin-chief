@@ -83,15 +83,14 @@ export interface ResearchDeps {
   discover: <T>(run: (signal: AbortSignal) => Promise<T>, label: string) => Promise<T>;
   /** The shared start-up recipe (section, rules, model pick with cooldown check, spawn, row, brief). */
   managedSpawn: ManagedSpawn<ThreadInsert>;
-  /** The explicit Research helper pick, cooldown-checked (empty: BB's default when the stored pick is unusable); null when none is stored, so the helpers inherit the Researcher's execution. */
-  helperExecution: (hostId: string | null, projectId: string) => Promise<Partial<ModelSelection> | null>;
+  /** The Researcher's and its helpers' spawn modes from one read of Chief's mode (src/runtime/delegation.ts launchModes). */
+  launchModes: (chiefThreadId: string, hostId: string | null, projectId: string, execution: Partial<ModelSelection>) =>
+    Promise<{ permissionMode: PermissionMode | null; helperExecution: Partial<ModelSelection>; helperPermissionMode: PermissionMode | null }>;
   /** The machine a project's threads run on, and the host a fresh worktree is created on when Chief's own environment names none. */
   projectHost: (projectId: string) => Promise<string>;
   projectHostId: (projectId: string) => Promise<string | null | undefined>;
   /** Fast-forwards Chief's checkout before a Researcher reads it; the warning line when it did not. Never throws. */
   freshenCheckout: (chief: ManagedRow) => Promise<string | null>;
-  /** Chief's thread permission mode when the provider declares it, else null (src/runtime/settings.ts). */
-  permissionModeFor: (chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined, chiefMode?: PermissionMode | null) => Promise<PermissionMode | null>;
   clip: (value: string, limit?: number) => string;
   maxResultLength: number;
 }
@@ -99,8 +98,8 @@ export interface ResearchDeps {
 /** One module owns the chief_research machinery: who may call it and the Researcher thread it starts. */
 export function createResearcher(deps: ResearchDeps) {
   const {
-    db, log, host, managedRow, terminal, isActiveChief, environmentHostId, discover, managedSpawn, helperExecution: pickHelperExecution,
-    freshenCheckout, projectHost, projectHostId, clip, maxResultLength, permissionModeFor,
+    db, log, host, managedRow, terminal, isActiveChief, environmentHostId, discover, managedSpawn, launchModes,
+    freshenCheckout, projectHost, projectHostId, clip, maxResultLength,
   } = deps;
 
   /** What a chief_research call ended as, mutated by research()'s paths and written once to chief_research_calls. */
@@ -158,16 +157,11 @@ export function createResearcher(deps: ResearchDeps) {
   async function startResearcher(params: ResearchParams, chief: ManagedRow) {
     const live = await host.threads.get(chief.thread_id).catch(() => null);
     const environmentId = live?.environmentId ?? null;
-    // One snapshot of Chief's mode for the whole launch: the Researcher and a helper on another provider are checked against the same read.
-    const chiefMode = (await host.threads.defaults(chief.thread_id).catch(() => null))?.permissionMode ?? null;
     const hostId = (environmentId ? await environmentHostId(environmentId) : null) ?? (await projectHostId(chief.project_id)) ?? null;
     // The shared role path: the Researcher pick if usable, else BB's default; throws while the target cools down.
     const managed = await managedSpawn.prepare(chief.project_id, { role: "researcher", hostId });
     const { providerId } = managed.execution;
-    // No explicit helper pick: the helpers run on exactly what the Researcher resolved, with no second catalog lookup.
-    const helperExecution = (await pickHelperExecution(hostId, chief.project_id)) ?? managed.execution;
-    const permissionMode = await permissionModeFor(chief.thread_id, hostId, chief.project_id, providerId, chiefMode);
-    const helperPermissionMode = helperExecution.providerId === providerId ? permissionMode : await permissionModeFor(chief.thread_id, hostId, chief.project_id, helperExecution.providerId, chiefMode);
+    const { permissionMode, helperExecution, helperPermissionMode } = await launchModes(chief.thread_id, hostId, chief.project_id, managed.execution);
     // A helper pick on another provider needs its own check.
     const blocked = hostId ? (providerId && await researchPreflight(hostId, providerId)) || (helperExecution.providerId && helperExecution.providerId !== providerId && await researchPreflight(hostId, helperExecution.providerId)) || null : null;
     if (blocked) throw new Error(`chief_research did not start: ${blocked}. Pick another Researcher or research helper model in Chief settings.`);
