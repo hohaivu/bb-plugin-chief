@@ -404,6 +404,11 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
       })();
       wrote();
     },
+    /** Binds a plan to the research it is based on (a fresh planner binds to itself). */
+    bindResearch(threadId: string, researchThreadId: string, seq: number) {
+      db.prepare(`UPDATE managed_threads SET research_thread_id=?, research_report_seq=? WHERE thread_id=?`).run(researchThreadId, seq, threadId);
+      wrote();
+    },
     /** An epic Architect's epicReview report: 'requested' once; a running or decided round stays. */
     requestEpicReview(threadId: string) {
       db.prepare(`UPDATE managed_threads SET plan_review='requested' WHERE thread_id=? AND plan_review IS NULL`).run(threadId);

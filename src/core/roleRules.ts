@@ -30,7 +30,7 @@ export function createRoleRules(cmd: HostCommands) {
   const WORKER_TEXT = part("worker", { commitCadence: COMMIT_CADENCE, gitSync: gitSync("Local sync"), boundedOutput: BOUNDED_OUTPUT });
   const DESIGNER_TEXT = part("designer");
   const SPEC_WRITER_TEXT = part("spec-writer", { chiefInspect: cmd.chief("inspect", "<id>"), gitSync: gitSync("Base commit"), commitCadence: COMMIT_CADENCE, boundedOutput: BOUNDED_OUTPUT });
-  const PLANNER_TEXT = part("planner", { planOnly: planOnly(), spawnHelper: cmd.spawnHelper({}), waitHelper: cmd.wait("<id>") });
+  const PLANNER_TEXT = part("planner", { planOnly: planOnly() });
   const ADVISOR_TEXT = part("advisor", { adviseOnly: ADVISE_ONLY });
 
   const join = (...parts: string[]) => parts.join("\n");

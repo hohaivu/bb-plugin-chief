@@ -53,6 +53,7 @@ export function createLifecycle(ctx: Ctx) {
     commands: ctx.host.commands, db, store, ledger, planReview: ctx.planReview, lookupRow, writePlan: ctx.writePlan, writeArtifact: ctx.writeArtifact, writeAlert: ctx.writeAlert, alertChief: ctx.alertChief, enqueueVerdictComments: ctx.enqueueVerdictComments, enqueueBlockedComment: ctx.enqueueBlockedComment,
     appendPlanLog: ctx.appendPlanLog, recordedCommands: (...a) => ctx.recordedCommands(...a), reportStamp: ctx.reportStamp,
     readEpic: (threadId) => ctx.readStorageFile(threadId, "epic.md"),
+    readFacts: (threadId) => ctx.plannerFacts(threadId), snapshot: (...a) => ctx.snapshot(...a),
     actionLine: (current) => ctx.nextAction(current, true) ?? ctx.waveWaitLine(current)
       ?? (current.role === "architect" ? "Research is advisory: use its findings, check anything doubtful against the code, and note any failures or partial answers it reports. Nothing to review or complete." : null)
       ?? "Inspect live evidence with chief_inspect and choose: continue, review, complete, or escalate to the user.",
@@ -257,8 +258,8 @@ export function registerLifecycle(ctx: Ctx) {
       for (const row of store.all()) {
         if (stopped()) return;
         if (row.role === "chief" || row.state !== "active" || row.active_since === null) continue;
-        // An Architect waiting on the user has no timeout.
-        if (row.role === "architect" && row.waiting_on_user === 1) continue;
+        // An Architect or planner waiting on the user has no timeout.
+        if (row.waiting_on_user === 1) continue;
         const elapsed = now - row.active_since;
         if (elapsed < threshold) continue;
         const hard = elapsed >= 2 * threshold;

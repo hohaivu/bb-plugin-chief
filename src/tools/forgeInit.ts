@@ -76,16 +76,18 @@ export function registerForgeInitTool(ctx: Ctx) {
           params.base = pb.base;
           stacked = true;
         }
-        // The approved design rides in full from its write-once snapshot (never design.md); a binding failure refuses before the script runs.
+        // A legacy Architect binding's design rides in full from its write-once snapshot (never design.md); a self-bound plan links its fact report. A binding failure refuses before the script runs.
         const architectId = planner.research_thread_id;
-        const design = architectId ? await ctx.approvedDesign(architectId, planner.research_report_seq, caller.project_id) : undefined;
+        const bound = architectId ? await ctx.approvedDesign(architectId, planner.research_report_seq, caller.project_id) : undefined;
+        const design = bound?.designText !== undefined ? { designText: bound.designText, factsPath: bound.factsPath } : undefined;
         // Plain text without < or >: glab's JSON escapes those, so a grep on the marker still matches.
-        designMarker = architectId ? `chief-design ${architectId} r${planner.research_report_seq}` : undefined;
+        designMarker = design ? `chief-design ${architectId} r${planner.research_report_seq}` : undefined;
         body = [
           params.body ?? `Tracking work for ${params.title}.`,
           ...(briefSections.length ? ["", ...briefSections] : []),
           "", `<details><summary>Plan — chain of waves ${chain.join(", ")} of ${waves.length} (planner ${planThreadId})</summary>`,
           "", clip(planner.result ?? "", 1_500),
+          ...(bound && !design ? ["", `Fact report: ${bound.factsPath}`] : []),
           "</details>",
           ...(design ? [
             "", `<details><summary>Design — approved by the user (architect ${architectId})</summary>`,

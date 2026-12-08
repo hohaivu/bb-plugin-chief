@@ -7,7 +7,7 @@ import { heavySlotCount } from "../research/heavySlots";
 import { isReady, isSettled } from "../plan/waveSchedule";
 import { repairTarget, type ReviewGate } from "../db/threadStore";
 import { CONTINUE_REMINDERS, planAdmissions, planOnly } from "../core/roles";
-import { type FailEntry, type ManagedRow, type ReportFinding, terminal } from "../types";
+import { type FailEntry, type ManagedRow, type ModelSelection, type ReportFinding, terminal } from "../types";
 import { clip } from "../core/text";
 import { isEpicArchitect, parseEpic } from "../architect/epic";
 import { prMerged } from "../forge/forge";
@@ -30,21 +30,23 @@ export function createDelegation(ctx: Ctx) {
   }
 
   /** A plan is read-only work in the project-default environment — its own worktree in projects whose default is a worktree, else the project checkout; with a branch, a fresh worktree on it. Nothing is implemented until Chief delegates. */
+  /** The explicit Research helper pick, cooldown-checked; null when none is stored, so the helpers reuse the caller's resolved execution. */
+  const helperExecution = async (hostId: string | null, projectId: string) =>
+    hostId && ctx.readRoleModel(hostId, "research-helper") ? ctx.spawnExecution("research-helper", hostId, projectId) : null;
+
   async function startPlan(params: z.infer<typeof planParams>, callerThreadId?: string | null) {
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
     const revision = params.revises ? revisionInput(params.revises, chief.thread_id) : undefined;
-    // A revision keeps the design its original planner was bound to; every refusal below runs before any freshen or spawn.
+    // A revision keeps the binding its original planner had; every refusal below runs before any freshen or spawn.
     const revised = params.revises ? store.get(params.revises) : undefined;
     const architectThreadId = params.architectThreadId ?? revised?.research_thread_id ?? undefined;
-    if (!architectThreadId && !params.revises && !params.undesignedReason) {
-      throw new Error("chief_plan needs architectThreadId (an Architect with an approved design) or undesignedReason.");
-    }
     let design: { architectThreadId: string; designPath: string; factsPath: string } | undefined;
     let researchReportSeq: number | null = null;
     if (revised?.research_thread_id) {
-      // A revision reads only the exact snapshot pair its original plan was bound to.
+      // A revision reads only the exact snapshots its original plan was bound to.
       const bound = await approvedDesign(revised.research_thread_id, revised.research_report_seq, projectId);
-      design = { architectThreadId: revised.research_thread_id, designPath: bound.designPath, factsPath: bound.factsPath };
+      revision!.factsPath = bound.factsPath;
+      if (bound.designPath) revision!.designPath = bound.designPath;
       researchReportSeq = revised.research_report_seq;
     } else if (architectThreadId) {
       const architect = store.get(architectThreadId);
@@ -60,15 +62,23 @@ export function createDelegation(ctx: Ctx) {
     }
     // A revision stays on the branch its original planner read.
     const branch = params.branch ?? revised?.branch ?? undefined;
-    const prepared = await ctx.managedSpawn.prepare(projectId, { role: "planner", hostId: await ctx.projectHostId(projectId) });
+    const hostId = (await ctx.projectHostId(projectId)) ?? null;
+    const prepared = await ctx.managedSpawn.prepare(projectId, { role: "planner", hostId });
+    const { providerId } = prepared.execution;
+    // One snapshot of Chief's mode for the planner and a helper on another provider, as startArchitect does.
+    const chiefMode = (await ctx.host.threads.defaults(chief.thread_id).catch(() => null))?.permissionMode ?? null;
+    const permissionMode = await ctx.permissionModeFor(chief.thread_id, hostId, projectId, providerId, chiefMode);
+    const research = !design && !revision;
+    const helper: Partial<ModelSelection> = research ? (await helperExecution(hostId, projectId)) ?? prepared.execution : prepared.execution;
+    const helperPermissionMode = helper.providerId === providerId ? permissionMode : await ctx.permissionModeFor(chief.thread_id, hostId, projectId, helper.providerId, chiefMode);
     const title = `Plan · ${params.title.replace(/^Plan · /, "")}`;
     const prompt = plannerBrief({
       title: params.title, chiefThreadId: chief.thread_id, mission: params.mission, context: params.context,
-      revision, branch, design, undesignedReason: params.undesignedReason,
+      revision, branch, design, commands: ctx.host.commands, helperExecution: helper, helperPermissionMode,
     });
     const warning = branch ? null : await ctx.freshenChiefCheckout(chief, "planner");
     const thread = await ctx.managedSpawn.launch(prepared,
-      { projectId, environment: await readerEnvironment(projectId, branch), title, prompt },
+      { projectId, environment: await readerEnvironment(projectId, branch), title, prompt, extra: permissionMode ? { permissionMode } : {} },
       { role: "planner", chiefThreadId: chief.thread_id, replacesThreadId: params.revises ?? null, researchThreadId: architectThreadId ?? null, researchReportSeq, ...(branch ? { branch } : {}) },
       // Earlier revision attempts that failed or stopped are superseded atomically with the new one.
       params.revises ? (newId) => {
@@ -80,46 +90,54 @@ export function createDelegation(ctx: Ctx) {
     return { threadId: thread.id, title, projectId, ...(warning ? { warning } : {}) };
   }
 
+  /** A write-once snapshot artifact of `ownerId`: an existing one is reused and never rewritten; else `source` is written once. A failed read never looks like "absent". */
+  async function snapshot(ownerId: string, projectId: string, name: string, source: () => Promise<string>) {
+    const existing = await ctx.readArtifactIfPresent(ownerId, projectId, name).catch((error) => {
+      throw new Error(`Could not read ${name} for ${ownerId} (${String((error as Error)?.message ?? error).slice(0, 200)}); nothing was started. Retry.`);
+    });
+    if (existing) return existing;
+    const text = await source();
+    return { path: await ctx.writeArtifact(ownerId, projectId, name, text), text };
+  }
+
+  /** A planner's facts.md text, refused when missing, empty or over 40,000 characters. */
+  async function plannerFacts(plannerId: string) {
+    const text = await ctx.readStorageFile(plannerId, "facts.md");
+    if (!text?.trim()) throw new Error(`planner ${plannerId}'s facts.md is missing or empty; write the fact report to facts.md in your storage folder first.`);
+    if (text.length > 40_000) throw new Error(`planner ${plannerId}'s facts.md is ${text.length} characters, over the 40,000 limit; shorten it.`);
+    return text;
+  }
+
   /** The user-approved design bound to a plan: write-once snapshots of design.md and the full ready result, keyed by the architect's
    * ready report, in its Chief artifact dir. An existing snapshot is reused and never rewritten, so the design cannot change under a plan. */
   async function bindDesign(architect: ManagedRow, projectId: string) {
     const id = architect.thread_id;
-    const designName = `design-approved-r${architect.report_seq}.md`;
-    const factsName = `facts-approved-r${architect.report_seq}.md`;
-    const snapshot = async (name: string, source: () => Promise<string>) => {
-      // A failed read must not look like "absent": the snapshot is write-once.
-      const existing = await ctx.readArtifactIfPresent(id, projectId, name).catch((error) => {
-        throw new Error(`Could not read ${name} for architect ${id} (${String((error as Error)?.message ?? error).slice(0, 200)}); nothing was started. Retry chief_plan.`);
-      });
-      if (existing) return existing;
-      const text = await source();
-      return { path: await ctx.writeArtifact(id, projectId, name, text), text };
-    };
-    const designSnap = await snapshot(designName, async () => {
+    const designSnap = await snapshot(id, projectId, `design-approved-r${architect.report_seq}.md`, async () => {
       const text = await ctx.readStorageFile(id, "design.md");
       if (!text?.trim()) throw new Error(`Architect ${id}'s design.md is missing or empty; it cannot be planned.`);
       if (text.length > 40_000) throw new Error(`Architect ${id}'s design.md is ${text.length} characters, over the 40,000 limit; ask it to shorten the design.`);
       return text;
     });
-    const factsSnap = await snapshot(factsName, async () => {
+    const factsSnap = await snapshot(id, projectId, `facts-approved-r${architect.report_seq}.md`, async () => {
       if (!architect.result?.trim()) throw new Error(`Architect ${id}'s ready report has no result (fact report).`);
       return architect.result;
     });
     return { designPath: designSnap.path, factsPath: factsSnap.path, designText: designSnap.text };
   }
 
-  /** A plan's bound design: reads only the exact snapshot pair of ready report `seq`; never design.md, never creates. Missing or unreadable refuses. */
-  async function approvedDesign(architectId: string, seq: number | null, projectId: string) {
-    if (seq == null) throw new Error(`The plan's design binding to architect ${architectId} has no ready report; nothing was started.`);
-    const read = async (name: string) => {
-      const found = await ctx.readArtifactIfPresent(architectId, projectId, name).catch((error) => {
-        throw new Error(`Could not read ${name} for architect ${architectId} (${String((error as Error)?.message ?? error).slice(0, 200)}); nothing was started. Retry.`);
-      });
-      if (!found) throw new Error(`The approved design snapshot ${name} of architect ${architectId} is missing; nothing was started.`);
-      return found;
-    };
-    const designSnap = await read(`design-approved-r${seq}.md`);
-    const factsSnap = await read(`facts-approved-r${seq}.md`);
+  /** A plan's bound snapshots of ready report `seq`: design and facts for an Architect binding; facts only for a planner bound to itself,
+   * recreated once from that planner's facts.md when intake's write failed. Never reads design.md. Missing or unreadable refuses. */
+  async function approvedDesign(boundId: string, seq: number | null, projectId: string): Promise<{ factsPath: string; designPath?: string; designText?: string }> {
+    if (seq == null) throw new Error(`The plan's binding to ${boundId} has no ready report; nothing was started.`);
+    const missing = (name: string) => async (): Promise<string> => { throw new Error(`The approved snapshot ${name} of ${boundId} is missing; nothing was started.`); };
+    const factsName = `facts-approved-r${seq}.md`;
+    if (store.get(boundId)?.role === "planner") {
+      const facts = await snapshot(boundId, projectId, factsName, () => plannerFacts(boundId));
+      return { factsPath: facts.path };
+    }
+    const designName = `design-approved-r${seq}.md`;
+    const designSnap = await snapshot(boundId, projectId, designName, missing(designName));
+    const factsSnap = await snapshot(boundId, projectId, factsName, missing(factsName));
     return { designPath: designSnap.path, factsPath: factsSnap.path, designText: designSnap.text };
   }
 
@@ -556,6 +574,6 @@ export function createDelegation(ctx: Ctx) {
       }),
     ].filter((line) => line !== null).join("\n");
   }
-  return { appendPlanLog, approvedDesign, epicSnapshot, continueThread, delegate, planLog, stallCapNote, startConsult, startPlan };
+  return { appendPlanLog, approvedDesign, helperExecution, plannerFacts, snapshot, epicSnapshot, continueThread, delegate, planLog, stallCapNote, startConsult, startPlan };
 }
 

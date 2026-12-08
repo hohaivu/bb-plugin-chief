@@ -203,6 +203,8 @@ export function createRoster(ctx: Ctx) {
       ...(row.review_skipped ? [`review skipped: ${clip(row.review_skipped, 200)}`] : []),
       ...(row.retest_skipped ? [`retest skipped: ${clip(row.retest_skipped, 200)}`] : []),
       ...(row.summary || row.result ? [`result: ${row.summary ?? clip(row.result!, 300)}`] : []),
+      // The result clip would cut a planner's answered decisions: print each in full.
+      ...(row.role === "planner" ? (row.result ?? "").split("\n").filter((line) => line.startsWith("Decision:")) : []),
       ...(row.report_path ? [`report: ${row.report_path}`] : []),
       ...(row.blocker ? [`blocker: ${clip(row.blocker, 200)}`] : []),
       ...(row.recommendation ? [`recommendation: ${clip(row.recommendation, 200)}`] : []),

@@ -8,7 +8,7 @@ import { BUSY_STATUSES, MAX_NUDGE_LENGTH } from "./constants";
 import { bounded } from "./exec";
 import { forgeEnv, prHead } from "../forge/forge";
 import type { Ctx } from "./context";
-import { architectNextLine } from "../architect/architect";
+import { architectNextLine, waitingLine } from "../architect/architect";
 
 const REVIEW_IDLE_WAIT_MS = 60_000;
 
@@ -221,6 +221,11 @@ export function createNextAction(ctx: Ctx) {
     const chain = planReview.owner(row);
     if (!chain.owner || (!forAlert && chain.owner !== row.thread_id)) return null;
     const owner = store.get(chain.owner);
+    // A planner asking the user its research decisions (active or blocked) waits on the user, not on Chief.
+    if (owner && (chain.kind === "planning" || chain.kind === "revising" || chain.kind === "advising")) {
+      const waiting = waitingLine(owner);
+      if (waiting) return waiting;
+    }
     if (!owner || BUSY_STATUSES.has(owner.state)) return null;
     // A delivered revision keeps its held completion route once idle, failed or stopped: a second revision is refused.
     if (chain.kind === "revised") return plannerRoute(owner);
@@ -294,7 +299,7 @@ export function createNextAction(ctx: Ctx) {
   }
 
   /** A fresh chief_plan needs a design input: an approved Architect design or a stated reason. */
-  const planCall = (branch?: string | null) => `chief_plan (${branch ? `branch: ${branch}, ` : ""}undesignedReason: <why no design is needed>) (or architectThreadId: <the Architect whose design the user approved> in place of undesignedReason)`;
+  const planCall = (branch?: string | null) => `chief_plan${branch ? ` (branch: ${branch})` : ""}`;
 
   /** Live status of a worker. When its row is already ready, waits up to REVIEW_IDLE_WAIT_MS
    * for its turn to end: the ready alert is sent from inside the worker's chief_report call,

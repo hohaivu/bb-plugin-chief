@@ -26,6 +26,7 @@ export function loadEpicRules(): string | undefined {
 }
 
 /** Read at load so a missing file stops the plugin from loading; filled per Architect. */
+const STAGES = template("research/stages.md");
 const CONTRACT = template("architect/contract.md");
 const DEFAULT_MODEL = template("architect/default-model.md");
 const EPIC_MODE = template("architect/epic-mode.md");
@@ -39,33 +40,51 @@ export function architectBrief(input: {
   commands: HostCommands;
 }) {
   const { chiefThreadId, question, helperExecution: execution, helperPermissionMode: permissionMode, maxResultLength, epicRules, commands } = input;
-  const pinned = execution.providerId && execution.model;
-  const spawn = commands.spawnHelper({ execution, permissionMode, title: "Research helper: <part>", heredoc: true });
   const offered = commandValues(commands);
   // The discussion artifact: epic mode discusses epic.md, and the waiting and fallback reports name it.
   const doc = epicRules === undefined ? "design.md" : "epic.md";
   return [
     `You are the managed Architect for Chief thread ${chiefThreadId}. Report to that Chief.`,
     "", "## Ticket", "With no separate ticket, this is the ticket.", question,
-    "", fill(CONTRACT, {
-      maxHelpers: String(RESEARCH_MAX_HELPERS), spawn, readOnly: READ_ONLY,
-      defaultModel: pinned ? "" : fill(DEFAULT_MODEL, {}, "architect/default-model.md", offered),
-      waitHelper: commands.wait("<id>", 540), outputHelper: commands.output("<id>"), stopHelper: commands.stop("<id>"),
+    "", "## Working contract", researchStages(commands, execution, permissionMode),
+    fill(CONTRACT, {
       docTitle: doc === "epic.md" ? "Epic" : "Design", doc, maxResultLength: String(maxResultLength),
     }, "architect/contract.md", offered),
     ...(epicRules === undefined ? [] : ["", fill(EPIC_MODE, { maxResultLength: String(maxResultLength) }, "architect/epic-mode.md", offered), "", fill(epicRules.trim(), {}, "epic-rules.md", offered)]),
   ].join("\n");
 }
 
+/** Research stages 1-2 (src/prompts/research/stages.md), shared by the Architect and a fresh planner. */
+export function researchStages(commands: HostCommands, execution: Partial<ModelSelection>, permissionMode?: string | null) {
+  const offered = commandValues(commands);
+  return fill(STAGES, {
+    maxHelpers: String(RESEARCH_MAX_HELPERS), readOnly: READ_ONLY,
+    spawn: commands.spawnHelper({ execution, permissionMode, title: "Research helper: <part>", heredoc: true }),
+    defaultModel: execution.providerId && execution.model ? "" : fill(DEFAULT_MODEL, {}, "architect/default-model.md", offered),
+    waitHelper: commands.wait("<id>", 540), outputHelper: commands.output("<id>"), stopHelper: commands.stop("<id>"),
+  }, "research/stages.md", offered);
+}
+
+/** The waiting-on-user next-action line of an Architect or planner, or null when it is not waiting. */
+export function waitingLine(row: ManagedRow): string | null {
+  if (row.waiting_on_user !== 1) return null;
+  const id = row.thread_id;
+  const who = row.role === "planner" ? "planner" : "Architect";
+  const file = row.role === "planner" ? "facts.md" : row.architect_mode === "epic" ? "epic.md" : "design.md";
+  if (row.state === "active") {
+    return `${row.role === "planner" ? "Planning" : "Design discussion"}: ${who} ${id} is asking the user its questions in @thread:${id}. If you have not told the user since its last report, tell them in one line that the discussion waits on them there; then end your turn. Do not poll, nudge or stop it: it has no timeout and its stall alerts are muted.`;
+  }
+  if (row.state === "blocked") {
+    return `Its questions could not be asked in its thread. Read the full round in the ${file} named on its blocker's first line (the alert clips it), then call chief_escalate (threadId ${id}, request: that round verbatim with the recommended answers and @thread:${id}), write it under Need you, and ask the user to answer in that ${who} thread; the ${who} continues there. Do not answer them yourself.`;
+  }
+  return null;
+}
+
 /** An Architect's next-action line for the alert and chief_roster Pending, or null for the shared fallback. */
 export function architectNextLine(row: ManagedRow): string | null {
   const id = row.thread_id;
-  if (row.waiting_on_user === 1 && row.state === "active") {
-    return `Design discussion: Architect ${id} is asking the user its questions in @thread:${id}. If you have not told the user since its last report, tell them in one line that the discussion waits on them there; then end your turn. Do not poll, nudge or stop it: it has no timeout and its stall alerts are muted.`;
-  }
-  if (row.waiting_on_user === 1 && row.state === "blocked") {
-    return `Its questions could not be asked in its thread. Read the full round in the ${row.architect_mode === "epic" ? "epic.md" : "design.md"} named on its blocker's first line (the alert clips it), then call chief_escalate (threadId ${id}, request: that round verbatim with the recommended answers and @thread:${id}), write it under Need you, and ask the user to answer in that Architect thread; the Architect continues there. Do not answer them yourself.`;
-  }
+  const waiting = waitingLine(row);
+  if (waiting) return waiting;
   if (row.architect_mode === "epic") {
     if (row.state === "ready") return `The user approved epic.md. Create the epic issues: chief_epic (architectThreadId: ${id}). Then give the user the epic link and complete the Architect ${id}.`;
     if (row.plan_review === "requested") return `epic.md is complete. Start its one advisor review: chief_consult (architectThreadId: ${id}).`;

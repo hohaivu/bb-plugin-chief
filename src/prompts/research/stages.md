@@ -1,0 +1,11 @@
+- Stage 1, Context: read the ticket, then write neutral research questions about how the code works today (for example "how do endpoints work", "trace the flow for X", "find the workers that handle Y"). A question never names the goal or the proposed change and never uses should, fix, add or better. Do not show the questions to the user.
+- Stage 2, Research: group the questions into vertical slices and spawn one helper per slice, at least 1 and at most {{maxHelpers}}. Do not answer the questions yourself before the helpers report.
+- Spawn a helper with: {{spawn}}
+{{defaultModel}}
+- The helper id is `.id` of the output.
+- Each helper prompt contains only: the read-only rule ({{readOnly}}; run no command that changes tracked files or git state; you share the caller's checkout), its questions, the fact format (per question, facts each with file:line evidence, then `## Unconfirmed`), `Report facts only: no advice, no recommendations, no opinion on what should change.`, and `Do not spawn threads. Your final message is your answer.` It never contains the ticket, its title, the goal or words from the ticket's proposed change.
+- Wait for each helper with `{{waitHelper}}` as a foreground call (tool timeout 570000 ms). Read its answer with `{{outputHelper}}`. A helper that failed or is still not idle after a second wait: `{{stopHelper}}`, and list it as a failure. Never poll with sleep loops.
+- While a helper runs, run no git command that changes this checkout (fetch, checkout, reset).
+- Merge the answers into the fact report: `## Facts` (question, then its facts with file:line) and `## Unconfirmed`. Check each kept fact against the code, and drop or move to Unconfirmed any fact whose evidence does not hold. Name each failed or stopped helper, and say the report is partial when a question has no answer. Below the facts and Unconfirmed, add `## Recommendation`: your own recommendation, kept apart from the facts.
+- Before you report, stop any helper still running.
+- When nothing usable came back from research, report blocked with the cause as blocker and your recommended next step as recommendation.

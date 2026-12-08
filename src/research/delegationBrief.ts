@@ -5,6 +5,9 @@ import type { FailEntry } from "../types";
 import { bullets, clip, clipMiddle } from "../core/text";
 import { quote } from "../forge/forge";
 import type { HostCommands } from "../host/port";
+import type { ModelSelection } from "../types";
+import { researchStages } from "../architect/architect";
+import { commandValues, fill, template } from "../prompts";
 
 // The delegation split, like reviewBrief in reviewStart.ts: resolve what a replaces: successor inherits, and render
 // the worker, planner and advisor prompts. Pure: startWorker, startPlan and startConsult gather the inputs
@@ -360,14 +363,18 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
 
 const branchLine = (branch: string) => `Your worktree is based on branch ${branch} (an open branch, not the project default). Read and plan against it.`;
 
+/** Read at load so a missing file stops the plugin from loading; filled per fresh planner. */
+const PLANNER_RESEARCH = template("planner/research.md");
+
 export type PlannerBriefInput = {
   title: string; chiefThreadId: string; mission: string; context?: string;
+  commands: HostCommands;
+  /** What a fresh planner's helper spawn command carries: the Research helper pick, else the planner's resolved execution. */
+  helperExecution: Partial<ModelSelection>; helperPermissionMode?: string | null;
   /** An open branch the planner's worktree is based on; chain heads of its plan stack on it. */
   branch?: string;
-  /** The user-approved design snapshots (chief_plan architectThreadId, or inherited by a revision). */
+  /** The user-approved design snapshots of a legacy Architect binding (chief_plan architectThreadId, or inherited by a revision). */
   design?: { architectThreadId: string; designPath: string; factsPath: string };
-  /** Why this plan skipped the design discussion. */
-  undesignedReason?: string;
   /** Set for chief_plan revises: the plan its one advisor review sent back, and that advice. */
   revision?: {
     plannerThreadId: string;
@@ -377,29 +384,34 @@ export type PlannerBriefInput = {
     advisorSummary: string | null;
     blocker?: string | null;
     recommendation?: string | null;
+    /** The bound write-once snapshots: the facts always, the design only for a legacy Architect binding. */
+    factsPath?: string; designPath?: string;
   };
 };
 
-/** A planner's prompt: the problem and the plan contract. */
+/** A planner's prompt: the problem, research when it has neither a design nor a revision, and the plan contract. */
 export function plannerBrief(input: PlannerBriefInput): string {
-  const { title, chiefThreadId, mission, context, revision, branch, design, undesignedReason } = input;
-  const contextLines = [...(context ? [context] : []), ...(undesignedReason ? [`Design discussion skipped: ${undesignedReason}`] : [])];
+  const { title, chiefThreadId, mission, context, revision, branch, design, commands, helperExecution, helperPermissionMode } = input;
+  const research = !design && !revision;
   return [
     `You are the managed planner for “${title}”. Report to Chief thread ${chiefThreadId}.`,
     ...(branch ? [branchLine(branch), `Chain heads of this plan stack on ${branch}: chief_forge_init bases their branches and pull requests on it.`] : []),
-    ...(design ? [
+    ...(design && !revision ? [
       "", "## Approved design",
       `The user approved this design in Architect ${design.architectThreadId}. It is your brief; the title and mission only route the task. Read the design and the fact report in full. Its resolved decisions are settled: do not reopen them. Follow its patterns. Every wave that depends on a fact under the fact report's \`## Unconfirmed\` gets a \`## Depends on unconfirmed facts\` heading naming each fact.`,
       `- Design: ${design.designPath}`,
       `- Fact report: ${design.factsPath}`,
     ] : []),
     "", "## Problem", mission,
-    ...(contextLines.length ? ["", "## Context", ...contextLines] : []),
+    ...(context ? ["", "## Context", context] : []),
+    ...(research ? ["", "## Research", researchStages(commands, helperExecution, helperPermissionMode), fill(PLANNER_RESEARCH, {}, "planner/research.md", commandValues(commands))] : []),
     ...(revision ? [
       "", "## Plan to revise",
       `Planner ${revision.plannerThreadId} wrote this plan and its one advisor review (${revision.advisorThreadId}) sent it back. Read every plan file and the advisor's report in full:`,
       ...revision.planPaths.map((path) => `- ${path}`),
       ...(revision.advisorReportPath ? [`- Advisor report: ${revision.advisorReportPath}`] : []),
+      ...(revision.factsPath ? [`- Fact report: ${revision.factsPath}`] : []),
+      ...(revision.designPath ? [`- Design: ${revision.designPath}`] : []),
       ...(revision.advisorSummary && !revision.advisorReportPath ? [`Advisor summary: ${revision.advisorSummary}`] : []),
       ...(revision.blocker ? [`The advisor reported blocked: ${revision.blocker}`, `Its recommendation: ${revision.recommendation ?? ""}`] : []),
       "- Keep the parts no finding touches. Fix every blocking finding.",

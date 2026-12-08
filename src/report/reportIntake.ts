@@ -41,6 +41,10 @@ export interface ReportIntakeAdapters {
   reportStamp(threadId: string): Promise<string | null>;
   /** An epic Architect's live epic.md, or null when it is missing or unreadable. */
   readEpic(threadId: string): Promise<string | null>;
+  /** A fresh planner's facts.md; throws when it is missing, empty or over 40,000 characters. */
+  readFacts(threadId: string): Promise<string>;
+  /** Write-once artifact: an existing file is kept. */
+  snapshot(threadId: string, projectId: string, name: string, source: () => Promise<string>): Promise<unknown>;
   warn(message: string): void;
   /** One chief_events row, in the caller's transaction (observe.event); unset, nothing is ledgered. */
   event?(kind: string, row: Partial<ManagedRow>, detail?: string | null): void;
@@ -119,8 +123,8 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & {
   onlyWhenReady("regression", params.regression);
   onlyWhenReady("plan", params.plan);
   onlyWhenReady("findings", params.findings);
-  if (params.waitingOnUser !== undefined && !(row.role === "architect" && (params.state === "active" || params.state === "blocked"))) {
-    errors.push(`waitingOnUser is only for an Architect's active or blocked report (role ${row.role}, state "${params.state}"); remove it.`);
+  if (params.waitingOnUser !== undefined && !((row.role === "architect" || row.role === "planner") && (params.state === "active" || params.state === "blocked"))) {
+    errors.push(`waitingOnUser is only for an Architect's or planner's active or blocked report (role ${row.role}, state "${params.state}"); remove it.`);
   }
   if (params.epicReview !== undefined && !(isEpicArchitect(row) && params.state === "active")) {
     errors.push(`epicReview is only for an epic Architect's active report (role ${row.role}, state "${params.state}"); remove it.`);
@@ -463,7 +467,7 @@ export function reportFileBody(input: {
 
 /** The one owner of chief_report acceptance and publication: required state commits first, then the optional files and the alert. */
 export function createReportIntake(adapters: ReportIntakeAdapters): { report(threadId: string, params: ReportParams, callerProjectId: string): Promise<boolean> } {
-  const { db, store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, readEpic, warn, event } = adapters;
+  const { db, store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, readEpic, readFacts, snapshot, warn, event } = adapters;
   async function report(threadId: string, params: ReportParams, callerProjectId: string) {
     const found = await lookupRow(threadId, callerProjectId);
     // A row recovered from spawn metadata is only a candidate until the report validates: a rejection writes nothing.
@@ -512,6 +516,12 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const planInput: string | WaveInput[] | undefined = waveList ?? (plan as string | undefined);
     const verdict = params.state === "ready" ? params.verdict ?? null : null;
     const plannerReady = row.role === "planner" && params.state === "ready";
+    // A fresh planner (no Architect binding, no revision) binds its plan to its own write-once fact report.
+    const selfBind = plannerReady && !!planInput && (row.research_thread_id === null || row.research_thread_id === threadId) && row.replaces_thread_id === null;
+    let facts: string | null = null;
+    if (selfBind) {
+      try { facts = await readFacts(threadId); } catch (error) { throw new Error(`chief_report was not saved: ${(error as Error).message}`); }
+    }
     // A replacement plan would drop the live advisor's gate: refuse it before the plan files or the state change.
     const guarded = planReview.reportGuard(row, plannerReady && !!planInput);
     const advisorBusy = () => {
@@ -583,6 +593,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         if (row.plan_thread_id) store.resolvePlanReview(row.plan_thread_id, params.state === "ready" && verdict === "approve" ? "approved" : "changes");
         if (params.state === "ready" && verdict === "request_changes") event?.("plan_review_changes", row);
       }
+      if (selfBind) store.bindResearch(threadId, threadId, reserved.report_seq);
       if (plannerReady && scheduledWaves) {
         // Keep a decided review (approved/changes); reset only an unset or stale required one.
         if (planReview.clearsReview(row)) store.setPlanReview(threadId, null);
@@ -625,6 +636,10 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
       }
       return reserved;
     });
+    if (facts !== null) {
+      // On failure approvedDesign recreates it from facts.md on its next read.
+      await snapshot(threadId, row.project_id, `facts-approved-r${seq}.md`, async () => facts!).catch((error) => warn(`Could not write ${threadId}'s fact snapshot: ${String(error)}`));
+    }
     const current = store.get(threadId)!;
     const action = actionLine(current);
     const recorded = row.role === "worker" && params.state === "ready" ? await recordedCommands(threadId) : undefined;

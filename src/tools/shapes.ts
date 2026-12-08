@@ -52,10 +52,8 @@ export const planParams = delegateShape.pick({ title: true, mission: true, conte
   revises: z.string().trim().min(1).optional().describe("Planner whose plan its one advisor review sent back with changes: the new planner revises it with the advice attached; its plan is delegated with no second review."),
   branch: z.string().trim().min(1).max(300).optional().describe("Open branch (e.g. a stacked pull request's head) to read instead of the project default; the thread runs in a fresh worktree based on it. A plan's chain heads stack on it."),
   architectThreadId: z.string().trim().min(1).optional().describe("Architect (chief_architect) whose design the user approved: its design and fact report become the planner's brief."),
-  undesignedReason: z.string().trim().min(1).max(300).optional().describe("Required with no architectThreadId or revises: why no design discussion is needed (e.g. a small fix). Not with revises."),
 }).superRefine((value, ctx) => {
-  if (value.architectThreadId && value.undesignedReason) ctx.addIssue({ code: "custom", path: ["undesignedReason"], message: "Pass architectThreadId or undesignedReason, not both." });
-  if (value.revises && (value.architectThreadId || value.undesignedReason)) ctx.addIssue({ code: "custom", path: ["revises"], message: "A revision inherits its original plan's design: omit architectThreadId and undesignedReason." });
+  if (value.revises && value.architectThreadId) ctx.addIssue({ code: "custom", path: ["revises"], message: "A revision inherits its original plan's binding: omit architectThreadId." });
 }).transform(titled((v) => v.mission));
 
 export const consultParams = delegateShape.pick({ title: true, mission: true, context: true }).extend({

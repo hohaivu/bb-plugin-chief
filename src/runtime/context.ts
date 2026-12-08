@@ -148,6 +148,9 @@ export interface Ctx {
   startConsult: ReturnType<typeof createDelegation>["startConsult"];
   startPlan: ReturnType<typeof createDelegation>["startPlan"];
   approvedDesign: ReturnType<typeof createDelegation>["approvedDesign"];
+  helperExecution: ReturnType<typeof createDelegation>["helperExecution"];
+  plannerFacts: ReturnType<typeof createDelegation>["plannerFacts"];
+  snapshot: ReturnType<typeof createDelegation>["snapshot"];
   epicSnapshot: ReturnType<typeof createDelegation>["epicSnapshot"];
   busyRejection: ReturnType<typeof createNextAction>["busyRejection"];
   nextAction: ReturnType<typeof createNextAction>["nextAction"];

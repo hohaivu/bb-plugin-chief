@@ -9,8 +9,7 @@ export function createResearchWiring(ctx: Ctx) {
   const { architect } = createArchitect({
     db, log: ctx.bb.log, host: ctx.host, managedRow: ctx.managedRow, terminal, isActiveChief: ctx.isActiveChief,
     environmentHostId: ctx.environmentHostId, discover: ctx.discover, managedSpawn: ctx.managedSpawn,
-    // Only an explicit pick resolves here; no pick returns null and the helpers reuse the Architect's resolved execution.
-    helperExecution: async (hostId, projectId) => hostId && ctx.readRoleModel(hostId, "research-helper") ? ctx.spawnExecution("research-helper", hostId, projectId) : null,
+    helperExecution: ctx.helperExecution,
     freshenCheckout: (chief) => ctx.freshenChiefCheckout(chief, "architect"), projectHost: ctx.projectHost, projectHostId: ctx.projectHostId,
     clip, maxResultLength: MAX_RESULT_LENGTH, permissionModeFor: ctx.permissionModeFor,
   });
