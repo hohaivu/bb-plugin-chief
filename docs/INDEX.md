@@ -29,6 +29,7 @@
 - [Chief keeps tool search](decisions/2026-11-13-chief-keeps-tool-search.md)
 - [One gated lesson store](decisions/2026-11-13-lesson-lifecycle-gate.md)
 - [Role rules live in instructions](decisions/2026-11-19-role-rules-in-instructions.md)
+- [Conditional text renders where its condition is known](decisions/2026-12-08-conditional-text-renders-where-known.md)
 - [Stacked chains use a stackOn field](decisions/2026-11-14-stacked-chains-stackon.md)
 - [Owner answers reach a child through a marked relay](decisions/2026-11-16-owner-answer-relay-marker.md)
 - [Researcher is a normal agent with a role model](decisions/2026-11-17-researcher-normal-agent.md) (amended by [One planner researches, asks and plans](decisions/2026-12-08-planner-owns-research.md))
