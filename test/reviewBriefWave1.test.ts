@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type ReviewBriefInput } from "../src/review/reviewBrief";
+import { branchReviewBrief, NO_COMMENTS_RULE, reviewBrief, reviewContext, type BriefTarget, type ReviewBriefInput } from "../src/review/reviewBrief";
 import { checkPlan } from "../src/report/reportIntake";
 import { bbCommands } from "../src/host/bb";
 import { wave } from "./harness";
@@ -359,7 +359,7 @@ describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () 
   });
   // Contract: PR wording (gh/glab, description, comment rule) follows prUrl, never pin status; the named worker's brief and report survive a plan review.
   // Regression: counting pinned groups as pull requests sent an all-branch plan review to gh/glab and dropped the supplied brief and report.
-  const prWording = /gh pr view|glab mr view|pull request description|Comments on the pull request|read only the description|no pull request/;
+  const prWording = /gh pr view|glab mr view|pull request description|Comments on the pull request|no pull request/;
   const withText = (input: ReviewBriefInput) => ({ ...input, contextPath: null, worker: { ...input.worker, brief: "BRIEF-TEXT", reported: "REPORT-TEXT" } });
   test("single target: no PR inspection or comment rule", () => {
     const { prompt } = reviewBrief(withText(brief([branchOnly("thr_a")])));
@@ -370,6 +370,7 @@ describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () 
     const { prompt, context } = reviewBrief(input);
     expect(headerCounts(prompt)).toEqual({ numbers: [2], pullRequests: false, branches: true });
     expect(prompt).not.toMatch(prWording);
+    expect(prompt).not.toContain(NO_COMMENTS_RULE);
     expect(targetLines(prompt)).toHaveLength(2);
     for (const text of ["BRIEF-TEXT", "REPORT-TEXT", "/r/thr_a.md", "/r/thr_b.md"]) expect(context).toContain(text);
     expect(context.indexOf("REPORT-TEXT")).toBeGreaterThan(context.indexOf("## The report of worker thr_a"));
@@ -379,7 +380,7 @@ describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () 
     const { prompt } = reviewBrief(withText(brief([branchOnly("thr_a"), pinned("thr_c", PR2)])));
     expect(headerCounts(prompt)).toEqual({ numbers: [1, 1], pullRequests: true, branches: true });
     expect(prompt).toMatch(/gh pr view/);
-    expect(prompt).toContain("read only the description");
+    expect(prompt.split("\n")).toContain(NO_COMMENTS_RULE);
     const lines = targetLines(prompt);
     expect(lines.find((l) => l.includes("thr_a"))).not.toMatch(/pull request|https:/);
     expect(lines.find((l) => l.includes("thr_c"))).toContain(PR2);

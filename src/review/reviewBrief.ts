@@ -361,7 +361,7 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
   return { prompt, context, targets: [...groups.values()].map((group) => groupLine(group, false)).join("\n"), helperContext, helperSlice };
 }
 
-const NO_COMMENTS_RULE = "Of the pull request, read only the description: it is the brief.";
+export const NO_COMMENTS_RULE = "Of the pull request, read only the description: it is the brief.";
 
 /** The prompt of a branch or pull-request reviewer no managed worker owns. Pure. */
 export function branchReviewBrief(input: { branch: string; pullRequestRef: string | null; focus?: string; acceptedGaps?: string; chiefThreadId: string; commands: HostCommands }): string {
