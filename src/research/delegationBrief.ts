@@ -366,6 +366,7 @@ const branchLine = (branch: string) => `Your worktree is based on branch ${branc
 /** Read at load so a missing file stops the plugin from loading; filled per fresh planner. */
 const PLANNER_RESEARCH = template("planner/research.md");
 const EPIC_MODE = template("planner/epic-mode.md");
+const PLANNER_DECISIONS = template("planner/decisions.md");
 
 export type PlannerBriefInput = {
   title: string; chiefThreadId: string; mission: string; context?: string;
@@ -399,7 +400,10 @@ export function plannerBrief(input: PlannerBriefInput): string {
     ...(branch ? [branchLine(branch), `Chain heads of this plan stack on ${branch}: chief_forge_init bases their branches and pull requests on it.`] : []),
     "", "## Problem", mission,
     ...(context ? ["", "## Context", context] : []),
-    ...(research ? ["", "## Research", researchStages(commands, helperExecution, helperPermissionMode), fill(PLANNER_RESEARCH, {}, "planner/research.md", commandValues(commands))] : []),
+    // Stages and the decision round are shared; the fact report and wave rules are the normal planner's, an epic's artifact is epic.md.
+    ...(research ? ["", "## Research", researchStages(commands, helperExecution, helperPermissionMode),
+      fill(PLANNER_DECISIONS, { artifact: epic ? "epic.md" : "facts.md" }, "planner/decisions.md", commandValues(commands)),
+      ...(epic ? [] : [fill(PLANNER_RESEARCH, {}, "planner/research.md", commandValues(commands))])] : []),
     ...(revision ? [
       "", "## Plan to revise",
       `Planner ${revision.plannerThreadId} wrote this plan and its one advisor review (${revision.advisorThreadId}) sent it back. Read every plan file and the advisor's report in full:`,

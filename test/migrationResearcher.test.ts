@@ -16,6 +16,7 @@ test("the researcher migration renames architect rows, moves architect_mode to p
   db.prepare(`INSERT INTO managed_threads (thread_id, role, project_id, chief_thread_id, title, state, result, created_at, updated_at, research_thread_id, waiting_on_user, architect_mode, plan_simplify_wave)
     VALUES ('thr_a', 'architect', 'proj_1', 'thr_chief', 'Architect · x', 'ready', 'Answer', 1, 2, NULL, 0, 'epic', NULL),
            ('thr_p', 'planner', 'proj_1', 'thr_chief', 'Epic · y', 'active', NULL, 3, 4, 'thr_p', 1, 'epic', 3),
+           ('thr_q', 'planner', 'proj_1', 'thr_chief', 'Plan · z', 'active', NULL, 7, 8, NULL, 0, NULL, NULL),
            ('thr_w', 'worker', 'proj_1', 'thr_chief', 'Fix', 'active', NULL, 5, 6, NULL, 0, NULL, NULL)`).run();
   const models = db.prepare(`INSERT INTO chief_models (host_id, role, provider_id, model, reasoning_level, updated_at) VALUES (?, ?, 'codex', 'm', 'high', 1)`);
   models.run("host_1", "architect");
@@ -26,14 +27,16 @@ test("the researcher migration renames architect rows, moves architect_mode to p
   db.prepare(`INSERT INTO chief_research_calls (caller_thread_id, role) VALUES ('thr_chief', 'architect')`).run();
   const columnsOf = () => (db.prepare(`PRAGMA table_info(managed_threads)`).all() as { name: string }[]).map((column) => column.name);
   const oldColumns = columnsOf();
-  const before = (db.prepare(`SELECT * FROM managed_threads ORDER BY thread_id`).all() as Record<string, unknown>[]).map(({ architect_mode, ...row }) => ({
+  // A pre-research planner with no binding is marked unbound (''); the update bumps its rev, so rev is compared apart.
+  const before = (db.prepare(`SELECT * FROM managed_threads ORDER BY thread_id`).all() as Record<string, unknown>[]).map(({ architect_mode, rev: _rev, ...row }) => ({
     ...row, role: row.role === "architect" ? "researcher" : row.role, plan_mode: row.role === "planner" ? architect_mode : null,
+    research_thread_id: row.role === "planner" && row.research_thread_id === null ? "" : row.research_thread_id,
   }));
 
   bb.storage.migrate(db, MIGRATIONS);
 
   expect([...columnsOf()].sort()).toEqual(oldColumns.map((name) => name === "architect_mode" ? "plan_mode" : name).sort());
-  expect(db.prepare(`SELECT * FROM managed_threads ORDER BY thread_id`).all()).toEqual(before);
+  expect((db.prepare(`SELECT * FROM managed_threads ORDER BY thread_id`).all() as Record<string, unknown>[]).map(({ rev: _rev, ...row }) => row)).toEqual(before);
   expect(db.prepare(`SELECT role FROM chief_models ORDER BY role`).all()).toEqual([{ role: "research-helper" }, { role: "researcher" }]);
   for (const table of ["chief_events", "chief_scores", "chief_lessons", "chief_research_calls"]) {
     expect(db.prepare(`SELECT role FROM ${table}`).all(), table).toEqual([{ role: "researcher" }]);

@@ -704,4 +704,6 @@ export const MIGRATIONS = [
     `UPDATE chief_scores SET role='researcher' WHERE role='architect'`,
     `UPDATE chief_lessons SET role='researcher' WHERE role='architect'`,
     `UPDATE chief_research_calls SET role='researcher' WHERE role='architect'`,
+    // A planner launched before research moved into the planner never got a facts.md order: '' marks it unbound, so its plan is admitted without facts.
+    `UPDATE managed_threads SET research_thread_id='' WHERE role='planner' AND research_thread_id IS NULL`,
 ];

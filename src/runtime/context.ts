@@ -147,7 +147,7 @@ export interface Ctx {
   stallCapNote: ReturnType<typeof createDelegation>["stallCapNote"];
   startConsult: ReturnType<typeof createDelegation>["startConsult"];
   startPlan: ReturnType<typeof createDelegation>["startPlan"];
-  approvedDesign: ReturnType<typeof createDelegation>["approvedDesign"];
+  boundFacts: ReturnType<typeof createDelegation>["boundFacts"];
   launchModes: ReturnType<typeof createDelegation>["launchModes"];
   plannerFacts: ReturnType<typeof createDelegation>["plannerFacts"];
   snapshot: ReturnType<typeof createDelegation>["snapshot"];

@@ -8,7 +8,7 @@ import { BUSY_STATUSES, MAX_NUDGE_LENGTH } from "./constants";
 import { bounded } from "./exec";
 import { forgeEnv, prHead } from "../forge/forge";
 import type { Ctx } from "./context";
-import { researcherNextLine, waitingLine } from "../research/researcher";
+import { researcherNextLine } from "../research/researcher";
 import { isEpicPlan } from "../plan/epic";
 
 const REVIEW_IDLE_WAIT_MS = 60_000;
@@ -16,6 +16,20 @@ const REVIEW_IDLE_WAIT_MS = 60_000;
 const REVIEW_IDLE_POLL_MS = 2_000;
 
 const DESIGN_REVIEW_REFUSAL = "Design-only work is approved by the owner only: show the user the artboards and record their decision with chief_owner_approval.";
+
+/** The waiting-on-user next-action line of a planner, or null when it is not waiting. */
+function waitingLine(row: ManagedRow): string | null {
+  if (row.waiting_on_user !== 1 || row.role !== "planner") return null;
+  const id = row.thread_id;
+  const file = row.plan_mode === "epic" ? "epic.md" : "facts.md";
+  if (row.state === "active") {
+    return `Planning: planner ${id} is asking the user its questions in @thread:${id}. If you have not told the user since its last report, tell them in one line that the discussion waits on them there; then end your turn. Do not poll, nudge or stop it: it has no timeout and its stall alerts are muted.`;
+  }
+  if (row.state === "blocked") {
+    return `Its questions could not be asked in its thread. Read the full round in the ${file} named on its blocker's first line (the alert clips it), then call chief_escalate (threadId ${id}, request: that round verbatim with the recommended answers and @thread:${id}), write it under Need you, and ask the user to answer in that planner thread; the planner continues there. Do not answer them yourself.`;
+  }
+  return null;
+}
 
 export function createNextAction(ctx: Ctx) {
   const { bb, db, ledger, onSpecChain, planReview, planWavesFor, progress, reviewTargetsFor, schedule, settings, specWriters, store } = ctx;
@@ -229,6 +243,7 @@ export function createNextAction(ctx: Ctx) {
       const id = row.thread_id;
       const waiting = waitingLine(row);
       if (waiting) return waiting;
+      if (row.state === "blocked") return blockedLine(row);
       if (row.state === "ready") return `The user approved epic.md. Create the epic issues: chief_epic (planThreadId: ${id}). Then give the user the epic link and complete the planner ${id}.`;
       if (row.plan_review === "requested") return `epic.md is complete. Start its one advisor review: chief_consult (planThreadId: ${id}).`;
       if (row.plan_review === "required") return `The advisor is reviewing planner ${id}'s epic.md: wait for its report, then relay it with chief_continue.`;

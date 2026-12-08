@@ -8,6 +8,7 @@ import { provideSdk } from "./sdk";
 import { parseEpic } from "../src/plan/epic";
 import { bbCommands } from "../src/host/bb";
 import { commandValues, fill } from "../src/prompts";
+import { EPIC_ONLY, planOnly } from "../src/core/roles";
 
 provideSdk(sdkTesting);
 vi.mock("node:child_process", async () => (await import("./execMock")).childProcessMock());
@@ -161,6 +162,45 @@ describe("epic planner", () => {
     expect(ready).toContain(`chief_epic (planThreadId: ${planner})`);
     expect(ready).not.toMatch(/chief_forge_init|chief_delegate/);
     await refusal(tool(state, "chief_delegate", { mission: "m", planThreadId: planner, wave: 1 }, chief));
+  });
+
+  // Regression: the epic brief carrying the normal facts.md/wave contract, or a continuation telling the epic planner to send plan.
+  test("the epic brief has no facts.md order and its continuation gets the epic reminder", async () => {
+    const { state, chief, planner } = await epicPlanner();
+    const spawn = state.spawned.find((s) => s.pluginMetadata?.role === "planner")!;
+    expect(spawn.prompt).not.toContain("facts.md");
+    expect(spawn.pluginMetadata).toMatchObject({ planMode: "epic" });
+    await report(state, planner, { state: "active", result: "Epic drafted", epicReview: true });
+    await consult(state, chief, planner);
+    await report(state, await roleOf(state, "advisor"), { state: "ready", result: "Fix S2.", verdict: "request_changes" });
+    await tool(state, "chief_continue", { threadId: planner, instruction: "Fix S2 per the advisor." }, chief);
+    const sent = state.sent.filter((message) => message.threadId === planner).at(-1)!.input[0].text as string;
+    expect(sent).toContain(EPIC_ONLY);
+    expect(sent).not.toContain(planOnly());
+  });
+
+  // Regression: chief_plan revises on an epic planner starting a wave-plan revision that would complete the epic as superseded.
+  test("an epic planner whose advisor asked for changes cannot be revised", async () => {
+    const { state, chief, planner } = await epicPlanner();
+    await report(state, planner, { state: "active", result: "Epic drafted", epicReview: true });
+    await consult(state, chief, planner);
+    await report(state, await roleOf(state, "advisor"), { state: "ready", result: "Fix S2.", verdict: "request_changes" });
+    const before = state.spawned.length;
+    await expect(tool(state, "chief_plan", { title: "Sessions", mission: "Revise", revises: planner }, chief)).rejects.toThrow(/epic planner/);
+    expect(state.spawned).toHaveLength(before);
+  });
+
+  // Regression: a requested epic review rendering as "changes requested", and a blocked epic planner missing from Pending.
+  test("chief_roster shows a requested epic review as requested and a blocked epic planner's blocker in Pending", async () => {
+    const { state, chief, planner } = await epicPlanner();
+    await report(state, planner, { state: "active", result: "Epic drafted", epicReview: true });
+    const requested = String(await tool(state, "chief_roster", {}, chief));
+    expect(requested).toContain("plan review: requested");
+    expect(requested).not.toContain("changes requested");
+    state.live.set(planner, { ...state.live.get(planner)!, status: "idle" });
+    await report(state, planner, { state: "blocked", blocker: "EPIC-BLOCKER no repo access", recommendation: "Grant access" });
+    const pending = String(await tool(state, "chief_roster", {}, chief)).split("\n");
+    expect(pending.find((line) => line.includes("EPIC-BLOCKER"))).toContain("Blocked:");
   });
 
   test("chief_epic refuses a non-ready or non-GitHub epic planner", async () => {

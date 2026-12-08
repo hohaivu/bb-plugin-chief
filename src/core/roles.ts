@@ -24,7 +24,9 @@ export const READ_ONLY = "do not create, modify, or delete any file the reposito
 export const REVIEW_ONLY = `Remain review-only: ${READ_ONLY}. A repair goes back to the worker, which then earns its own review.`;
 const TASK_REPORT = "Submit the plan itself through chief_report's plan field, not as a file write. A worker implements the plan in its own worktree.";
 /** The one planner report contract: said in the planner rules and on every planner continuation. */
-export const planOnly = () => `Remain read-only: ${READ_ONLY}. ${TASK_REPORT}`;
+export const planOnly = () => `Remain read-only: ${READ_ONLY}. ${TASK_REPORT} An epic planner (its brief has an Epic mode section) follows that section instead: no plan field, no waves.`;
+/** An epic planner's continuation reminder: no wave contract. */
+export const EPIC_ONLY = `Remain read-only: ${READ_ONLY}. Epic mode: send no plan field; correct epic.md and report as your brief's Epic mode section says.`;
 /** Same for an advisor: said when the consult starts and again on every continuation. */
 export const ADVISE_ONLY = `Remain advisory: ${READ_ONLY}. You may read code and run commands to reproduce the problem (a filtered test or build whose only side effects are untracked build or cache output). Report your advice to Chief; a worker makes the change.`;
 /** Same for a researcher: said when it starts and again on every continuation. It shares Chief's checkout. */

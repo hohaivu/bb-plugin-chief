@@ -163,11 +163,12 @@ instead of waves. `chief_consult (planThreadId: …)` runs its one advisor round
 
 `chief_research` is Chief-only. Its call takes `question` (and an optional `branch`) and returns at
 once with the id of a **researcher** thread. The Researcher answers only: it never designs and never
-asks the user. It works read-only, decides whether to answer alone or to spawn up to 6 plain helper
-threads that share its checkout, merges their answers, and reports an Answer through
-`chief_report`. The report arrives as a lifecycle alert, so Chief ends its turn instead of polling,
-and relays the answer. A report starts with `Helpers: <n>` and has `## Confirmed` and
-`## Unconfirmed` sections; a failed or stopped helper is named, and the result is marked partial.
+asks the user. It works read-only: its prompt tells it to spawn 1 to 6 plain helper threads that
+share its checkout (a prompt rule, not checked on report), merge their answers, and report an
+Answer through `chief_report`. The report arrives as a lifecycle alert, so Chief ends its turn
+instead of polling, and relays the answer. A report starts with `Helpers: <n>` and has `## Facts`,
+`## Unconfirmed` and `## Recommendation` sections; a failed or stopped helper is named, and the
+result is marked partial.
 
 Planners, reviewers, workers and advisors never get `chief_research`; the server refuses a call
 from any of them. Chief always has the tool.

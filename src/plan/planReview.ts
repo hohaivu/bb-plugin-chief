@@ -53,6 +53,8 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     | { kind: "unreviewed" }
     | { kind: "inReview"; advisor: Row }
     | { kind: "unadvised" }
+    // An epic planner asked for its one advisor round; chief_consult has not started it.
+    | { kind: "requested" }
     | { kind: "approved"; decider?: Row }
     | { kind: "changes"; decider?: Row; by?: Row; busy?: Row; delivered: boolean }
     // A stored value no tool writes: no refusal or next action, only the roster's changes-requested wording.
@@ -64,6 +66,7 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     const { attempt, decider } = advisors(planner.thread_id);
     let review: Review;
     if (!planner.plan_review) review = { kind: "unreviewed" };
+    else if (planner.plan_review === "requested") review = { kind: "requested" };
     else if (planner.plan_review === "required") review = attempt ? { kind: "inReview", advisor: attempt } : { kind: "unadvised" };
     else if (planner.plan_review === "approved") review = { kind: "approved", decider };
     else if (planner.plan_review !== "changes") review = { kind: "unrecognized", decider, by: revisions(planner.thread_id).delivered };
@@ -86,6 +89,8 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
 
   /** Why chief_plan revises may not start a revision of planner P, or `ok` with the advisor that asked for changes. */
   function revisionRefusal(planner: Row) {
+    // An epic has one advisor round and no revision: its planner corrects epic.md itself.
+    if (isEpicPlan(planner)) return { kind: "epic" } as const;
     const s = status(planner);
     const r = s.review;
     if (r.kind !== "changes") return { kind: r.kind === "unreviewed" && s.revises ? "isRevision" : "notChanges" } as const;
@@ -98,7 +103,7 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
   const clearsReview = (planner: Row) => planner.plan_review == null || planner.plan_review === "required";
 
   /** A task revision's ready plan completes its original only when the original's review asked for changes. */
-  const completesOriginal = (original: Row | undefined) => original?.role === "planner" && original.plan_review === "changes";
+  const completesOriginal = (original: Row | undefined) => original?.role === "planner" && !isEpicPlan(original) && original.plan_review === "changes";
 
   /** A planner report the advisor review must guard: a ready report carrying a plan. */
   const reportGuard = (row: Row, readyWithPlan: boolean) => row.role === "planner" && readyWithPlan;

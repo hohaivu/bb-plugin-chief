@@ -32,6 +32,8 @@ export function createLifecycle(ctx: Ctx) {
         role: seeded.data.role,
         projectId: live?.projectId ?? callerProjectId,
         chiefThreadId: seeded.data.chiefThreadId ?? null,
+        planMode: seeded.data.planMode ?? null,
+        replacesThreadId: seeded.data.replacesThreadId ?? null,
         title: live?.title ?? live?.titleFallback ?? threadId,
         state: "active",
         status: live?.status ?? "active",

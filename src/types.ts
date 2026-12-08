@@ -256,6 +256,7 @@ export interface ManagedRow {
   coordinator_thread_id: string | null;
   /** Worker row only: 1/0 for planning on/off at delegation; null for rows from before the column. */
   planner_on: number | null;
+  /** '' = a pre-research planner (migrated): unbound, no facts.md required. */
   research_thread_id: string | null;
   /** Planner row: the report_seq of the ready report its facts snapshot binds. */
   research_report_seq: number | null;

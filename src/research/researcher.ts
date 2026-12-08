@@ -51,20 +51,6 @@ export function researchStages(commands: HostCommands, execution: Partial<ModelS
   }, "research/stages.md", offered);
 }
 
-/** The waiting-on-user next-action line of a planner, or null when it is not waiting. */
-export function waitingLine(row: ManagedRow): string | null {
-  if (row.waiting_on_user !== 1 || row.role !== "planner") return null;
-  const id = row.thread_id;
-  const file = row.plan_mode === "epic" ? "epic.md" : "facts.md";
-  if (row.state === "active") {
-    return `Planning: planner ${id} is asking the user its questions in @thread:${id}. If you have not told the user since its last report, tell them in one line that the discussion waits on them there; then end your turn. Do not poll, nudge or stop it: it has no timeout and its stall alerts are muted.`;
-  }
-  if (row.state === "blocked") {
-    return `Its questions could not be asked in its thread. Read the full round in the ${file} named on its blocker's first line (the alert clips it), then call chief_escalate (threadId ${id}, request: that round verbatim with the recommended answers and @thread:${id}), write it under Need you, and ask the user to answer in that planner thread; the planner continues there. Do not answer them yourself.`;
-  }
-  return null;
-}
-
 /** A Researcher's next-action line for the alert and chief_roster Pending, or null for the shared fallback. */
 export function researcherNextLine(row: ManagedRow): string | null {
   if (row.state !== "ready") return null;
@@ -142,8 +128,8 @@ export function createResearcher(deps: ResearchDeps) {
       return `Started Researcher thread ${started.threadId} (${started.title}). It answers in ${params.branch ? `a fresh worktree on branch ${params.branch}` : "your checkout"} and reports through chief_report; the report arrives as a lifecycle alert. Do not poll: end your turn.${started.warning ? `\n${started.warning}` : ""}`;
     } finally {
       try {
-        db.prepare(`INSERT INTO chief_research_calls (caller_thread_id, role, mode, run_id, outcome, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-          .run(context.threadId, call.role, null, null, call.outcome, startedAt, Date.now());
+        db.prepare(`INSERT INTO chief_research_calls (caller_thread_id, role, mode, run_id, outcome, started_at, ended_at) VALUES (?, ?, NULL, ?, ?, ?, ?)`)
+          .run(context.threadId, call.role, null, call.outcome, startedAt, Date.now());
       } catch (error) {
         log.warn(`Could not record chief_research call: ${String(error)}`);
       }

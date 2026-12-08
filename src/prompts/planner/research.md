@@ -1,8 +1,3 @@
 - Fact report: after the stages, write the fact report to `{{storageDir}}/facts.md`: `## Facts`, `## Unconfirmed`, `## Recommendation`, and name each failed helper. Keep it under 40,000 characters. Your ready report is refused without it.
-- Decisions: after research, decide whether any decision needs the user. If none does, plan at once. Otherwise ask only those decisions with AskUserQuestion: at most 4 questions per call, 2-4 options each, the recommended option first with a label ending ` (Recommended)`.
-- Waiting: right before your first AskUserQuestion call, call chief_report state `active`, `waitingOnUser: true`, result `Planning: waiting on the user. Facts: <absolute facts.md path>`.
-- Fallback: when AskUserQuestion is not offered, or a call returns an error, a timeout or a dismissal, write the questions under `## Open questions` in facts.md (numbered, options, recommended answer), then report `blocked` with `waitingOnUser: true`: blocker `Planner questions (round <n>): <absolute facts.md path>` then at most a 300-character preview, recommendation `Recommended answers: <absolute facts.md path> ## Open questions`; end your turn. The user answers in this thread; continue from that answer. Never take silence as an answer.
-- Write no design.md, load no STE skill, run no linter.
-- After compaction, re-read brief.md and facts.md before you act.
 - Every wave that depends on a fact under `## Unconfirmed` gets a `## Depends on unconfirmed facts` heading naming each fact.
 - Ready `result` starts with `Helpers: <n>`, then one `Decision: <question> → <answer>` line per answer the user gave, then the short summary.

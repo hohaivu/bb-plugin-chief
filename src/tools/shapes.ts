@@ -15,6 +15,9 @@ export const spawnMetadataSchema = z.object({
   // Any string: a legacy seeded kind (tester) still parses and reads as worker.
   kind: z.string().optional(),
   planThreadId: z.string().optional(),
+  // A planner's mode and revised original: report intake reads them while the launch row is not inserted yet.
+  planMode: z.string().optional(),
+  replacesThreadId: z.string().optional(),
 });
 
 const delegateShape = z.object({

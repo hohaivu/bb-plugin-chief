@@ -3,7 +3,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { disposeAll, setup, start, status, PLAN_FIXTURE } from "./harness";
-import { type State, report, rowOf, tool } from "./flowHelpers";
+import { type State, ctxOf, report, rowOf, tool } from "./flowHelpers";
 import { executionFlags, hasSpawn } from "./spawnLine";
 import { provideSdk } from "./sdk";
 
@@ -53,6 +53,14 @@ describe("fresh planner launch", () => {
     else expect(spawn).not.toHaveProperty("permissionMode");
     expect(spawn.environment.type).toBe("project-default");
   });
+
+  // Regression: an unverified CLI caller borrowing Chief's elevated mode for its planner.
+  test("a planner started from the CLI keeps the project default permission mode", async () => {
+    const { state, chief } = await fresh();
+    state.setProjectDefaults({ providerId: "claude-code", model: "claude-opus-5" });
+    await state.harness.behavior.runCli(["plan", "--title", "Add CSV export", "--mission", "Plan it"], ctxOf(state, chief));
+    expect(plannerSpawn(state)).not.toHaveProperty("permissionMode");
+  });
 });
 
 describe("fresh planner intake", () => {
@@ -67,6 +75,17 @@ describe("fresh planner intake", () => {
     const before = rowOf(state, planner);
     await expect(report(state, planner, { state: "ready", result: "One wave.", plan: ONE_WAVE })).rejects.toThrow(/chief_report was not saved: .*facts\.md/);
     expect(rowOf(state, planner)).toEqual(before);
+  });
+
+  // Regression: a planner launched before the upgrade (no facts.md order, migrated to research_thread_id '') refused its first ready plan.
+  test("a migrated pre-research planner delivers its ready plan without facts.md and stays unbound", async () => {
+    const { state, chief } = await fresh();
+    const planner = await startPlanner(state, chief);
+    state.db.prepare(`UPDATE managed_threads SET research_thread_id='' WHERE thread_id=?`).run(planner);
+    await report(state, planner, { state: "active", result: "Planning." }); // any store write reloads the raw UPDATE into the cache
+    await rm(factsFile(state, planner), { force: true });
+    await report(state, planner, { state: "ready", result: "One wave.", plan: ONE_WAVE });
+    expect(rowOf(state, planner)).toMatchObject({ state: "ready", research_thread_id: "", research_report_seq: null });
   });
 
   test("an accepted ready report binds the planner to itself and writes the snapshot once; a lost snapshot is recreated on the next read", async () => {
@@ -86,6 +105,20 @@ describe("fresh planner intake", () => {
     const script = await tool(state, "chief_forge_init", { title: "Add CSV export", planThreadId: planner, wave: 1 }, chief) as string;
     expect(script).toContain(`Fact report: ${snapshotFile(state, planner, row.report_seq)}`);
     expect(await readFile(snapshotFile(state, planner, row.report_seq), "utf8")).toBe("## Facts\n- edited\n");
+  });
+
+  // Regression: a self-bound PR or issue body carrying a design block/marker, or publishing the planner's Decision lines (owner answers stay in BB).
+  test("a self-bound plan's forge body links its fact report, with no design block, marker or Decision line", async () => {
+    const { state, chief } = await fresh();
+    const planner = await startPlanner(state, chief);
+    await report(state, planner, { state: "ready", result: "One wave.\nDecision: deploy target? → private-host-7", plan: ONE_WAVE });
+    const seq = rowOf(state, planner).research_report_seq;
+    const script = await tool(state, "chief_forge_init", { title: "Add CSV export", planThreadId: planner, wave: 1 }, chief) as string;
+    expect(script).toContain(`Fact report: ${snapshotFile(state, planner, seq)}`);
+    expect(script).toContain("One wave.");
+    expect(script).not.toContain("private-host-7");
+    expect(script).not.toContain("chief-design");
+    expect(script).not.toContain("DESIGN_MARKER");
   });
 
   test("a revision of a self-bound plan reads its facts snapshot, gets no Research section, and keeps the binding", async () => {
@@ -141,13 +174,28 @@ describe("planner waiting on the user", () => {
     }
   });
 
-  test("chief_roster prints every Decision line of a planner's result in full", async () => {
+  test("chief_roster prints a planner's short Decision lines whole, with no cut pointer", async () => {
     const { state, chief } = await fresh();
     const planner = await startPlanner(state, chief);
-    const long = `Decision: ${"which export format? ".repeat(20)}→ CSV`;
+    const long = `Decision: ${"which format? ".repeat(15)}→ CSV`;
     await report(state, planner, { state: "ready", result: `Helpers: 2\n${long}\nDecision: Q2 → B\n${"summary ".repeat(50)}`, plan: ONE_WAVE });
     const roster = String(await tool(state, "chief_roster", {}, chief));
     expect(roster).toContain(long);
     expect(roster).toContain("Decision: Q2 → B");
+    expect(roster).not.toContain("Decisions cut");
+  });
+
+  // Regression: the 6,000-character roster budget silently clipping Decision lines (one oversized, or many short ones).
+  test.each([
+    ["one oversized decision", [`Decision: ${"x".repeat(6_500)} → A`]],
+    ["many short decisions", Array.from({ length: 40 }, (_, i) => `Decision: question ${i} ${"y".repeat(150)} → B`)],
+  ])("%s: chief_roster bounds the Decision lines and points to the full report", async (_name, decisions) => {
+    const { state, chief } = await fresh();
+    const planner = await startPlanner(state, chief);
+    await report(state, planner, { state: "ready", result: `Helpers: 2\n${decisions.join("\n")}\nSummary.`, plan: ONE_WAVE });
+    const roster = String(await tool(state, "chief_roster", {}, chief));
+    const cut = roster.split("\n").find((line) => line.includes("Decisions cut"));
+    expect(cut).toContain(rowOf(state, planner).report_path);
+    expect(await readFile(rowOf(state, planner).report_path, "utf8")).toContain(decisions.at(-1)!);
   });
 });

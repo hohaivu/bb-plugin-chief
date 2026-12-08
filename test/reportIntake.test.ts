@@ -396,6 +396,24 @@ describe("a refusal writes nothing", () => {
     expect(w.rowOf("w9")).toMatchObject({ report_seq: 1, state: "ready" });
   });
 
+  // Regression: a fresh planner's refused facts.md inserting the recovered row (the refusal ran after the insert).
+  test("a pending planner's ready plan refused for facts.md inserts no row", async () => {
+    const w = world({ readFacts: async () => { throw new Error("planner p9's facts.md is missing or empty"); } });
+    w.pendingRows.set("p9", { threadId: "p9", role: "planner", projectId: "proj", chiefThreadId: "chief1", title: "p9", state: "active" });
+    const before = w.stores();
+    await expect(w.intake.report("p9", { state: "ready", result: "One wave.", plan: [{ body: `${wave(1)}\n\n## What we're NOT doing\n- x`, dependsOn: [] }] }, "proj")).rejects.toThrow(/facts\.md/);
+    expect(w.stores()).toEqual(before);
+    expect(w.rowOf("p9")).toBeUndefined();
+  });
+
+  // Regression: a pending epic planner's review request refused as a normal planner because the candidate lost its mode.
+  test("a pending epic planner's review request is admitted as epic and inserts the row with its mode", async () => {
+    const w = world();
+    w.pendingRows.set("e9", { threadId: "e9", role: "planner", projectId: "proj", chiefThreadId: "chief1", title: "e9", state: "active", planMode: "epic" });
+    await w.intake.report("e9", { state: "active", result: "Epic ready for review: /s/epic.md", epicReview: true }, "proj");
+    expect(w.rowOf("e9")).toMatchObject({ plan_mode: "epic", plan_review: "requested" });
+  });
+
   // Contract (docs/specs/report-intake.md, Target): a recovery candidate has no pull request or
   // branch, so it only becomes a row when none exists once the report validates. A launch row that landed while the lookup awaited
   // (its PR and branch are the unit's join keys) is kept as it is. The no-row case is the control: recovery still inserts.

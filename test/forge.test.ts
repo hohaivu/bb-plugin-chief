@@ -1,4 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { forgeInitScript, parsePullRequestRef } from "../src/forge/forge";
 
@@ -30,6 +33,32 @@ describe("forgeInitScript", () => {
     expect(forgeInitScript({ title: "Stack on the open PR", base: "feature/audit-p2" }).script)
       .toContain("BASE='feature/audit-p2'");
   });
+});
+
+// Regression: forge init viewing or rewriting the body of a pull request it reuses (runs the real script against a fake `gh`).
+test("a reused pull request is never viewed or edited", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-reuse-"));
+  const bin = join(dir, "bin");
+  const repo = join(dir, "repo");
+  mkdirSync(bin);
+  mkdirSync(repo);
+  const PR = "https://github.example/org/repo/pull/7";
+  writeFileSync(join(bin, "gh"), `#!/bin/sh
+echo "$*" >> "${dir}/calls"
+case "$1 $2" in
+  "issue create") echo https://github.example/org/repo/issues/1 ;;
+  "pr list") echo "${PR}" ;;
+esac
+`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env });
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  git("remote", "add", "origin", "https://github.example/org/repo.git");
+  const out = execFileSync("sh", ["-c", forgeInitScript({ title: "Wave 1", base: "main", body: "Plan block" }).script], { cwd: repo, env }).toString();
+  const calls = existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8").split("\n") : [];
+  expect(out).toContain(`pr_url=${PR}`);
+  expect(calls.filter((call) => call.startsWith("pr view") || call.startsWith("pr edit") || call.startsWith("pr create"))).toEqual([]);
 });
 
 describe("parsePullRequestRef", () => {

@@ -5,6 +5,9 @@ import { spawnMetadataSchema, type TodoRow } from "../tools/shapes";
 import type { Ctx } from "./context";
 import { isWriter } from "../plan/waveSchedule";
 
+const MAX_DECISIONS = 8;
+const MAX_DECISION_LENGTH = 300;
+
 export function createRoster(ctx: Ctx) {
   const { bb, db, ledger, planWavesFor, progress, sideLane, store, todosForProject } = ctx;
   function rosterFor(projectId: string, includeComplete = false) {
@@ -183,11 +186,20 @@ export function createRoster(ctx: Ctx) {
     const lines = row.replaces_thread_id ? [`revises: ${row.replaces_thread_id}`] : [];
     const { review } = ctx.planReview.status(row);
     if (review.kind === "unreviewed") return lines;
-    const status = review.kind === "inReview" ? `in review (${review.advisor.thread_id})`
+    const status = review.kind === "requested" ? "requested, not started"
+      : review.kind === "inReview" ? `in review (${review.advisor.thread_id})`
       : review.kind === "unadvised" ? "consulted, no advice"
       : review.kind === "approved" ? `approved (${review.decider?.thread_id ?? "?"})`
       : row.state === "complete" && review.by ? `revised by ${review.by.thread_id}` : `changes requested (${review.decider?.thread_id ?? "?"})`;
     return [...lines, `plan review: ${status}`];
+  }
+
+  /** A planner's Decision lines, bounded so the roster budget never cuts one silently: past the bound, a pointer to the full report. */
+  function decisionLines(row: ManagedRow): string[] {
+    const all = (row.result ?? "").split("\n").filter((line) => line.startsWith("Decision:"));
+    const shown = all.slice(0, MAX_DECISIONS).map((line) => clip(line, MAX_DECISION_LENGTH));
+    const cut = all.length > MAX_DECISIONS || shown.some((line, i) => line !== all[i]);
+    return cut ? [...shown, `Decisions cut: read every Decision line in full in ${row.report_path ?? `chief_inspect (threadId: ${row.thread_id})`}.`] : shown;
   }
 
   function rosterRowLines(row: ManagedRow): string[] {
@@ -203,8 +215,7 @@ export function createRoster(ctx: Ctx) {
       ...(row.review_skipped ? [`review skipped: ${clip(row.review_skipped, 200)}`] : []),
       ...(row.retest_skipped ? [`retest skipped: ${clip(row.retest_skipped, 200)}`] : []),
       ...(row.summary || row.result ? [`result: ${row.summary ?? clip(row.result!, 300)}`] : []),
-      // The result clip would cut a planner's answered decisions: print each in full.
-      ...(row.role === "planner" ? (row.result ?? "").split("\n").filter((line) => line.startsWith("Decision:")) : []),
+      ...(row.role === "planner" ? decisionLines(row) : []),
       ...(row.report_path ? [`report: ${row.report_path}`] : []),
       ...(row.blocker ? [`blocker: ${clip(row.blocker, 200)}`] : []),
       ...(row.recommendation ? [`recommendation: ${clip(row.recommendation, 200)}`] : []),

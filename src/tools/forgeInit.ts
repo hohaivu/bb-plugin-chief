@@ -8,6 +8,9 @@ import type { Ctx } from "../runtime/context";
 /** Longest mission, success criteria or constraints text chief_forge_init puts in a pull request body. */
 const FORGE_BRIEF_SECTION_MAX = 1_500;
 
+/** A plan result without its `Decision:` lines: owner answers from the planner's BB discussion stay in BB, never in a PR or issue body. */
+const forgeSafe = (result: string | null) => (result ?? "").split("\n").filter((line) => !/^\s*(?:[-*]\s*)?Decision:/.test(line)).join("\n");
+
 export function registerForgeInitTool(ctx: Ctx) {
   const { bb, chainOwner, chainStarted, planBase, planWavesFor, store } = ctx;
   ctx.registerChiefTool({
@@ -76,12 +79,12 @@ export function registerForgeInitTool(ctx: Ctx) {
           stacked = true;
         }
         // A self-bound plan links its fact report from its write-once snapshot; a binding failure refuses before the script runs.
-        const bound = planner.research_thread_id ? await ctx.approvedDesign(planner.research_thread_id, planner.research_report_seq, caller.project_id) : undefined;
+        const bound = planner.research_thread_id ? await ctx.boundFacts(planner.research_thread_id, planner.research_report_seq, caller.project_id) : undefined;
         body = [
           params.body ?? `Tracking work for ${params.title}.`,
           ...(briefSections.length ? ["", ...briefSections] : []),
           "", `<details><summary>Plan — chain of waves ${chain.join(", ")} of ${waves.length} (planner ${planThreadId})</summary>`,
-          "", clip(planner.result ?? "", 1_500),
+          "", clip(forgeSafe(planner.result), 1_500),
           ...(bound ? ["", `Fact report: ${bound.factsPath}`] : []),
           "</details>",
           ...chain.flatMap((n) => [
@@ -102,7 +105,7 @@ export function registerForgeInitTool(ctx: Ctx) {
           issueTitle: planner.title.replace(/^Plan · /, ""),
           issueBody: sanitizeForge([
             "Chief tracks this plan here: one comment per task outcome, one pull request per chain.", "",
-            clip(planner.result ?? "", 1_500), "", "### Waves",
+            clip(forgeSafe(planner.result), 1_500), "", "### Waves",
             ...waves.map((entry, index) => `Wave ${index + 1}: ${entry.title ?? "no description"}${entry.dependsOn?.length ? ` · depends on ${entry.dependsOn.join(", ")}` : ""}${entry.design ? " · design" : ""}`),
           ].join("\n")),
         };

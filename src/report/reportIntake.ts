@@ -472,7 +472,8 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
   async function report(threadId: string, params: ReportParams, callerProjectId: string) {
     const found = await lookupRow(threadId, callerProjectId);
     // A row recovered from spawn metadata is only a candidate until the report validates: a rejection writes nothing.
-    const candidate = found.row ?? (found.pending && { role: found.pending.role, plan_thread_id: null, plan_mode: found.pending.planMode ?? null });
+    const candidate = found.row ?? (found.pending && { role: found.pending.role, plan_thread_id: null, plan_mode: found.pending.planMode ?? null,
+      research_thread_id: null, replaces_thread_id: found.pending.replacesThreadId ?? null });
     if (!candidate || candidate.role === "chief") throw new Error("chief_report is available only in managed worker, planner, reviewer, and advisor threads.");
     if (found.row && ["complete", "archived", "deleted"].includes(found.row.state)) {
       throw new Error(`Managed thread ${threadId} is ${found.row.state} and can no longer report.`);
@@ -494,6 +495,13 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     }
     const errors = checkReport(candidate, { ...params, fails: reportFails, findings: reportFindings }, plan);
     if (errors.length) throw new Error(`chief_report was not saved; fix all of these and call it once more:\n${errors.map((line) => `- ${line}`).join("\n")}`);
+    // A fresh planner (not a revision) binds its plan to its own write-once fact report: read it before a recovered row is inserted, so a refusal writes nothing.
+    const selfBind = candidate.role === "planner" && params.state === "ready" && !!plan
+      && (candidate.research_thread_id === null || candidate.research_thread_id === threadId) && candidate.replaces_thread_id === null;
+    let facts: string | null = null;
+    if (selfBind) {
+      try { facts = await readFacts(threadId); } catch (error) { throw new Error(`chief_report was not saved: ${(error as Error).message}`); }
+    }
     // The launch row may have landed while the lookup awaited; keep it, as a recovery candidate has no PR or branch.
     if (found.pending && !store.get(threadId)) store.insert(found.pending);
     const row = store.get(threadId)!;
@@ -517,12 +525,6 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const planInput: string | WaveInput[] | undefined = waveList ?? (plan as string | undefined);
     const verdict = params.state === "ready" ? params.verdict ?? null : null;
     const plannerReady = row.role === "planner" && params.state === "ready";
-    // A fresh planner (not a revision) binds its plan to its own write-once fact report.
-    const selfBind = plannerReady && !!planInput && (row.research_thread_id === null || row.research_thread_id === threadId) && row.replaces_thread_id === null;
-    let facts: string | null = null;
-    if (selfBind) {
-      try { facts = await readFacts(threadId); } catch (error) { throw new Error(`chief_report was not saved: ${(error as Error).message}`); }
-    }
     // A replacement plan would drop the live advisor's gate: refuse it before the plan files or the state change.
     const guarded = planReview.reportGuard(row, plannerReady && !!planInput);
     const advisorBusy = () => {
@@ -638,7 +640,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
       return reserved;
     });
     if (facts !== null) {
-      // On failure approvedDesign recreates it from facts.md on its next read.
+      // On failure boundFacts recreates it from facts.md on its next read.
       await snapshot(threadId, row.project_id, `facts-approved-r${seq}.md`, async () => facts!).catch((error) => warn(`Could not write ${threadId}'s fact snapshot: ${String(error)}`));
     }
     const current = store.get(threadId)!;
