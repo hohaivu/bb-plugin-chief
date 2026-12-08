@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The review engine decides how a Chief-managed worker reviewer forms its verdict for review targets pinned to a pull request head. The reviewer reads the code itself. A first gate review may also spawn up to four lens helpers, one per review area (UX, Code Simplicity, Edge Cases, Security).
+The review engine decides how a Chief-managed worker reviewer forms its verdict for review targets pinned to a pull request head. The reviewer reads the code itself. The gate's first reviewer launch may also spawn up to four lens helpers, one per review area (UX, Code Simplicity, Edge Cases, Security).
 
 ## Domain Terms
 
@@ -34,7 +34,7 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 | `reviewContext(input)` | `src/review/reviewStart.ts` | Returns the context text. It is a pure function. |
 | `computeImpactSlice` | `src/review/impactSlice.ts` | Returns the impact slice, the changed paths (`changed`) and the docs history (`docsHistory`). |
 | `reviewParams` | `src/tools/review.ts` | Defines the `chief_review` inputs, `focus` and `acceptedGaps` included. |
-| `startReview` | `src/review/reviewStart.ts` | Opens or joins the review gate, pins its targets, re-pins them on each later launch, and launches the missing side or the re-review. On a first gate review it writes the lens helper files and appends the lens section. |
+| `startReview` | `src/review/reviewStart.ts` | Opens or joins the review gate, pins its targets, re-pins them on each later launch, and launches the missing side or the re-review. On the gate's first reviewer launch it writes the lens helper files and appends the lens section. |
 | `gateDecision(gate)` | `src/plan/planProgress.ts` | Returns the gate decision from the gate row, its rows and the reviewer verdict. It is pure. |
 | `chainGate(threadId)` | `src/runtime/nextAction.ts` | Returns the newest gate on the row's `replaces:` chain, planned or unplanned. It only reads. |
 | `gateOf(row)`, `gateLine(gate, decision)` | `src/runtime/nextAction.ts` | `gateOf` returns the gate and its decision for a row: its own gate, else the open unplanned chain gate. `gateLine` renders the gate's next call. |
@@ -42,11 +42,11 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 | `completionRefusal` | `src/runtime/completion.ts` | Refuses `chief_complete` unless the row's gate decision is `pass`. |
 | `review_gates` | `src/db/migrations.ts` | Stores one row for each gate: its key, its pinned targets and its reviewer and fix ids. The tester and corrector columns are legacy. |
 
-`startBranchReview` and the advisory re-review write no helper file and use no helpers.
+`startBranchReview`, a replacement reviewer and the advisory re-review write no helper file and use no helpers.
 
 ## Plain Review (baseline)
 
-This section describes the behaviour of the code at commit 6638ef5, before the review helpers. The first gate review keeps it, except for the lens helpers in Review Helpers.
+This section describes the behaviour of the code at commit 6638ef5, before the review helpers. The gate's first reviewer launch keeps it, except for the lens helpers in Review Helpers.
 
 Code paths: `reviewerPrompt` and `reviewBrief` in `src/review/reviewBrief.ts`; `startReview`, `startBranchReview` in `src/review/reviewStart.ts`. `REVIEW_ONLY` in `src/core/roles.ts`. The `bb.settings.define` block and the `createReviewStart` call in `server.ts`. `checkReport` in `src/report/reportIntake.ts` and `reportFinding` in `server.ts`, for the finding limits only.
 
@@ -78,6 +78,13 @@ CHANGED: the invariant prefix of `reviewerPrompt` holds the gate rule, the docs-
 - Targets without a readable head have one line for each branch. The line says the pull request is not pinned. Its verdict binds to the report number of each worker.
 - The subject header counts target lines: `N pull requests` when all are pinned, `N branches` when none is, and `N pull requests and M branches without a pinned pull request` for a mix. It never calls an unpinned group a pull request.
 - The context holds the worker brief, the recorded commands, the report pointers, the earlier workers, the previous review, the plan files, the waivers, the impact slice, and the guideline files.
+- Each target report in the context has up to two excerpts: its `Deviations from plan` and `Automated Verification` sections, each at most 1,500 characters. A missing section renders nothing. The full report path stays after the excerpts.
+- The prompt inlines the contracts and the `## Success criteria` of each reviewed wave. Criteria are clipped at 2,000 characters per wave. Reason: the reviewer checks the criteria without opening the plan file.
+- Each plan wave stores its criteria at intake: the `Success criteria` section, else its Automated and Manual Verification sections, else none. `criteriaOf` in `src/report/reportIntake.ts` builds them, and `PlanWave.criteria` in `src/plan/waveSchedule.ts` holds them. Plans stored before this change have none.
+- A wave without stored criteria is named in the prompt. The reviewer reads only that wave's Success criteria section.
+- The reviewer reads the context file in full. It opens a full worker report or a plan wave file only when a finding needs its text. Reason: the context holds the evidence that a review normally needs.
+- Before it files a scope-drift finding, the reviewer reads that wave's plan file to confirm it. Reason: the reviewer no longer reads every plan wave up front.
+- For a pinned pull request, the pull request description stays the reviewer's brief. Reason: the pull request names the change under review.
 - `targets` holds the target lines without fetch or checkout steps.
 - `helperContext` holds only the `## Impact slice` and `## Guideline files` sections. It is empty when neither exists.
 - `helperSlice` is true when the `## Impact slice` section exists, including a slice whose entries are all skipped. The helper file then gets the slice rule after its guideline rule.
@@ -153,7 +160,7 @@ The review start chooses the base ref of the slice for each target without a pin
    - When it starts nothing and the reviewer is not busy, the reply is the gate's next executable call (`gateLine`). It never says that the reviewer runs. Reason: a finished reviewer that the reply names as running gives Chief no next step.
    - When that reviewer ended its turn without a `chief_report`, the reply is the no-report recovery: inspect it, then `chief_continue` it for its report. Reason: an ended turn never sends the report it owes, so waiting on it stalls the review.
 5. It reads the impact slices. They never refuse a review. Each success carries the changed paths and the docs history.
-6. It writes `review-context.md` to the attempt folder, before the launch. It makes 3 attempts with 1 s then 2 s of backoff. The file content is the context plus a newline. An empty context writes no file. A first gate review also writes its lens helper files there, see Review Helpers.
+6. It writes `review-context.md` to the attempt folder, before the launch. It makes 3 attempts with 1 s then 2 s of backoff. The file content is the context plus a newline. An empty context writes no file. The gate's first reviewer launch also writes its lens helper files there, see Review Helpers.
 7. It builds the brief and launches the reviewer in a fresh managed worktree on the pinned commit. The prompt names the absolute path that the write returned.
 8. When all 3 attempts fail, it sends one Chief alert with the key `review-<report number>/<attempt id>/review-context:<worker id>`. The launch still happens, and the prompt carries the context inline under `## review-context.md`. When the alert fails, it logs the failure. The write never throws.
 
@@ -182,7 +189,7 @@ The three character limits are the constants `FINDING_FILE_MAX`, `FINDING_MESSAG
 
 ## Review Helpers
 
-A first gate review may spawn lens helpers. Each helper reviews one lens, and the reviewer sends one report that merges all findings. Other reviews use no helpers, see Starting a review and Branch review.
+The gate's first reviewer launch may spawn lens helpers. A replacement reviewer and the advisory re-review get none. Each helper reviews one lens, and the reviewer sends one report that merges all findings. Other reviews use no helpers, see Starting a review and Branch review.
 
 ### Lenses
 
@@ -271,7 +278,7 @@ Reason: each problem has one owner, so two lenses do not report the same problem
   - A busy child, a child with another title, a managed child, or a child with a larger or unproven closure stays. When no child archives in the tick, the reviewer follows the live-descendant rule: the job waits 60 minutes, then ends as `kept: live descendants`. Reason: the child may still work, or a lifecycle dependent may still live.
   - A read or archive call that throws, such as the reviewer's `childSummary`, a `list`, a `get` or an `archive` call, is a failed attempt. It goes to `cleanupFail`. Each failure before the third retries on a later tick. The third ends the job as `kept: archive failed`. A throw does not enter the 60-minute wait. Reason: the failure says nothing about whether the child is idle.
   - When at least one child archives in a tick, cleanup returns with no job move and keeps `step_at`. Only this successful archive batch returns early. The next tick re-reads the children and the closure, and decides on fresh data. Reason: the archive changes the closure, so the earlier read is stale.
-- `startBranchReview` and the advisory re-review write no helper file and get no `## Review helpers` section. Reason: a branch review has no pinned worker, and a re-review keeps its single advisory run.
+- Only the gate's first reviewer launch writes helper files. `startBranchReview`, a replacement reviewer and the advisory re-review write no helper file and get no `## Review helpers` section. Reason: each relaunch re-spawned up to four helpers at 50k–190k context each, and a branch review has no pinned worker.
 - `reportIntake` records the lens picks as one `review_lenses` event and keeps each finding's `source`. The gate, the verdict and the approve gate are unchanged. Reason: helpers only change how the reviewer forms its verdict.
 
 ## Review Gate
@@ -315,10 +322,13 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 - The reviewer always runs in a fresh managed worktree on the pinned commit of each target. It never runs in a builder environment and never reuses an earlier reviewer. Reason: a builder tree can move, and a reused tree can hold stale code.
 - The reviewer does not check a re-review range. Each review covers the whole pinned change, a re-review too. A re-review also checks each previous finding. Reason: one pinned head has one scope, and a stored range can drift from it.
 - `chief_review` starts no tester. Each worker writes and runs the tests of its own wave. A legacy tester row counts as a plain worker. Reason: the review gate has no test side.
+- Reviewers and helpers view only image files that the reviewed diff adds or changes, plus design-tool screenshots for a designer review. A reviewer views at most 20 images, and a helper at most 5. This is a prompt rule, not enforced. Reason: one reviewer made 359 image views in one review.
+- Above the cap, the agent samples the images tied to a contract, a success criterion or a candidate finding. Each image it does not view goes under Manual Verification. A helper lists it in its result.
 - The gate reviewer gets Chief's thread permission mode when its resolved provider declares that mode. `permissionModeFor` in `src/runtime/settings.ts` returns the mode, and the Architect uses the same function. Otherwise the spawn passes no mode, and bb applies the project default or `auto`. Helpers inherit the reviewer's mode. The Architect reads Chief's mode once per launch and checks both its provider and its helper's provider against that read. Reason: a reviewer spawned with no mode does not get Chief's mode, and two reads could return different modes.
 
 ### Re-review
 
+- Chief starts the advisory re-review only when it decides one is needed. No rule or alert prompts it. Reason: the ready fix run already passes the gate, and automatic re-reviews were the main source of repeated reviews per task.
 - A re-review is one advisory reviewer run. `chief_review` starts it when all of these hold: the gate reviewer's verdict is `request_changes`; the gate's fix run is ready or complete; and exactly one distinct reviewer has a verdict on the gate's targets since the gate opened. Reason: a re-review checks a finished fix, and the gate allows one.
 - The re-reviewer runs on the targets' fresh pins. Its brief has `## The previous review (<old reviewer>)` and an instruction to check each previous finding. Reason: the fix must be checked against the findings it claims to fix.
 - A re-review verdict never starts a fix run and never blocks `pass` on code findings. A docs finding routes as in the gate decision table. Reason: the fix run's ready report already passes the gate, so the re-review cannot reopen it.
@@ -424,6 +434,10 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 | Contract | Reason |
 | --- | --- |
 | A first gate review with no readable lens file gets the plain prompt and writes only `review-context.md`. | With no lens, the review is the plain review. |
+| A replacement reviewer or an advisory re-review on an existing gate gets no helper file and no `## Review helpers` section. | Each relaunch re-spawned up to four helpers. |
+| The reviewer prompt tells the reviewer to read the context file in full, and to open plan wave files and full reports only on demand. | The brief carries the contracts, criteria and report excerpts that a review needs. |
+| Each target has at most two report excerpts, each at most 1,500 characters. A missing section renders nothing. | Excerpts keep the evidence without re-sending whole reports. |
+| A wave without stored criteria is named in the prompt. | Plans stored before criteria existed have no criteria key. |
 | The verdict is `request_changes` if and only if a retained finding is blocking. | `checkReport` refuses any other report. |
 | The reviewer never drops a blocking finding to fit the cap, and never merges findings across targets. | Each branch owns its findings. |
 | A failed write of `review-context.md` or a helper file never throws and never undoes the launch. | The reviewer gets the context inline, or reviews the lens itself. |

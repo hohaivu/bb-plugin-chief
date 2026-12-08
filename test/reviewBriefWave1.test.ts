@@ -374,3 +374,25 @@ describe("reviewBrief: a branch-only pinned gate (prUrl null, head pinned)", () 
     expect(context).not.toContain("BRIEF-TEXT");
   });
 });
+
+describe("lean brief: success criteria and report excerpts", () => {
+  const headings = (prompt: string) => prompt.split("\n").filter((line) => line.startsWith("## "));
+  test("criteria render after the contracts only when given", () => {
+    const withCriteria = headings(reviewBrief(single({ criteriaLines: ["Wave 1 of 2:", "- Totals render"] })).prompt);
+    expect(withCriteria.indexOf("## Success criteria")).toBe(withCriteria.indexOf("## Contracts to verify") + 1);
+    expect(headings(reviewBrief(single()).prompt)).not.toContain("## Success criteria");
+  });
+  test("waves without criteria are named in the prompt", () => {
+    const { prompt } = reviewBrief(single({ criteriaMissing: [7, 9] }));
+    expect(prompt).toContain("7, 9");
+  });
+  test("a target's excerpts land in the context before its full-report path", () => {
+    const excerpts = ["### Deviations from plan (excerpt)", "Renamed foo to bar"];
+    for (const input of [single({ worker: { ...pinned("thr_a", PR1, { excerpts }), kind: null, brief: null, reported: "Done" } }),
+      brief([pinned("thr_a", PR1, { excerpts }), pinned("thr_b", PR2)])]) {
+      const context = reviewContext(input);
+      expect(context.indexOf("Renamed foo to bar")).toBeGreaterThan(-1);
+      expect(context.indexOf("Renamed foo to bar")).toBeLessThan(context.indexOf("Full report: /r/thr_a.md"));
+    }
+  });
+});
