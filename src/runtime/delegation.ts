@@ -9,7 +9,8 @@ import { repairTarget, type ReviewGate } from "../db/threadStore";
 import { CONTINUE_REMINDERS, planAdmissions, planOnly } from "../core/roles";
 import { type FailEntry, type ManagedRow, type ModelSelection, type ReportFinding, terminal } from "../types";
 import { clip } from "../core/text";
-import { isEpicArchitect, parseEpic } from "../architect/epic";
+import { isEpicPlan, loadEpicRules, parseEpic } from "../plan/epic";
+import { MAX_RESULT_LENGTH } from "./constants";
 import { prMerged } from "../forge/forge";
 import { z } from "zod";
 import { consultParams, delegateParams, logParams, planParams } from "../tools/shapes";
@@ -36,6 +37,10 @@ export function createDelegation(ctx: Ctx) {
 
   async function startPlan(params: z.infer<typeof planParams>, callerThreadId?: string | null) {
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
+    const epicRules = params.mode === "epic" ? loadEpicRules() : undefined;
+    if (params.mode === "epic" && epicRules === undefined) {
+      throw new Error("chief_plan did not start: epic mode needs the plugin's epic rules file epic-rules.md (dist/prompts/epic-rules.md or src/prompts/epic-rules.md), which is missing. Reinstall or rebuild the plugin.");
+    }
     const revision = params.revises ? revisionInput(params.revises, chief.thread_id) : undefined;
     // A revision keeps the binding its original planner had; every refusal below runs before any freshen or spawn.
     const revised = params.revises ? store.get(params.revises) : undefined;
@@ -51,7 +56,6 @@ export function createDelegation(ctx: Ctx) {
     } else if (architectThreadId) {
       const architect = store.get(architectThreadId);
       if (!architect || architect.role !== "architect" || !ctx.controlsThread(architect, chief.thread_id)) throw new Error(`No managed Architect ${architectThreadId} for this Chief.`);
-      if (isEpicArchitect(architect)) throw new Error(`Architect ${architectThreadId} is an epic Architect: its epic becomes issues through chief_epic, not a plan. Plan each slice later with its own chief_architect or chief_plan.`);
       if (architect.last_report_state !== "ready" || (architect.state !== "ready" && architect.state !== "complete")) {
         throw new Error(`Architect ${architectThreadId} has no approved design yet: its last report is ${architect.last_report_state ?? "missing"}; wait for its ready report.`);
       }
@@ -71,15 +75,15 @@ export function createDelegation(ctx: Ctx) {
     const research = !design && !revision;
     const helper: Partial<ModelSelection> = research ? (await helperExecution(hostId, projectId)) ?? prepared.execution : prepared.execution;
     const helperPermissionMode = helper.providerId === providerId ? permissionMode : await ctx.permissionModeFor(chief.thread_id, hostId, projectId, helper.providerId, chiefMode);
-    const title = `Plan · ${params.title.replace(/^Plan · /, "")}`;
+    const title = epicRules !== undefined ? `Epic · ${params.title.replace(/^Epic · /, "")}` : `Plan · ${params.title.replace(/^Plan · /, "")}`;
     const prompt = plannerBrief({
       title: params.title, chiefThreadId: chief.thread_id, mission: params.mission, context: params.context,
-      revision, branch, design, commands: ctx.host.commands, helperExecution: helper, helperPermissionMode,
+      revision, branch, design, ...(epicRules !== undefined ? { epic: { rules: epicRules, maxResultLength: MAX_RESULT_LENGTH } } : {}), commands: ctx.host.commands, helperExecution: helper, helperPermissionMode,
     });
     const warning = branch ? null : await ctx.freshenChiefCheckout(chief, "planner");
     const thread = await ctx.managedSpawn.launch(prepared,
       { projectId, environment: await readerEnvironment(projectId, branch), title, prompt, extra: permissionMode ? { permissionMode } : {} },
-      { role: "planner", chiefThreadId: chief.thread_id, replacesThreadId: params.revises ?? null, researchThreadId: architectThreadId ?? null, researchReportSeq, ...(branch ? { branch } : {}) },
+      { role: "planner", chiefThreadId: chief.thread_id, replacesThreadId: params.revises ?? null, researchThreadId: architectThreadId ?? null, researchReportSeq, architectMode: params.mode ?? null, ...(branch ? { branch } : {}) },
       // Earlier revision attempts that failed or stopped are superseded atomically with the new one.
       params.revises ? (newId) => {
         const now = Date.now();
@@ -168,39 +172,39 @@ export function createDelegation(ctx: Ctx) {
 
   async function startConsult(params: z.infer<typeof consultParams>, callerThreadId?: string | null) {
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
-    if (params.architectThreadId) return startEpicConsult(params, params.architectThreadId, chief.thread_id, projectId);
-    return startPlanConsult(params, params.planThreadId!, chief.thread_id, projectId);
+    if (isEpicPlan(store.get(params.planThreadId))) return startEpicConsult(params, params.planThreadId, chief.thread_id, projectId);
+    return startPlanConsult(params, params.planThreadId, chief.thread_id, projectId);
   }
 
-  /** A write-once snapshot `<name>` of an Architect's live epic.md, in its Chief artifact dir: an existing one is reused, never rewritten.
+  /** A write-once snapshot `<name>` of an epic planner's live epic.md, in its Chief artifact dir: an existing one is reused, never rewritten.
    * The live file must exist and parse before a new snapshot is written. Returns the snapshot path and its parsed epic. */
-  async function epicSnapshot(architect: ManagedRow, projectId: string, name: string) {
-    const id = architect.thread_id;
+  async function epicSnapshot(planner: ManagedRow, projectId: string, name: string) {
+    const id = planner.thread_id;
     const existing = await ctx.readArtifactIfPresent(id, projectId, name).catch((error) => {
-      throw new Error(`Could not read ${name} for Architect ${id} (${clip(String((error as Error)?.message ?? error), 200)}); nothing was started. Retry.`);
+      throw new Error(`Could not read ${name} for planner ${id} (${clip(String((error as Error)?.message ?? error), 200)}); nothing was started. Retry.`);
     });
     const text = existing?.text ?? await ctx.readStorageFile(id, "epic.md");
-    if (!text?.trim()) throw new Error(`Architect ${id}'s epic.md is missing or empty.`);
+    if (!text?.trim()) throw new Error(`Planner ${id}'s epic.md is missing or empty.`);
     const epic = parseEpic(text);
-    if ("errors" in epic) throw new Error(`Architect ${id}'s epic.md does not parse:\n${epic.errors.map((e) => `- ${e}`).join("\n")}`);
+    if ("errors" in epic) throw new Error(`Planner ${id}'s epic.md does not parse:\n${epic.errors.map((e) => `- ${e}`).join("\n")}`);
     const path = existing?.path ?? await ctx.writeArtifact(id, projectId, name, text);
     return { path, epic };
   }
 
-  /** chief_consult architectThreadId: the one advisor round of an epic Architect's epic.md, reviewed from a write-once snapshot. */
-  async function startEpicConsult(params: z.infer<typeof consultParams>, architectId: string, chiefThreadId: string, projectId: string) {
-    const architect = store.get(architectId);
-    if (!architect || !isEpicArchitect(architect) || !ctx.controlsThread(architect, chiefThreadId)) {
-      throw new Error(`No managed epic Architect ${architectId} for this Chief.`);
+  /** chief_consult planThreadId on an epic planner: the one advisor round of its epic.md, reviewed from a write-once snapshot. */
+  async function startEpicConsult(params: z.infer<typeof consultParams>, plannerId: string, chiefThreadId: string, projectId: string) {
+    const planner = store.get(plannerId);
+    if (!planner || !isEpicPlan(planner) || !ctx.controlsThread(planner, chiefThreadId)) {
+      throw new Error(`No managed epic planner ${plannerId} for this Chief.`);
     }
-    if (architect.plan_review !== "requested") {
-      throw new Error(architect.plan_review
-        ? `Epic Architect ${architectId} already had its one advisor round (${architect.plan_review}); an epic gets one round only.`
-        : `Epic Architect ${architectId} has not asked for its review: wait for its chief_report with epicReview.`);
+    if (planner.plan_review !== "requested") {
+      throw new Error(planner.plan_review
+        ? `Epic planner ${plannerId} already had its one advisor round (${planner.plan_review}); an epic gets one round only.`
+        : `Epic planner ${plannerId} has not asked for its review: wait for its chief_report with epicReview.`);
     }
-    return launchAdvisor(params, architectId, `Epic ${architectId} is already entering review.`, architect.branch, chiefThreadId, projectId, async () => {
-      const { path } = await epicSnapshot(architect, projectId, `epic-review-r${architect.report_seq}.md`);
-      return { epic: { architectThreadId: architectId, snapshotPath: path } };
+    return launchAdvisor(params, plannerId, `Epic ${plannerId} is already entering review.`, planner.branch, chiefThreadId, projectId, async () => {
+      const { path } = await epicSnapshot(planner, projectId, `epic-review-r${planner.report_seq}.md`);
+      return { epic: { plannerThreadId: plannerId, snapshotPath: path } };
     });
   }
 

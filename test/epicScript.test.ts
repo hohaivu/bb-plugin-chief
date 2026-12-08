@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { epicScript, githubRepo } from "../src/forge/forge";
-import { parseEpic, type Epic } from "../src/architect/epic";
+import { parseEpic, type Epic } from "../src/plan/epic";
 
 const epic = parseEpic("# Epic: Sessions\n## Summary\ns\n## Slices\n### S1: Store\nDemo: d\nBlocked by: none\nb\n### S2: Login\nDemo: d\nBlocked by: S1\nb\n") as Epic;
 

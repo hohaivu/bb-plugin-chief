@@ -165,7 +165,7 @@ export const reportParams = z.object({
   fails: failsParam,
   findings: findingsParam,
   waitingOnUser: z.boolean().optional().describe("Architect or planner only, state active or blocked: true while its questions wait on the user."),
-  epicReview: z.boolean().optional().describe("Epic Architect only, state active: true when epic.md is complete and needs its one advisor review."),
+  epicReview: z.boolean().optional().describe("Epic planner only, state active: true when epic.md is complete and needs its one advisor review."),
 });
 
 export type ReportParams = z.infer<typeof reportParams>;

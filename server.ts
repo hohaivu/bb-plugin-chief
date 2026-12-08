@@ -49,7 +49,7 @@ import type { FailEntry, ManagedRow, ManagedThread, ModelConfiguration, ModelPoo
 
 export { MIGRATIONS } from "./src/db/migrations";
 export { rpcContract } from "./src/rpcContract";
-export { loadEpicRules } from "./src/architect/architect";
+export { loadEpicRules } from "./src/plan/epic";
 export { loadLenses } from "./src/review/lenses";
 export type { ManagedRow, ManagedThread, FailEntry, ReportFinding, ReportParams, ModelConfiguration, ModelPoolEntry, ModelSelection };
 

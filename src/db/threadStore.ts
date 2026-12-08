@@ -387,7 +387,7 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
       db.prepare(`UPDATE managed_threads SET advised_at=COALESCE(advised_at, ?) WHERE thread_id=?`).run(now, threadId);
       wrote();
     },
-    /** A planner's ready report: 'required' or null; an epic Architect's consult: 'requested' -> 'required'. Never overwrites a resolved review. */
+    /** A planner's ready report: 'required' or null; an epic planner's consult: 'requested' -> 'required'. Never overwrites a resolved review. */
     setPlanReview(threadId: string, value: string | null) {
       db.prepare(`UPDATE managed_threads SET plan_review=? WHERE thread_id=? AND (plan_review IS NULL OR plan_review IN ('required','requested'))`).run(value, threadId);
       wrote();
@@ -409,7 +409,7 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
       db.prepare(`UPDATE managed_threads SET research_thread_id=?, research_report_seq=? WHERE thread_id=?`).run(researchThreadId, seq, threadId);
       wrote();
     },
-    /** An epic Architect's epicReview report: 'requested' once; a running or decided round stays. */
+    /** An epic planner's epicReview report: 'requested' once; a running or decided round stays. */
     requestEpicReview(threadId: string) {
       db.prepare(`UPDATE managed_threads SET plan_review='requested' WHERE thread_id=? AND plan_review IS NULL`).run(threadId);
       wrote();

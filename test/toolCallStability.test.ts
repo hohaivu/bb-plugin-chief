@@ -271,7 +271,9 @@ describe("tool-call stability", () => {
     expect(fields("chief_complete")).toEqual(expect.arrayContaining(["threadId", "skipReview", "override"]));
     expect(fields("chief_review")).toEqual(expect.arrayContaining(["workerThreadId", "focus", "acceptedGaps"]));
     expect(fields("chief_consult")).toContain("planThreadId");
-    expect(fields("chief_consult")).toContain("architectThreadId"); // exactly one of the two, checked at call time
+    expect(fields("chief_consult")).not.toContain("architectThreadId");
+    expect(fields("chief_plan")).toContain("mode");
+    expect(fields("chief_architect")).not.toContain("mode");
     const state = await setup();
     const chief = await start(state);
     const opts = ctxOf(state, chief.threadId);

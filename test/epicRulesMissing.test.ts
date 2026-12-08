@@ -16,14 +16,14 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 afterEach(disposeAll);
 
-// Contract: epic mode with no rules file refuses before any spawn; the default mode still starts.
+// Contract: chief_plan epic mode with no rules file refuses before any spawn; the default mode still starts.
 test("epic mode without epic-rules.md is refused and spawns nothing", async () => {
   const state = await setup({ heavyFiles: true });
   const chief = await start(state);
   const opts = { threadId: chief.threadId, projectId: "proj_1" };
   const before = state.spawned.length;
-  await expect(state.harness.behavior.callAgentTool("chief_architect", { question: "Add sessions", mode: "epic" }, opts)).rejects.toThrow();
+  await expect(state.harness.behavior.callAgentTool("chief_plan", { mission: "Add sessions", mode: "epic" }, opts)).rejects.toThrow(/epic-rules\.md/);
   expect(state.spawned).toHaveLength(before);
-  await state.harness.behavior.callAgentTool("chief_architect", { question: "Add sessions" }, opts);
+  await state.harness.behavior.callAgentTool("chief_plan", { mission: "Add sessions" }, opts);
   expect(state.spawned).toHaveLength(before + 1);
 });

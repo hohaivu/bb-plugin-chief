@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { clip } from "../core/text";
 import { execFileAsync } from "../runtime/exec";
 import { sanitizeForge } from "./forgeComments";
-import type { Epic } from "../architect/epic";
+import type { Epic } from "../plan/epic";
 
 /** POSIX single-quoting: the only interpolation this script does. */
 export function quote(value: string) {

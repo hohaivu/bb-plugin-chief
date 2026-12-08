@@ -365,6 +365,7 @@ const branchLine = (branch: string) => `Your worktree is based on branch ${branc
 
 /** Read at load so a missing file stops the plugin from loading; filled per fresh planner. */
 const PLANNER_RESEARCH = template("planner/research.md");
+const EPIC_MODE = template("planner/epic-mode.md");
 
 export type PlannerBriefInput = {
   title: string; chiefThreadId: string; mission: string; context?: string;
@@ -373,6 +374,8 @@ export type PlannerBriefInput = {
   helperExecution: Partial<ModelSelection>; helperPermissionMode?: string | null;
   /** An open branch the planner's worktree is based on; chain heads of its plan stack on it. */
   branch?: string;
+  /** chief_plan mode epic: the raw epic-rules.md text; epic mode replaces the wave contract. */
+  epic?: { rules: string; maxResultLength: number };
   /** The user-approved design snapshots of a legacy Architect binding (chief_plan architectThreadId, or inherited by a revision). */
   design?: { architectThreadId: string; designPath: string; factsPath: string };
   /** Set for chief_plan revises: the plan its one advisor review sent back, and that advice. */
@@ -391,7 +394,7 @@ export type PlannerBriefInput = {
 
 /** A planner's prompt: the problem, research when it has neither a design nor a revision, and the plan contract. */
 export function plannerBrief(input: PlannerBriefInput): string {
-  const { title, chiefThreadId, mission, context, revision, branch, design, commands, helperExecution, helperPermissionMode } = input;
+  const { title, chiefThreadId, mission, context, revision, branch, design, epic, commands, helperExecution, helperPermissionMode } = input;
   const research = !design && !revision;
   return [
     `You are the managed planner for “${title}”. Report to Chief thread ${chiefThreadId}.`,
@@ -418,8 +421,9 @@ export function plannerBrief(input: PlannerBriefInput): string {
       "- List each finding you reject under a `## Disputed findings` heading, with your evidence.",
       "- If the advisor named a decision, resolve it from the context above, or report blocked with it.",
     ] : []),
-    "", "## Working contract",
-    `- Split the work into at most ${MAX_WAVES} waves.`,
+    ...(epic
+      ? ["", fill(EPIC_MODE, { maxResultLength: String(epic.maxResultLength) }, "planner/epic-mode.md", commandValues(commands)), "", fill(epic.rules.trim(), {}, "epic-rules.md", commandValues(commands))]
+      : ["", "## Working contract", `- Split the work into at most ${MAX_WAVES} waves.`]),
   ].join("\n");
 }
 
@@ -433,8 +437,8 @@ export type AdvisorBriefInput = {
   branch?: string;
   /** The plan under review (chief_consult planThreadId): the planner, its plan files, result and report. */
   plan?: { plannerThreadId: string; paths: string[]; summary: string | null; reportPath: string | null };
-  /** The epic under review (chief_consult architectThreadId): the write-once epic.md snapshot. */
-  epic?: { architectThreadId: string; snapshotPath: string };
+  /** The epic under review (chief_consult planThreadId on an epic planner): the write-once epic.md snapshot. */
+  epic?: { plannerThreadId: string; snapshotPath: string };
 };
 
 /** A plan advisor's prompt: the question, the plan files and the plan-review checklist. */
@@ -450,7 +454,7 @@ export function advisorBrief(input: AdvisorBriefInput): string {
   if (epic) return [
     ...head,
     "", "## Epic to review",
-    `Architect ${epic.architectThreadId} wrote this epic and implemented nothing. Read the snapshot in full: ${epic.snapshotPath}`,
+    `Planner ${epic.plannerThreadId} wrote this epic and implemented nothing. Read the snapshot in full: ${epic.snapshotPath}`,
     "", "## Epic-review checklist",
     "- Slices are vertical thin slices, each end to end, not horizontal layers.",
     "- Each slice has a demo or E2E checkpoint.",

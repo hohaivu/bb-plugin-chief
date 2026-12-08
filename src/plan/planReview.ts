@@ -1,3 +1,5 @@
+import { isEpicPlan } from "./epic";
+
 /** What the planner review reads of a managed_threads row; the server's ManagedRow satisfies it. */
 interface ReviewRow {
   thread_id: string;
@@ -10,6 +12,7 @@ interface ReviewRow {
   replaces_thread_id: string | null;
   last_report_state: string | null;
   advised_at: number | null;
+  architect_mode?: string | null;
 }
 
 /** One module owns how a plan chain reads from the rows: the advisors, the revisions, the typed status the callers switch on, and the one owner of
@@ -32,8 +35,8 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     return { attempt, decider };
   }
 
-  /** An advisor of an epic Architect's epic.md (its plan_thread_id names the Architect): no plan chain. */
-  const reviewsEpic = (row: Row) => row.role === "advisor" && !!row.plan_thread_id && get(row.plan_thread_id)?.role === "architect";
+  /** An advisor of an epic planner's epic.md (its plan_thread_id names the planner): no plan chain. */
+  const reviewsEpic = (row: Row) => row.role === "advisor" && !!row.plan_thread_id && isEpicPlan(get(row.plan_thread_id));
 
   /** A planner has a reviewable result, and a revision has delivered: its stored plan's waves. Live state never enters this rule. */
   const hasResult = (planner: Row) => !!planner.plan_waves;
@@ -119,7 +122,7 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
    * a delivered revision is checked before an attempt so it keeps the chain when it goes busy or idle again. */
   function owner(row: Row): Chain {
     const P = row.role === "advisor" ? (row.plan_thread_id ? get(row.plan_thread_id) : undefined) : row.replaces_thread_id ? get(row.replaces_thread_id) : row;
-    if (!P || !usable(P) || reviewsEpic(row)) return { kind: "closed", owner: null };
+    if (!P || !usable(P) || isEpicPlan(P)) return { kind: "closed", owner: null };
     const { delivered, attempt } = revisions(P.thread_id);
     if (P.state === "complete") return delivered ? { kind: "revised", owner: delivered.thread_id } : { kind: "closed", owner: null };
     if (!hasResult(P)) return { kind: "planning", owner: P.thread_id };

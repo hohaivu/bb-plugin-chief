@@ -36,7 +36,7 @@ export function createRoster(ctx: Ctx) {
     if (row.role === "planner" && row.replaces_thread_id) return `Once it is idle, start a fresh chief_plan (revises: ${row.replaces_thread_id}) with a narrower brief; the review round is already used.`;
     if (row.role === "planner") return "Once it is idle, start a fresh chief_plan with a narrower brief.";
     if (ctx.planReview.reviewsEpic(row)) {
-      return "Once it is idle, decide without it: an epic gets one advisor round, so relay what it found to the Architect with chief_continue, or escalate to the user.";
+      return "Once it is idle, decide without it: an epic gets one advisor round, so relay what it found to the planner with chief_continue, or escalate to the user.";
     }
     if (row.role === "advisor" && row.plan_thread_id) {
       return `Once it is idle, start a fresh chief_consult (planThreadId: ${row.plan_thread_id}), or delegate the plan without it.`;

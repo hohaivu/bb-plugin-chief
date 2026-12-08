@@ -9,6 +9,7 @@ import { bounded } from "./exec";
 import { forgeEnv, prHead } from "../forge/forge";
 import type { Ctx } from "./context";
 import { architectNextLine, waitingLine } from "../architect/architect";
+import { isEpicPlan } from "../plan/epic";
 
 const REVIEW_IDLE_WAIT_MS = 60_000;
 
@@ -258,8 +259,17 @@ export function createNextAction(ctx: Ctx) {
    * function of already-persisted row state — no new columns, no new tracking. */
   function nextAction(row: ManagedRow, forAlert = false): string | null {
     if (planReview.reviewsEpic(row)) {
-      const A = row.plan_thread_id;
-      if (row.state === "ready" || row.state === "blocked") return `The advisor reviewed epic Architect ${A}'s epic.md. Relay its full report to the Architect: chief_continue (threadId: ${A}) with the advisor's findings${row.report_path ? ` (${row.report_path})` : ""}; the Architect corrects epic.md and asks the user to approve it.`;
+      const P = row.plan_thread_id;
+      if (row.state === "ready" || row.state === "blocked") return `The advisor reviewed epic planner ${P}'s epic.md. Relay its full report to the planner: chief_continue (threadId: ${P}) with the advisor's findings${row.report_path ? ` (${row.report_path})` : ""}; the planner corrects epic.md and asks the user to approve it.`;
+      return null;
+    }
+    if (isEpicPlan(row)) {
+      const id = row.thread_id;
+      const waiting = waitingLine(row);
+      if (waiting) return waiting;
+      if (row.state === "ready") return `The user approved epic.md. Create the epic issues: chief_epic (planThreadId: ${id}). Then give the user the epic link and complete the planner ${id}.`;
+      if (row.plan_review === "requested") return `epic.md is complete. Start its one advisor review: chief_consult (planThreadId: ${id}).`;
+      if (row.plan_review === "required") return `The advisor is reviewing planner ${id}'s epic.md: wait for its report, then relay it with chief_continue.`;
       return null;
     }
     if (row.role === "planner" || (row.role === "advisor" && row.plan_thread_id)) return planChainAction(row, forAlert);
