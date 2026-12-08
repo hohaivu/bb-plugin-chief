@@ -93,6 +93,31 @@ test("the first gate reviewer is offered lens helpers and the advisory re-review
   expect(promptOf(second)).not.toContain(SPAWN_PREFIX);
 });
 
+// Contract: a replacement reviewer on the same gate (the first one blocked) gets no lens helpers.
+test("a replacement reviewer after a blocked first reviewer is offered no lens helpers", async () => {
+  const world = await gateWorld();
+  const { worker, reviewer } = await world.gated("Fix checkout totals", { prUrl: PR });
+  await world.block(reviewer);
+  elapse(1000);
+  await world.open(worker.threadId);
+  const replacement = world.gate().reviewer_thread_id!;
+  expect(replacement).not.toBe(reviewer);
+  const promptOf = (id: string) => String(world.state.spawned[Number(id.slice("thr_".length)) - 1]!.prompt);
+  expect(promptOf(reviewer)).toContain("review-helper-");
+  expect(promptOf(reviewer)).toContain(SPAWN_PREFIX);
+  expect(promptOf(replacement)).not.toContain("review-helper-");
+  expect(promptOf(replacement)).not.toContain(SPAWN_PREFIX);
+});
+
+// Contract: the fix line offers the fix run only; no re-review call is suggested.
+test("a gate in fix offers the fix run and no re-review call", async () => {
+  const world = await gateWorld();
+  const { worker } = await inFix(world);
+  const roster = String(await world.call("chief_roster", {}));
+  expect(roster).toContain(`chief_delegate (replaces: ${worker.threadId}, kind: worker)`);
+  expect(roster).not.toContain("chief_review (workerThreadId:");
+});
+
 test("a branch-only gate's advisory alert keeps the completion call and offers no chat fix", async () => {
   const world = await gateWorld();
   const { worker, fix } = await advisoryRequestsChanges(world, 0, {});
