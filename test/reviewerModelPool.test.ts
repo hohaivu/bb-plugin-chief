@@ -201,6 +201,31 @@ describe("reviewer model pool integration", () => {
     expect(state.db.prepare(`SELECT picked FROM chief_model_pool WHERE model=?`).get(MODEL_A.model)).toEqual({ picked: 2 });
   });
 
+  test("a draw paused in catalog discovery uses the weights and counts current when it resumes", async () => {
+    const state = await setup({ projectPath: "/oracle/checkout" });
+    stubPr();
+    await state.harness.behavior.callRpc("setReviewerPool", { hostId: "host_1", selections: [MODEL_A, MODEL_B] });
+    state.db.prepare(`UPDATE chief_model_pool SET picked=1`).run();
+    const chief = (await start(state)).threadId;
+    state.setCallerPermissionMode("auto");
+    const reads = state.catalogReads.length;
+    const release = state.pauseCatalog();
+    const paused = tool(state, "chief_review", { branch: "feature/r1" }, chief);
+    await vi.waitFor(() => expect(state.catalogReads.length).toBeGreaterThan(reads));
+    await state.harness.behavior.callRpc("setReviewerPool", { hostId: "host_1", selections: [{ ...MODEL_A, weight: 10 }, MODEL_B] });
+    // A second Reviewer draw that took A while the first one waited.
+    state.db.prepare(`UPDATE chief_model_pool SET picked=2 WHERE model=?`).run(MODEL_A.model);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.95);
+    release();
+    await paused;
+    random.mockRestore();
+    // Stale weights (1, 1) would reset the round and pick B; current weights leave A eight picks.
+    expect(state.spawned.filter((s) => s.pluginMetadata?.role === "reviewer").map((s) => s.model)).toEqual([MODEL_A.model]);
+    expect(state.db.prepare(`SELECT model, picked FROM chief_model_pool ORDER BY position`).all()).toEqual([
+      { model: MODEL_A.model, picked: 3 }, { model: MODEL_B.model, picked: 1 },
+    ]);
+  });
+
   const PR = "https://github.com/acme/shop/pull/8";
 
   function stubPr() {

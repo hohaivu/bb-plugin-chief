@@ -62,7 +62,7 @@ export function drawFromShuffleBag<T>(
   let total = left.reduce((sum, n) => sum + n, 0);
   const resetRound = total === 0;
   if (resetRound) {
-    left = eligible.map((candidate) => Math.max(1, candidate.weight));
+    left = eligible.map((candidate) => candidate.weight);
     total = left.reduce((sum, n) => sum + n, 0);
   }
   const raw = random();

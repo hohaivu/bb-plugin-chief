@@ -434,7 +434,7 @@ describe("Reviewer model pool UI", () => {
     const reviewerRow = () => within(rendered.getByText("Reviewer", { selector: "div" }).closest("div.mt-3") as HTMLElement);
     expect(reviewerRow().getByRole("button", { name: "Use BB default" })).toBeTruthy();
     expect(reviewerRow().queryByText(/Weighted pool/)).toBeNull();
-    expect(reviewerRow().queryByLabelText("Weight")).toBeNull();
+    expect(reviewerRow().queryByLabelText(/^Weight for/)).toBeNull();
 
     // 1. Clicking "Add model" when fallback is not in pool appends immediately.
     fireEvent.click(reviewerRow().getByRole("button", { name: "Add model" }));
@@ -516,7 +516,7 @@ describe("Reviewer model pool UI", () => {
     expect(reviewerRow().queryByText("Pick a different model to add")).toBeNull();
 
     // 5. Changing a row's Weight sends that weight and keeps the others.
-    fireEvent.change(reviewerRow().getAllByLabelText("Weight")[1]!, { target: { value: "4" } });
+    fireEvent.change(reviewerRow().getByLabelText(`Weight for ${baseHost().fallback.model} (${baseHost().fallback.reasoningLevel})`), { target: { value: "4" } });
     await vi.waitFor(() =>
       expect(rendered.rpcCalls).toContainEqual({
         method: "setReviewerPool",

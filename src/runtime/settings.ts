@@ -328,20 +328,19 @@ export function createSettingsRuntime(ctx: Ctx) {
     }
 
     const drawn = db.transaction(() => {
-      const currentRows = roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number; weight: number }>;
-      const pickedMap = new Map<string, number>();
-      for (const row of currentRows) {
-        pickedMap.set(selectionKey({ providerId: row.provider_id, model: row.model, reasoningLevel: row.reasoning_level }), row.picked);
-      }
+      // Weights and counts come from this snapshot; the earlier catalog check only decides eligibility.
+      const snapshot = new Map(readRoleModelPool(hostId, role).map((row) => [selectionKey(row), row]));
+      const pickedMap = new Map([...snapshot].map(([key, row]) => [key, row.picked]));
       const resetStmt = db.prepare(`UPDATE chief_model_pool SET picked=0 WHERE host_id=? AND role=?`);
       const markStmt = db.prepare(
         `UPDATE chief_model_pool SET picked=picked+1 WHERE host_id=? AND role=? AND provider_id=? AND model=? AND reasoning_level=?`,
       );
       const picks: ModelSelection[] = [];
       for (let i = 0; i < count; i++) {
-        const candidates = eligible.map((item) => {
+        const candidates = eligible.flatMap((item) => {
           const key = selectionKey(item.stored);
-          return { key, entry: item, weight: item.weight, picked: pickedMap.get(key) ?? 0 };
+          const row = snapshot.get(key);
+          return row ? [{ key, entry: item, weight: row.weight, picked: pickedMap.get(key)! }] : [];
         });
         const draw = drawFromShuffleBag(candidates, opts?.random);
         if (!draw) break;

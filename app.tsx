@@ -305,8 +305,10 @@ function ChiefModelSettings() {
                               }}
                             />
                             {pool.length >= 2 ? (
+                              <label className="flex items-center gap-1 text-xs">
+                              Weight
                               <select
-                                aria-label="Weight"
+                                aria-label={`Weight for ${entry.model} (${entry.reasoningLevel})`}
                                 value={entry.weight}
                                 disabled={!host.connected}
                                 onChange={(event) => saveReviewerPool(
@@ -317,6 +319,7 @@ function ChiefModelSettings() {
                               >
                                 {Array.from({ length: POOL_WEIGHT_MAX }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
                               </select>
+                              </label>
                             ) : null}
                             {entry.unusable ? (
                               <span className="text-xs text-destructive">
