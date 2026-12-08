@@ -97,6 +97,9 @@ export function createCore(ctx: Ctx) {
   const roleModelRow = db.prepare<[string, string]>(
     `SELECT provider_id, model, reasoning_level FROM chief_models WHERE host_id=? AND role=?`,
   );
+  const roleModelPoolRows = db.prepare<[string, string]>(
+    `SELECT provider_id, model, reasoning_level, picked FROM chief_model_pool WHERE host_id=? AND role=? ORDER BY position ASC, provider_id ASC, model ASC, reasoning_level ASC`,
+  );
   // chief_todos.chief_thread_id is the owning Chief (NULL = legacy, from before ownership).
   const todosForProject = db.prepare<[string]>(
     `SELECT * FROM chief_todos WHERE project_id=? AND state='open' ORDER BY id ASC`,
@@ -138,6 +141,6 @@ export function createCore(ctx: Ctx) {
   const { onSpecChain } = progress;
   const planReview = createPlanReview<ManagedRow>(store.all, store.get, (status) => BUSY_STATUSES.has(status));
   const plans = createPlanLifecycle<ManagedRow>(store, schedule, ledger, (planner: ManagedRow): string | null => ctx.planReviewRefusal(planner));
-  return { activeChiefForProject, anyCooldown, chainOwner, chainStarted, planBase, planBaseOf, chiefCountForProject, closedTodosForProject, coexists, cooldownFor, db, insertTodo, isDesignWave, latestChiefForProject, latestSideWriter, latestWorker, ledger, onSpecChain, pendingAlerts, planReview, planWavesFor, plans, progress, reviewTargetsFor, reviewerFails, roleModelRow, schedule, settings, sideLane, specWave, specWriters, store, taskWriters, todoById, todosForProject, updateTodo, upsertCooldown, writerPending };
+  return { activeChiefForProject, anyCooldown, chainOwner, chainStarted, planBase, planBaseOf, chiefCountForProject, closedTodosForProject, coexists, cooldownFor, db, insertTodo, isDesignWave, latestChiefForProject, latestSideWriter, latestWorker, ledger, onSpecChain, pendingAlerts, planReview, planWavesFor, plans, progress, reviewTargetsFor, reviewerFails, roleModelPoolRows, roleModelRow, schedule, settings, sideLane, specWave, specWriters, store, taskWriters, todoById, todosForProject, updateTodo, upsertCooldown, writerPending };
 }
 

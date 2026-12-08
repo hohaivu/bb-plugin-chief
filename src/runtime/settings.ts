@@ -1,4 +1,5 @@
 import { modelSelectionSchema } from "../architect/architect";
+import { deduplicateSelections, drawFromShuffleBag, formatModelSelection, isPooledRole, selectionKey, type PooledRole } from "../core/modelPool";
 import { MODEL_FALLBACK, type ModelRole } from "../core/roles";
 import { type ManagedRow, type ModelSelection } from "../types";
 import type { PermissionMode } from "../host/port";
@@ -13,7 +14,7 @@ const RULES_FILE = "chief.md";
 const MODEL_DISCOVERY_TIMEOUT_MS = 5_000;
 
 export function createSettingsRuntime(ctx: Ctx) {
-  const { activeChiefForProject, anyCooldown, bb, cooldownFor, db, roleModelRow, settings, store } = ctx;
+  const { activeChiefForProject, anyCooldown, bb, cooldownFor, db, roleModelPoolRows, roleModelRow, settings, store } = ctx;
   /** `stopped` is the abandoned supervisor tick's check: the flight it starts creates and records nothing once it reads true (a caller that joins that flight then gets the rejection). */
   async function ensureSection(stopped?: () => boolean): Promise<string | undefined> {
     const extras = ctx.host.extras;
@@ -82,11 +83,47 @@ export function createSettingsRuntime(ctx: Ctx) {
     return parsed.success ? parsed.data : null;
   }
 
+  function readRoleModelPool(hostId: string, role: PooledRole): Array<ModelSelection & { picked: boolean }> {
+    return (roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number }>)
+      .flatMap((row) => {
+        const parsed = parseSelectionRow(row);
+        return parsed ? [{ ...parsed, picked: row.picked !== 0 }] : [];
+      });
+  }
+
+  function writeRoleModelPool(hostId: string, role: PooledRole, selections: readonly ModelSelection[]) {
+    const deduped = deduplicateSelections(selections);
+    const now = Date.now();
+    db.transaction(() => {
+      const existingRows = roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number }>;
+      const existingPicked = new Map<string, number>();
+      for (const row of existingRows) {
+        existingPicked.set(selectionKey({ providerId: row.provider_id, model: row.model, reasoningLevel: row.reasoning_level }), row.picked);
+      }
+      db.prepare(`DELETE FROM chief_model_pool WHERE host_id=? AND role=?`).run(hostId, role);
+      const insert = db.prepare(
+        `INSERT INTO chief_model_pool (host_id, role, provider_id, model, reasoning_level, picked, position, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      deduped.forEach((selection, index) => {
+        const picked = existingPicked.get(selectionKey(selection)) ?? 0;
+        insert.run(hostId, role, selection.providerId, selection.model, selection.reasoningLevel, picked, index, now);
+      });
+    })();
+  }
+
   function readRoleModel(hostId: string, role: ModelRole): ModelSelection | null {
+    if (isPooledRole(role)) {
+      const first = readRoleModelPool(hostId, role)[0];
+      return first ? { providerId: first.providerId, model: first.model, reasoningLevel: first.reasoningLevel } : null;
+    }
     return parseSelectionRow(roleModelRow.get(hostId, role));
   }
 
   function writeRoleModel(hostId: string, role: ModelRole, selection: ModelSelection | null) {
+    if (isPooledRole(role)) {
+      writeRoleModelPool(hostId, role, selection ? [selection] : []);
+      return;
+    }
     if (!selection) {
       db.prepare(`DELETE FROM chief_models WHERE host_id=? AND role=?`).run(hostId, role);
       return;
@@ -239,8 +276,106 @@ export function createSettingsRuntime(ctx: Ctx) {
     }
   }
 
+  /** Draws `count` models equally (via shuffle-bag) from `role`'s pool on `hostId`, skipping unservable and cooling entries. */
+  async function pickPoolModels(
+    role: PooledRole,
+    hostId: string | null,
+    projectId: string,
+    count: number,
+    opts?: { read?: Catalog; random?: () => number },
+  ): Promise<Array<Partial<ModelSelection>>> {
+    if (count <= 0) return [];
+    const fallbackDefault = async (): Promise<Array<Partial<ModelSelection>>> => {
+      if (anyCooldown.get(Date.now())) {
+        const target = await projectDefaults(projectId);
+        const cooling = target && cooldownError(target.providerId, target.model);
+        if (cooling) throw cooling;
+      }
+      return Array.from({ length: count }, () => ({}));
+    };
+    if (!hostId) return fallbackDefault();
+    const entries = readRoleModelPool(hostId, role);
+    if (entries.length === 0) return fallbackDefault();
+
+    const read = opts?.read ?? catalogReader(hostId);
+    const checked = await Promise.all(entries.map(async (entry) => {
+      const stored: ModelSelection = { providerId: entry.providerId, model: entry.model, reasoningLevel: entry.reasoningLevel };
+      const resolved = await usableSelection(hostId, stored, read);
+      return resolved ? { stored, resolved } : null;
+    }));
+    const servable = checked.filter((item): item is { stored: ModelSelection; resolved: ModelSelection } => item !== null);
+    if (servable.length === 0) return fallbackDefault();
+
+    const now = Date.now();
+    const eligible: Array<{ stored: ModelSelection; resolved: ModelSelection }> = [];
+    const cooling: Array<{ stored: ModelSelection; untilAt: number }> = [];
+    for (const item of servable) {
+      const row = cooldownFor.get(item.stored.providerId, item.stored.model, now) as { until_at: number } | undefined;
+      if (row) cooling.push({ stored: item.stored, untilAt: row.until_at });
+      else eligible.push(item);
+    }
+
+    if (eligible.length === 0) {
+      if (servable.length === 1) {
+        throw cooldownError(servable[0]!.stored.providerId, servable[0]!.stored.model)!;
+      }
+      const earliest = Math.min(...cooling.map((entry) => entry.untilAt));
+      const minutes = Math.max(1, Math.ceil((earliest - now) / 60_000));
+      const names = cooling.map((entry) => `${entry.stored.providerId}/${entry.stored.model}`).join(", ");
+      throw new Error(
+        `All models in the ${role} pool (${names}) hit their usage limits and are cooling down until ${new Date(earliest).toISOString()} (about ${minutes} min). Starting new work on them now would fail the same way. Wait for the reset, retry the failed thread with ${ctx.host.commands.retry("<id>", `${minutes + 1}m`)}, or add another model for this role in Chief settings.`,
+      );
+    }
+
+    const drawn = db.transaction(() => {
+      const currentRows = roleModelPoolRows.all(hostId, role) as Array<{ provider_id: string; model: string; reasoning_level: string; picked: number }>;
+      const pickedMap = new Map<string, boolean>();
+      for (const row of currentRows) {
+        pickedMap.set(selectionKey({ providerId: row.provider_id, model: row.model, reasoningLevel: row.reasoning_level }), row.picked !== 0);
+      }
+      const resetStmt = db.prepare(`UPDATE chief_model_pool SET picked=0 WHERE host_id=? AND role=?`);
+      const markStmt = db.prepare(
+        `UPDATE chief_model_pool SET picked=1 WHERE host_id=? AND role=? AND provider_id=? AND model=? AND reasoning_level=?`,
+      );
+      const picks: ModelSelection[] = [];
+      for (let i = 0; i < count; i++) {
+        const candidates = eligible.map((item) => {
+          const key = selectionKey(item.stored);
+          return { key, entry: item, picked: pickedMap.get(key) ?? false };
+        });
+        const draw = drawFromShuffleBag(candidates, opts?.random);
+        if (!draw) break;
+        if (draw.resetRound) {
+          resetStmt.run(hostId, role);
+          for (const key of pickedMap.keys()) pickedMap.set(key, false);
+        }
+        const { stored, resolved } = draw.chosen.entry;
+        markStmt.run(hostId, role, stored.providerId, stored.model, stored.reasoningLevel);
+        pickedMap.set(draw.chosen.key, true);
+        picks.push(resolved);
+      }
+      return picks;
+    })();
+
+    bb.log.info(
+      `Picked ${role} model(s) [${drawn.map(formatModelSelection).join(", ")}] from pool (${eligible.length}/${entries.length} eligible, ${cooling.length} cooling).`,
+    );
+    return drawn;
+  }
+
+  /** Whether `role`'s pool on `hostId` has at least one non-cooling entry other than `exclude`. */
+  function hasAlternatePoolModel(role: PooledRole, hostId: string | null, exclude: { providerId: string; model: string }): boolean {
+    if (!hostId) return false;
+    const now = Date.now();
+    return readRoleModelPool(hostId, role).some(
+      (entry) => (entry.providerId !== exclude.providerId || entry.model !== exclude.model)
+        && !cooldownFor.get(entry.providerId, entry.model, now),
+    );
+  }
+
   /** execution(), refused while the provider/model it would run on cools down. Fails open when the target is unknown. */
   async function spawnExecution(role: ModelRole, hostId: string | null, projectId: string) {
+    if (isPooledRole(role)) return (await pickPoolModels(role, hostId, projectId, 1))[0]!;
     const selection = await execution(role, hostId);
     if (!anyCooldown.get(Date.now())) return selection;
     const target = "providerId" in selection ? selection as { providerId: string; model: string } : await projectDefaults(projectId);
@@ -318,6 +453,6 @@ export function createSettingsRuntime(ctx: Ctx) {
     return { chief, projectId };
   }
 
-  return { catalogReader, chiefForProject, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hostFallback, lifecycleOwner, owningChief, permissionModeFor, projectHost, projectHostId, projectName, projectPath, readRoleModel, readRules, spawnExecution, storedSectionId, usableSelection, writeRoleModel };
+  return { catalogReader, chiefForProject, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hasAlternatePoolModel, hostFallback, lifecycleOwner, owningChief, permissionModeFor, pickPoolModels, projectHost, projectHostId, projectName, projectPath, readRoleModel, readRoleModelPool, readRules, spawnExecution, storedSectionId, usableSelection, writeRoleModel, writeRoleModelPool };
 }
 

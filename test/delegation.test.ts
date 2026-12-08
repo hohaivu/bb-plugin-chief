@@ -86,6 +86,7 @@ describe("Chief backend", () => {
         "research-helper": null,
       },
       unusable: [],
+      reviewerPool: [],
     }]);
 
     await state.harness.behavior.callRpc("setRoleModel", { hostId: "host_1", role: "worker", selection: null });

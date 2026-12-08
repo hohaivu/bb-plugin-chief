@@ -394,3 +394,149 @@ test("registers no thread panel action: the Chief to-do panel is removed", () =>
 test("registers only the Chief models settings section", () => {
   expect(app.settingsSections.map((section) => section.id)).toEqual(["models"]);
 });
+
+describe("Reviewer model pool UI", () => {
+  const baseHost = (over: Record<string, unknown> = {}) => ({
+    hostId: "host_1",
+    hostName: "Local",
+    connected: true,
+    error: null,
+    fallback: { providerId: "codex", model: "gpt-6-astra", reasoningLevel: "medium" as const },
+    selections: {
+      chief: null, planner: null, worker: null, designer: null, "spec-writer": null,
+      reviewer: null, advisor: null, architect: null, "research-helper": null,
+    },
+    unusable: [],
+    reviewerPool: [],
+    ...over,
+  });
+
+  test("adds a distinct fallback model immediately, handles duplicate-fallback draft flow, prevents duplicate edits, and clears back to BB default", async () => {
+    const section = app.settingsSections.find((candidate) => candidate.id === "models")!;
+    const opus = { providerId: "claude-code", model: "claude-opus-5", reasoningLevel: "high" as const };
+    const gemini = { providerId: "acp-antigravity", model: "gemini-3-pro", reasoningLevel: "high" as const };
+    const configuration = {
+      hosts: [baseHost({
+        selections: { ...baseHost().selections, reviewer: opus },
+        reviewerPool: [{ ...opus, unusable: false }],
+      })],
+    };
+    const rendered = renderSlot<Record<string, never>, typeof rpcContract>(section, {}, {
+      rpc: {
+        modelConfiguration: () => configuration,
+        setReviewerPool: () => ({ ok: true as const }),
+      } as never,
+    });
+    unmounts.push(() => rendered.lifecycle.unmount());
+    await vi.waitFor(() => expect(rendered.getByText("Local")).toBeTruthy());
+
+    const reviewerRow = () => within(rendered.getByText("Reviewer", { selector: "div" }).closest("div.mt-3") as HTMLElement);
+    expect(reviewerRow().getByRole("button", { name: "Use BB default" })).toBeTruthy();
+    expect(reviewerRow().queryByText(/Equal pool/)).toBeNull();
+
+    // 1. Clicking "Add model" when fallback is not in pool appends immediately.
+    fireEvent.click(reviewerRow().getByRole("button", { name: "Add model" }));
+    await vi.waitFor(() =>
+      expect(rendered.rpcCalls).toContainEqual({
+        method: "setReviewerPool",
+        input: { hostId: "host_1", selections: [opus, baseHost().fallback] },
+      }),
+    );
+    expect(reviewerRow().getByText(/Equal pool/)).toBeTruthy();
+    expect(reviewerRow().getAllByRole("button", { name: "Remove" })).toHaveLength(2);
+
+    const pickIn = (picker: HTMLElement, next: { providerId: string; model: string; reasoningLevel: string }) => {
+      const scope = within(picker);
+      fireEvent.change(scope.getByLabelText("Provider ID"), { target: { value: next.providerId } });
+      fireEvent.change(scope.getByLabelText("Model"), { target: { value: next.model } });
+      fireEvent.change(scope.getByLabelText("Reasoning level"), { target: { value: next.reasoningLevel } });
+      fireEvent.click(scope.getByRole("button", { name: "Apply execution selection" }));
+    };
+
+    // 2. Clicking "Add model" again when fallback IS already in pool opens the draft picker.
+    fireEvent.click(reviewerRow().getByRole("button", { name: "Add model" }));
+    expect(reviewerRow().getByText("Pick a different model to add")).toBeTruthy();
+
+    // 2a. Picking a duplicate (opus) in the draft picker shows an inline duplicate error without saving.
+    const pickers = reviewerRow().getAllByTestId("bb-provider-model-picker");
+    pickIn(pickers[2]!, opus);
+    expect(reviewerRow().getByText("That model is already in the Reviewer pool.")).toBeTruthy();
+    expect(rendered.rpcCalls.filter((call) => call.method === "setReviewerPool")).toHaveLength(1);
+
+    // 2b. Picking a distinct model (gemini) in the draft picker saves all 3 and closes draft.
+    pickIn(reviewerRow().getAllByTestId("bb-provider-model-picker")[2]!, gemini);
+    await vi.waitFor(() =>
+      expect(rendered.rpcCalls).toContainEqual({
+        method: "setReviewerPool",
+        input: { hostId: "host_1", selections: [opus, baseHost().fallback, gemini] },
+      }),
+    );
+    expect(reviewerRow().queryByText("Pick a different model to add")).toBeNull();
+    expect(reviewerRow().queryByText("That model is already in the Reviewer pool.")).toBeNull();
+
+    // 2c. Editing entry 0 to match entry 2 (gemini) shows inline duplicate error without saving.
+    pickIn(reviewerRow().getAllByTestId("bb-provider-model-picker")[0]!, gemini);
+    expect(reviewerRow().getByText("That model is already in the Reviewer pool.")).toBeTruthy();
+    expect(rendered.rpcCalls.filter((call) => call.method === "setReviewerPool")).toHaveLength(2);
+
+    // 3. Removing down to 1 returns to "Use BB default"; clicking "Use BB default" clears pool.
+    fireEvent.click(reviewerRow().getAllByRole("button", { name: "Remove" })[2]!);
+    await vi.waitFor(() =>
+      expect(rendered.rpcCalls).toContainEqual({
+        method: "setReviewerPool",
+        input: { hostId: "host_1", selections: [opus, baseHost().fallback] },
+      }),
+    );
+    fireEvent.click(reviewerRow().getAllByRole("button", { name: "Remove" })[0]!);
+    await vi.waitFor(() =>
+      expect(rendered.rpcCalls).toContainEqual({
+        method: "setReviewerPool",
+        input: { hostId: "host_1", selections: [baseHost().fallback] },
+      }),
+    );
+    fireEvent.click(reviewerRow().getByRole("button", { name: "Use BB default" }));
+    await vi.waitFor(() =>
+      expect(rendered.rpcCalls).toContainEqual({
+        method: "setReviewerPool",
+        input: { hostId: "host_1", selections: [] },
+      }),
+    );
+    expect(reviewerRow().getByText("Not set · BB picks the model")).toBeTruthy();
+
+    // 4. Pick from unset state, then open draft and cancel cleanly.
+    pickIn(reviewerRow().getByTestId("bb-provider-model-picker"), opus);
+    await vi.waitFor(() => expect(reviewerRow().getByRole("button", { name: "Add model" })).toBeTruthy());
+    fireEvent.click(reviewerRow().getByRole("button", { name: "Add model" }));
+    await vi.waitFor(() => expect(reviewerRow().getAllByTestId("bb-provider-model-picker")).toHaveLength(2));
+    fireEvent.click(reviewerRow().getByRole("button", { name: "Add model" }));
+    expect(reviewerRow().getByText("Pick a different model to add")).toBeTruthy();
+    fireEvent.click(reviewerRow().getByRole("button", { name: "Cancel" }));
+    expect(reviewerRow().queryByText("Pick a different model to add")).toBeNull();
+  });
+
+  test("shows per-entry unusable warning and prevents save loops when picker re-reports serviceTier", async () => {
+    hostPicker.normalizes = true;
+    const section = app.settingsSections.find((candidate) => candidate.id === "models")!;
+    const opus = { providerId: "claude-code", model: "claude-opus-5", reasoningLevel: "high" as const };
+    const stale = { providerId: "codex", model: "gpt-deleted", reasoningLevel: "high" as const };
+    const configuration = {
+      hosts: [baseHost({
+        selections: { ...baseHost().selections, reviewer: stale },
+        reviewerPool: [{ ...stale, unusable: true }, { ...opus, unusable: false }],
+      })],
+    };
+    const rendered = renderSlot<Record<string, never>, typeof rpcContract>(section, {}, {
+      rpc: {
+        modelConfiguration: () => configuration,
+        setReviewerPool: () => ({ ok: true as const }),
+      } as never,
+    });
+    unmounts.push(() => rendered.lifecycle.unmount());
+    await vi.waitFor(() => expect(rendered.getByText("Local")).toBeTruthy());
+
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(rendered.rpcCalls.filter((call) => call.method === "setReviewerPool")).toHaveLength(0);
+    const reviewerRow = within(rendered.getByText("Reviewer", { selector: "div" }).closest("div.mt-3") as HTMLElement);
+    expect(reviewerRow.getAllByText("This machine cannot serve that model; skipped at review time.")).toHaveLength(1);
+  });
+});

@@ -45,13 +45,13 @@ import { registerLogTool } from "./src/tools/log";
 import { registerArchitectTool } from "./src/tools/architect";
 import { registerHost } from "./src/runtime/host";
 import { registerCli } from "./src/runtime/cli";
-import type { FailEntry, ManagedRow, ManagedThread, ModelConfiguration, ModelSelection, ReportFinding, ReportParams } from "./src/types";
+import type { FailEntry, ManagedRow, ManagedThread, ModelConfiguration, ModelPoolEntry, ModelSelection, ReportFinding, ReportParams } from "./src/types";
 
 export { MIGRATIONS } from "./src/db/migrations";
 export { rpcContract } from "./src/rpcContract";
 export { loadEpicRules } from "./src/architect/architect";
 export { loadLenses } from "./src/review/lenses";
-export type { ManagedRow, ManagedThread, FailEntry, ReportFinding, ReportParams, ModelConfiguration, ModelSelection };
+export type { ManagedRow, ManagedThread, FailEntry, ReportFinding, ReportParams, ModelConfiguration, ModelPoolEntry, ModelSelection };
 
 export default async function plugin(bb: BbPluginApi) {
   const ctx = { bb, state: createState() } as Ctx;

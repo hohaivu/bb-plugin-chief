@@ -203,6 +203,8 @@ export function createLifecycle(ctx: Ctx) {
     const { usageLimit, resetSeconds } = transient;
     const unrecorded = ctx.recordFailure(row, "provider", usageLimit ? "usage_limit" : "connection");
     const cooling = usageLimit ? await ctx.noteCooldown(thread.id, failure) : null;
+    const hostId = cooling && row.role === "reviewer" ? await ctx.projectHostId(row.project_id) : null;
+    const hasAlternateReviewer = Boolean(cooling && row.role === "reviewer" && ctx.hasAlternatePoolModel("reviewer", hostId, cooling));
     const resetAt = resetSeconds === null ? null : failure.at + resetSeconds * 1000;
     const minutes = resetAt === null ? null : Math.max(1, Math.ceil((resetAt - Date.now()) / 60_000) + 1);
     const backoff = minutes !== null ? `${minutes}m` : usageLimit ? "15m" : "2m";
@@ -213,7 +215,9 @@ export function createLifecycle(ctx: Ctx) {
         ? [`Usage limit resets at ${new Date(resetAt).toISOString()} (about ${minutes} min from now).`]
         : ["The error does not say when the usage limit resets."]),
       ...(cooling ? [`New chief_delegate/chief_review/chief_plan/chief_consult/chief_architect work on ${cooling.providerId}/${cooling.model} is refused until ${new Date(cooling.until).toISOString()}; other models on ${cooling.providerId} stay usable.`] : []),
-      `Do not spawn a replacement: a fresh thread on the same provider and model hits the same error. Retry this same thread with: ${ctx.host.commands.retry(row.thread_id, backoff, usageLimit ? "usage limit reset" : "transient provider error")}`,
+      hasAlternateReviewer
+        ? `Other models in the Reviewer pool are still available: call chief_review again to start a fresh reviewer on another model from the pool, or retry this same thread after the reset with: ${ctx.host.commands.retry(row.thread_id, backoff, "usage limit reset")}`
+        : `Do not spawn a replacement: a fresh thread on the same provider and model hits the same error. Retry this same thread with: ${ctx.host.commands.retry(row.thread_id, backoff, usageLimit ? "usage limit reset" : "transient provider error")}`,
       "If the retry fails the same way again, escalate to the user (wait for the limit or switch provider/model) instead of retrying again.",
       ...(unrecorded ? [unrecorded] : []),
     ].join("\n"));

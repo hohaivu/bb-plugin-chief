@@ -588,4 +588,20 @@ export const MIGRATIONS = [
       UPDATE managed_threads_rev_mark SET rev=rev+1;
       UPDATE managed_threads SET rev=(SELECT rev FROM managed_threads_rev_mark) WHERE rowid=NEW.rowid;
     END`,
+    // Equal-share shuffle-bag pool for pooled roles (currently reviewer). Existing single reviewer picks seed position 0 while keeping chief_models rows intact.
+    `CREATE TABLE IF NOT EXISTS chief_model_pool (
+      host_id TEXT NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('reviewer')),
+      provider_id TEXT NOT NULL,
+      model TEXT NOT NULL,
+      reasoning_level TEXT NOT NULL,
+      picked INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (host_id, role, provider_id, model, reasoning_level)
+    )`,
+    `CREATE INDEX IF NOT EXISTS chief_model_pool_order ON chief_model_pool (host_id, role, position, provider_id, model, reasoning_level)`,
+    `INSERT OR IGNORE INTO chief_model_pool (host_id, role, provider_id, model, reasoning_level, picked, position, updated_at)
+      SELECT host_id, role, provider_id, model, reasoning_level, 0, 0, updated_at
+      FROM chief_models WHERE role='reviewer'`,
 ];

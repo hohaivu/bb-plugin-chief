@@ -42,10 +42,29 @@ export function helperPrompt(input: { targets: string; context: string; slice: b
   ].join("\n");
 }
 
+export interface LensHelperTarget {
+  execution: Partial<ModelSelection>;
+  permissionMode?: string | null;
+}
+
 /** The `## Review helpers` lines appended to a first gate review's prompt. `dir` is the absolute folder holding each offered lens's `review-helper-<id>.md`, rendered literally. */
-export function lensSection(lenses: Lens[], dir: string, execution: Partial<ModelSelection>, cmd: HostCommands, permissionMode?: string | null): string[] {
-  const spawn = (lens: { id: string; name: string }) =>
-    cmd.spawnHelper({ execution, permissionMode, parentNotificationsOff: true, title: `Review helper: ${lens.name}`, promptFile: `${dir}/review-helper-${lens.id}.md` });
+export function lensSection(
+  lenses: Lens[],
+  dir: string,
+  execution: Partial<ModelSelection> | ((lens: Lens, index: number) => LensHelperTarget),
+  cmd: HostCommands,
+  permissionMode?: string | null,
+): string[] {
+  const spawn = (lens: Lens, index: number) => {
+    const target = typeof execution === "function" ? execution(lens, index) : { execution, permissionMode };
+    return cmd.spawnHelper({
+      execution: target.execution,
+      permissionMode: target.permissionMode,
+      parentNotificationsOff: true,
+      title: `Review helper: ${lens.name}`,
+      promptFile: `${dir}/review-helper-${lens.id}.md`,
+    });
+  };
   const id = "<helper id>";
   return fill(HELPER_RULES, {
     waitHelper: cmd.wait(id, 540), showHelper: cmd.show(id, true), stopHelper: cmd.stop(id), outputHelper: cmd.output(id), archiveHelper: cmd.archive(id),

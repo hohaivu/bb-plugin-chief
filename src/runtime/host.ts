@@ -160,13 +160,16 @@ export function registerHost(ctx: Ctx) {
     modelConfiguration: async () => ({
       hosts: await Promise.all((await ctx.host.machines.list()).map(async (host) => {
         const connected = host.status === "connected";
+        const reviewerEntries = ctx.readRoleModelPool(host.id, "reviewer");
         const selections = {
           chief: ctx.readRoleModel(host.id, "chief"),
           planner: ctx.readRoleModel(host.id, "planner"),
           worker: ctx.readRoleModel(host.id, "worker"),
           designer: ctx.readRoleModel(host.id, "designer"),
           "spec-writer": ctx.readRoleModel(host.id, "spec-writer"),
-          reviewer: ctx.readRoleModel(host.id, "reviewer"),
+          reviewer: reviewerEntries[0]
+            ? { providerId: reviewerEntries[0].providerId, model: reviewerEntries[0].model, reasoningLevel: reviewerEntries[0].reasoningLevel }
+            : null,
           advisor: ctx.readRoleModel(host.id, "advisor"),
           architect: ctx.readRoleModel(host.id, "architect"),
           "research-helper": ctx.readRoleModel(host.id, "research-helper"),
@@ -175,28 +178,41 @@ export function registerHost(ctx: Ctx) {
         // would refuse instead of showing a model the next spawn will ignore.
         // One reader for the whole host: roles sharing a provider scan it once.
         const read = ctx.catalogReader(host.id);
-        const [scan, flagged] = await Promise.all([
+        const [scan, flagged, reviewerPool] = await Promise.all([
           connected
             ? ctx.hostFallback(host.id, read)
             : { fallback: null, error: "Machine is disconnected; its model catalog is unavailable." },
-          Promise.all(modelRoleSchema.options.map(async (role) => {
+          Promise.all(modelRoleSchema.options.map(async (role): Promise<ModelRole | null> => {
+            if (role === "reviewer") return null;
             const selection = selections[role];
             if (!connected || !selection) return null;
             return (await ctx.usableSelection(host.id, selection, read)) ? null : role;
           })),
+          Promise.all(reviewerEntries.map(async (entry) => {
+            const selection = { providerId: entry.providerId, model: entry.model, reasoningLevel: entry.reasoningLevel };
+            const unusable = connected ? !(await ctx.usableSelection(host.id, selection, read)) : false;
+            return { ...selection, unusable };
+          })),
         ]);
+        const unusable = flagged.filter((role): role is ModelRole => role !== null);
+        if (reviewerPool.length > 0 && reviewerPool.every((entry) => entry.unusable)) unusable.push("reviewer");
         return {
           hostId: host.id,
           hostName: host.name,
           connected,
           ...scan,
           selections,
-          unusable: flagged.filter((role): role is ModelRole => role !== null),
+          unusable,
+          reviewerPool,
         };
       })),
     }),
     setRoleModel: ({ hostId, role, selection }) => {
       ctx.writeRoleModel(hostId, role, selection);
+      return { ok: true as const };
+    },
+    setReviewerPool: ({ hostId, selections }) => {
+      ctx.writeRoleModelPool(hostId, "reviewer", selections);
       return { ok: true as const };
     },
   });}
