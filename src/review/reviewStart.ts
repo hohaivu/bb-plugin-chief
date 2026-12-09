@@ -111,6 +111,8 @@ export interface ReviewStartDeps<Row extends ReviewRow> {
   chiefPermissionMode?: (chiefThreadId: string) => Promise<PermissionMode | null>;
   /** Draws independent model selections from the reviewer pool for each offered lens helper. */
   drawHelperModels?: (hostId: string | null, projectId: string, count: number) => Promise<Array<Partial<ModelSelection>>>;
+  /** Gives back the pool slots of a reviewer launch that threw after its draw. */
+  refundPoolModels?: (picks: readonly Partial<ModelSelection>[]) => void;
   /** Records the reviewer (and optional helper) model selections in the event ledger inside the spawn transaction. */
   recordReviewModel?: (row: { thread_id: string; project_id: string; role: string }, detail: string) => void;
   /** Read-only; the production adapter never rejects (it returns null on every CLI failure). */
@@ -343,6 +345,8 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
     }
     const hostId = await host.projectHost(worker.project_id);
     const prepared = await managedSpawn.prepare(worker.project_id, { role: "reviewer", hostId });
+    let helperExecutions: Array<Partial<ModelSelection>> = [];
+    try {
       const title = `Review · ${worker.title}`;
       const waves = plan.planWavesFor(worker.plan_thread_id);
       // A plan review sees every wave; a single worker's reviewer sees only its chain's waves.
@@ -471,10 +475,10 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         });
         return compact.length <= 300 ? compact : JSON.stringify({ reviewer });
       };
-      const helperExecutions = written.length === 0
+      helperExecutions = written.length === 0
         ? []
         : deps.drawHelperModels
-          ? await deps.drawHelperModels(hostId, worker.project_id, written.length).catch(() => written.map(() => prepared.execution))
+          ? await deps.drawHelperModels(hostId, worker.project_id, written.length)
           : written.map(() => prepared.execution);
       const chiefMode = worker.chief_thread_id && deps.chiefPermissionMode
         ? await deps.chiefPermissionMode(worker.chief_thread_id)
@@ -518,7 +522,11 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
           reviewModelDetail(prepared.execution, written, helperExecutions),
         );
       });
-    return { id: thread.id, title, execution: prepared.execution };
+      return { id: thread.id, title, execution: prepared.execution };
+    } catch (error) {
+      deps.refundPoolModels?.([prepared.execution, ...helperExecutions]);
+      throw error;
+    }
   }
 
   /** The chief_review counterpart to startReview for a pull request or branch no
@@ -540,26 +548,31 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       if (duplicate) return { threadId: duplicate.thread_id, title: duplicate.title, created: false, reply: startedReply(false, duplicate.title, duplicate.thread_id) };
       const hostId = await host.projectHost(projectId);
       const prepared = await managedSpawn.prepare(projectId, { role: "reviewer", hostId });
-      const title = `Review · ${branch}`;
-      const prompt = branchReviewBrief({ branch, pullRequestRef, focus, acceptedGaps, chiefThreadId, commands: host.commands });
-      const permissionMode = await deps.permissionModeFor?.(chiefThreadId, hostId, projectId, prepared.execution.providerId) ?? null;
-      const thread = await managedSpawn.launch(prepared, {
-        projectId,
-        environment: {
-          type: "host",
-          hostId,
-          workspace: { type: "managed-worktree", baseBranch: { kind: "named" as const, name: branch } },
-        },
-        title, prompt,
-        extra: permissionMode ? { permissionMode } : {},
-      }, { role: "reviewer", chiefThreadId, branch, prUrl: pullRequestRef }, (threadId) => {
-        deps.recordReviewModel?.(
-          { thread_id: threadId, project_id: projectId, role: "reviewer" },
-          JSON.stringify({ reviewer: formatModelSelection(prepared.execution) }),
-        );
-      });
-      const modelNote = prepared.execution.providerId && prepared.execution.model ? ` Model: ${formatModelSelection(prepared.execution)}.` : "";
-      return { threadId: thread.id, title, created: true, reply: `${startedReply(true, title, thread.id)}${modelNote}` };
+      try {
+        const title = `Review · ${branch}`;
+        const prompt = branchReviewBrief({ branch, pullRequestRef, focus, acceptedGaps, chiefThreadId, commands: host.commands });
+        const permissionMode = await deps.permissionModeFor?.(chiefThreadId, hostId, projectId, prepared.execution.providerId) ?? null;
+        const thread = await managedSpawn.launch(prepared, {
+          projectId,
+          environment: {
+            type: "host",
+            hostId,
+            workspace: { type: "managed-worktree", baseBranch: { kind: "named" as const, name: branch } },
+          },
+          title, prompt,
+          extra: permissionMode ? { permissionMode } : {},
+        }, { role: "reviewer", chiefThreadId, branch, prUrl: pullRequestRef }, (threadId) => {
+          deps.recordReviewModel?.(
+            { thread_id: threadId, project_id: projectId, role: "reviewer" },
+            JSON.stringify({ reviewer: formatModelSelection(prepared.execution) }),
+          );
+        });
+        const modelNote = prepared.execution.providerId && prepared.execution.model ? ` Model: ${formatModelSelection(prepared.execution)}.` : "";
+        return { threadId: thread.id, title, created: true, reply: `${startedReply(true, title, thread.id)}${modelNote}` };
+      } catch (error) {
+        deps.refundPoolModels?.([prepared.execution]);
+        throw error;
+      }
     });
   }
 

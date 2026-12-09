@@ -32,7 +32,7 @@ interface Prepared {
 }
 
 export interface ManagedSpawn<Input extends InsertBase> {
-  /** Steps 1-3: the role's model pick (cooldown-checked), the Chief section, the rules warm-up. */
+  /** Steps 1-3: the Chief section, the rules warm-up, then the role's model pick (cooldown-checked). */
   prepare(projectId: string, pick: { role: ModelRole; hostId: string | null }): Promise<Prepared>;
   /**
    * Steps 5-7. Chief owns every managed thread, so the row's chiefThreadId is also the spawn's parent and lifecycle
@@ -66,11 +66,12 @@ export function createManagedSpawn<Input extends InsertBase>(deps: {
   const { host, db, spawnExecution, ensureSection, readRules, lifecycleOwner, insertThread, persistBrief, syncBranch } = deps;
 
   async function prepare(projectId: string, pick: { role: ModelRole; hostId: string | null }) {
-    const execution = await spawnExecution(pick.role, pick.hostId, projectId);
     const sectionId = await ensureSection();
     // Only to warm rulesCache: bb.agents.configure reads it synchronously and puts
     // the rules into every managed turn, so the spawn prompt does not repeat them.
     await readRules(projectId);
+    // Last, so a failure above takes no pool slot.
+    const execution = await spawnExecution(pick.role, pick.hostId, projectId);
     return { execution, sectionId };
   }
 

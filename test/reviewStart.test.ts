@@ -411,6 +411,41 @@ describe("lens helpers: a first gate review offers one helper per written lens f
     for (const line of lines) containsAll(line, NOTIFICATIONS_OFF, SPAWN_PREFIX);
   });
 
+  test("a rejected helper draw fails the launch with its error and refunds the reviewer pick; no fallback, no reviewer row", async () => {
+    const refundPoolModels = vi.fn();
+    const w = world({ heads: heads1, drawHelperModels: async () => { throw new Error("pool cooling"); }, refundPoolModels });
+    pinnedOne(w);
+    await expect(w.review.startReview(w.chief, "W1")).rejects.toThrow(/could not start its reviewer: Error: pool cooling\. Call chief_review again/);
+    const prepared = await w.managedSpawn.prepare.mock.results[0]!.value;
+    expect(refundPoolModels).toHaveBeenCalledTimes(1);
+    expect(refundPoolModels.mock.calls[0]![0]).toEqual([prepared.execution]);
+    expect(refundPoolModels.mock.calls[0]![0][0]).toBe(prepared.execution);
+    expect(w.managedSpawn.launch).not.toHaveBeenCalled();
+    expect(w.db.prepare(`SELECT 1 FROM managed_threads WHERE role='reviewer'`).get()).toBeUndefined();
+  });
+
+  test("a failed launch refunds the reviewer pick and every helper pick; a successful one refunds nothing", async () => {
+    const refundPoolModels = vi.fn();
+    const helpers = LENS_IDS.map((id) => ({ providerId: "codex", model: id }));
+    const w = world({ heads: heads1, drawHelperModels: async () => helpers, refundPoolModels });
+    pinnedOne(w);
+    w.managedSpawn.launch.mockRejectedValueOnce(new Error("spawn down"));
+    await expect(w.review.startReview(w.chief, "W1")).rejects.toThrow(/could not start its reviewer: Error: spawn down/);
+    const prepared = await w.managedSpawn.prepare.mock.results[0]!.value;
+    expect(refundPoolModels.mock.calls).toEqual([[[prepared.execution, ...helpers]]]);
+    await w.review.startReview(w.chief, "W1");
+    expect(refundPoolModels).toHaveBeenCalledTimes(1);
+  });
+
+  test("a failed branch review launch refunds its reviewer pick", async () => {
+    const refundPoolModels = vi.fn();
+    const w = world({ refundPoolModels });
+    w.managedSpawn.launch.mockRejectedValueOnce(new Error("spawn down"));
+    await expect(w.review.startBranchReview(w.chief, { branch: "feature/z" })).rejects.toThrow("spawn down");
+    const prepared = await w.managedSpawn.prepare.mock.results[0]!.value;
+    expect(refundPoolModels.mock.calls).toEqual([[[prepared.execution]]]);
+  });
+
   // The helper context is the slice and guideline sections of review-context.md; the targets are read back from the file and checked for their parts.
   const helperContextOf = (context: string) => context.split("\n\n").filter((section) => /^## (Impact slice|Guideline files)\n/.test(section)).join("\n\n");
   const targetsOf = (file: string) => file.slice(file.indexOf("## Targets\n") + 11, file.indexOf("\n\n## Lens: "));

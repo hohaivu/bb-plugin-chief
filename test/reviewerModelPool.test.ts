@@ -303,6 +303,49 @@ describe("reviewer model pool integration", () => {
     expect(inspected).toContain("Helper models:");
   });
 
+  async function failedGateReview(selections: unknown[]) {
+    const state = await setup({ projectPath: "/oracle/checkout" });
+    stubPr();
+    await state.harness.behavior.callRpc("setReviewerPool", { hostId: "host_1", selections });
+    const chief = (await start(state)).threadId;
+    await tool(state, "chief_delegate", { title: "Fix totals", mission: "Do it.", unplannedReason: "Bounded fixture", branch: "feature/x", prUrl: PR }, chief);
+    const worker = (state.db.prepare(`SELECT thread_id FROM managed_threads WHERE role='worker'`).get() as any).thread_id as string;
+    await readyIdle(state, worker);
+    const before = state.spawned.length;
+    state.failNextSpawn();
+    await expect(tool(state, "chief_review", { workerThreadId: worker }, chief)).rejects.toThrow(/could not start its reviewer/);
+    expect(state.spawned.length).toBe(before);
+    expect(state.db.prepare(`SELECT 1 FROM managed_threads WHERE role='reviewer'`).get()).toBeUndefined();
+    expect(state.db.prepare(`SELECT 1 FROM chief_events WHERE kind='review_model'`).get()).toBeUndefined();
+    return state.db.prepare(`SELECT model, picked FROM chief_model_pool ORDER BY position`).all();
+  }
+
+  test("a failed gate reviewer launch refunds the reviewer pick and all four helper picks", async () => {
+    // Weights 3+3 hold all 5 draws in one round, so the refund restores the exact start.
+    expect(await failedGateReview([{ ...MODEL_A, weight: 3 }, { ...MODEL_B, weight: 3 }])).toEqual([
+      { model: MODEL_A.model, picked: 0 }, { model: MODEL_B.model, picked: 0 },
+    ]);
+  });
+
+  test("a refund after a round reset leaves the drawn rows below zero as credit for the new round", async () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    // 5 draws over weights 1+1 reset twice: picks A, B, (reset) A, B, (reset) A end at A=1, B=0; refunds take 3 from A, 2 from B.
+    const rows = await failedGateReview([MODEL_A, MODEL_B]);
+    random.mockRestore();
+    expect(rows).toEqual([{ model: MODEL_A.model, picked: -2 }, { model: MODEL_B.model, picked: -2 }]);
+  });
+
+  test("a failed branch review refund leaves the counts of an earlier successful draw untouched", async () => {
+    const state = await setup({ projectPath: "/oracle/checkout" });
+    await state.harness.behavior.callRpc("setReviewerPool", { hostId: "host_1", selections: [{ ...MODEL_A, weight: 3 }, { ...MODEL_B, weight: 3 }] });
+    const chief = (await start(state)).threadId;
+    await tool(state, "chief_review", { branch: "feature/ok" }, chief);
+    const after = state.db.prepare(`SELECT model, picked FROM chief_model_pool ORDER BY position`).all();
+    state.failNextSpawn();
+    await expect(tool(state, "chief_review", { branch: "feature/fail" }, chief)).rejects.toThrow();
+    expect(state.db.prepare(`SELECT model, picked FROM chief_model_pool ORDER BY position`).all()).toEqual(after);
+  });
+
   test("quota failover skips cooling models, throws earliest reset when all cool, and resumes without a catch-up storm", async () => {
     const state = await setup({ projectPath: "/oracle/checkout" });
     forgeAnswers(state);

@@ -120,6 +120,7 @@ export interface Ctx {
   owningChief: ReturnType<typeof createSettingsRuntime>["owningChief"];
   permissionModeFor: ReturnType<typeof createSettingsRuntime>["permissionModeFor"];
   pickPoolModels: ReturnType<typeof createSettingsRuntime>["pickPoolModels"];
+  refundPoolModels: ReturnType<typeof createSettingsRuntime>["refundPoolModels"];
   projectHost: ReturnType<typeof createSettingsRuntime>["projectHost"];
   projectHostId: ReturnType<typeof createSettingsRuntime>["projectHostId"];
   projectName: ReturnType<typeof createSettingsRuntime>["projectName"];

@@ -276,6 +276,8 @@ export function createSettingsRuntime(ctx: Ctx) {
     }
   }
 
+  const poolDraws = new WeakMap<object, { hostId: string; role: PooledRole; stored: ModelSelection }>();
+
   /** Draws `count` models by weight (via shuffle-bag) from `role`'s pool on `hostId`, skipping unservable and cooling entries. */
   async function pickPoolModels(
     role: PooledRole,
@@ -351,7 +353,10 @@ export function createSettingsRuntime(ctx: Ctx) {
         const { stored, resolved } = draw.chosen.entry;
         markStmt.run(hostId, role, stored.providerId, stored.model, stored.reasoningLevel);
         pickedMap.set(draw.chosen.key, (pickedMap.get(draw.chosen.key) ?? 0) + 1);
-        picks.push(resolved);
+        // A fresh object per draw: one entry drawn twice must refund twice.
+        const pick = { ...resolved };
+        poolDraws.set(pick, { hostId, role, stored });
+        picks.push(pick);
       }
       return picks;
     })();
@@ -360,6 +365,24 @@ export function createSettingsRuntime(ctx: Ctx) {
       `Picked ${role} model(s) [${drawn.map(formatModelSelection).join(", ")}] from pool (${eligible.length}/${entries.length} eligible, ${cooling.length} cooling).`,
     );
     return drawn;
+  }
+
+  /** Gives back the pool slot of each pick from a launch that failed. A pick not drawn from a pool, or already refunded, is skipped. */
+  function refundPoolModels(picks: readonly Partial<ModelSelection>[]): void {
+    const draws = picks.flatMap((pick) => {
+      const draw = poolDraws.get(pick);
+      poolDraws.delete(pick);
+      return draw ? [draw] : [];
+    });
+    if (draws.length === 0) return;
+    // After a round reset, picked may go to -1: the row carries one extra pick into the new round.
+    const stmt = db.prepare(
+      `UPDATE chief_model_pool SET picked=picked-1 WHERE host_id=? AND role=? AND provider_id=? AND model=? AND reasoning_level=?`,
+    );
+    db.transaction(() => {
+      for (const { hostId, role, stored } of draws) stmt.run(hostId, role, stored.providerId, stored.model, stored.reasoningLevel);
+    })();
+    bb.log.info(`Refunded pool model(s) [${draws.map((draw) => `${draw.role} ${formatModelSelection(draw.stored)}`).join(", ")}] after a failed launch.`);
   }
 
   /** Whether `role`'s pool on `hostId` has at least one non-cooling entry other than `exclude`. */
@@ -452,6 +475,6 @@ export function createSettingsRuntime(ctx: Ctx) {
     return { chief, projectId };
   }
 
-  return { catalogReader, chiefForProject, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hasAlternatePoolModel, hostFallback, lifecycleOwner, owningChief, permissionModeFor, pickPoolModels, projectHost, projectHostId, projectName, projectPath, readRoleModel, readRoleModelPool, readRules, spawnExecution, storedSectionId, usableSelection, writeRoleModel, writeRoleModelPool };
+  return { catalogReader, chiefForProject, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hasAlternatePoolModel, hostFallback, lifecycleOwner, owningChief, permissionModeFor, pickPoolModels, projectHost, refundPoolModels, projectHostId, projectName, projectPath, readRoleModel, readRoleModelPool, readRules, spawnExecution, storedSectionId, usableSelection, writeRoleModel, writeRoleModelPool };
 }
 
