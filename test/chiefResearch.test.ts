@@ -265,8 +265,9 @@ describe("chief_research", () => {
       execFileMock.mockImplementation(async (file: string, args: string[]) => {
         if (file !== "git") throw new Error(`unexpected CLI ${file}`);
         gitCalls.push(args);
+        if (args[0] === "symbolic-ref") throw Object.assign(new Error("not symbolic"), { code: 1 });
         if (args[0] === "rev-parse" && args[1] === "--verify") {
-          if (sha === null) throw Object.assign(new Error("missing ref"), { code: 1 });
+          if (sha === null || !args[3]?.startsWith("refs/remotes/origin/")) throw Object.assign(new Error("missing ref"), { code: 1 });
           return { stdout: `${sha}\n`, stderr: "" };
         }
         return { stdout: "", stderr: "" };
@@ -295,7 +296,8 @@ describe("chief_research", () => {
       const spawn = researcherSpawn(state);
       expect(spawn.environment).toEqual({ type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "chief-research/main" } } });
       expect(researcherRows(state)[0]!.branch).toBe("main");
-      expect(gitCalls.some((args) => args[0] === "symbolic-ref")).toBe(false);
+      expect(gitCalls.some((args) => args[0] === "update-ref" && args[2] === "refs/heads/main")).toBe(false);
+      expect(gitCalls.some((args) => args[0] === "update-ref" && args[2] === "refs/heads/chief-research/main")).toBe(true);
     });
 
     test("with a branch it cuts a fresh managed worktree from chief-research/<branch>, records the branch, reports origin/<branch> at <sha12> and puts the branch in no prompt", async () => {
@@ -343,6 +345,14 @@ describe("chief_research", () => {
       expect(researcherRows(state)[0]!.branch).toBe(BRANCH);
       expect(state.harness.logEntries.some((entry) => entry.level === "warn" && entry.message.includes(BRANCH))).toBe(true);
       expect(gitCalls).toEqual([]);
+    });
+
+    test.each(["feature/*", "--upload-pack=x", "a..b", "feat\nbar"])("rejects invalid explicit branch %j before any git, research prep, or spawn", async (badBranch) => {
+      const { state, chief, gitCalls } = await envSetup();
+      await expect(call(state, chief, ask({ branch: badBranch }))).rejects.toThrow();
+      expect(researcherSpawn(state)).toBeUndefined();
+      expect(gitCalls).toEqual([]);
+      expect(state.harness.logEntries.some((entry) => entry.level === "warn" && entry.message.includes("Task branch"))).toBe(false);
     });
   });
 

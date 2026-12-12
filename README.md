@@ -103,7 +103,7 @@ the schedule. Chief never opens or reads a plan file, and delegates wave 1 right
 for user sign-off. It escalates to you only for a genuine product or scope open question the planner
 named. Nothing is implemented until it delegates.
 
-A planner shares Chief's checkout only when the project default is the project checkout (Chief's environment path equals the project source path). Then Chief fast-forwards it first, like a Researcher's. A planner in its own worktree is left alone, and when that cannot be told (a lookup failed) Chief starts it with a `could not tell whether the planner shares it` warning. Every planner report alert carries the `Read at <sha>` line.
+A planner shares Chief's checkout only when the project default is the project checkout (Chief's environment path equals the project source path). Then Chief fast-forwards it first. A planner in its own worktree is left alone, and when that cannot be told (a lookup failed) Chief starts it with a `could not tell whether the planner shares it` warning. Every planner report alert carries the `Read at <sha>` line.
 
 **Plan review.** A plan delegates at once; the plugin never requires a review. When Chief chooses,
 `chief_consult (planThreadId: …)` starts one read-only advisor review of the plan, and
@@ -173,18 +173,13 @@ result is marked partial.
 Planners, reviewers, workers and advisors never get `chief_research`; the server refuses a call
 from any of them. Chief always has the tool.
 
-The Researcher reuses Chief's own environment and permission mode, so it reads Chief's checkout.
-If that checkout cannot be shared, the call fails with a clear error; it never falls back to a fresh
-worktree. With `branch`, it runs in a fresh worktree on that branch instead. Helpers share the
-Researcher's environment. They are read-only only because the prompt tells them to be, and the
-limit of 6 is in the prompt only. A Researcher is supervised like every other managed thread, by
-the stall alert and `chief_stop` / `chief_continue`.
+Every Researcher starts in a new BB managed worktree (inheriting Chief's permission mode when the provider declares it), never reusing or fast-forwarding Chief's checkout. By default it reads the latest `origin/<default branch>` from Chief's environment; with `branch`, it reads `origin/<branch>` instead. Helpers share the Researcher's environment, so they read the same fresh worktree. They are read-only only because the prompt tells them to be, and the limit of 6 is in the prompt only. A Researcher is supervised like every other managed thread, by the stall alert and `chief_stop` / `chief_continue`.
 
 The Researcher's model is the **Researcher** row in Settings → Chief models by machine, picked like
 the Worker row. A Researcher without a pick, or whose pick the machine can no longer serve, runs on
 BB's default model for the project. The **Research helper** row sets a separate (for example cheaper) model for the helper threads of Researchers and planners. With no Research helper pick, the helpers run on exactly what their parent runs on, BB's default included.
 
-Before the Researcher starts, Chief fast-forwards its checkout to `origin/<default branch>` (`git fetch` + `git merge --ff-only`). It skips this, appending one `Did not fast-forward…` line to the tool result and still starting the Researcher, when a Researcher or planner of this Chief is running, tracked files have uncommitted changes, the branch has local commits, git or a lookup fails or times out, or the checkout is on another host. Every Researcher report alert says `Read at <sha>` (the commit it read) and, when the default branch has moved since, that the answer may be stale.
+Before the Researcher starts, the server fetches `origin/<base>` and points a Chief-owned `chief-research/<base>` ref at it without touching Chief's checkout or local `<base>`. If the fetch fails, the Researcher still starts from the last known `origin/<base>` with one warning line naming the failure and commit. On any other preparation failure (a remote worktree host, missing checkout path or `origin/<base>`, colliding unmanaged ref, unknown default branch, or timeout), it starts on BB's usual base (`branch` with task-branch sync when named, else BB's default base) with one warning line. Running Researchers in their own worktrees never block `chief_sync` or a sharing planner's fast-forward (only an active legacy Researcher still sharing Chief's environment after a reload does). Every Researcher report alert says `Read at <sha>` (the commit it read) and compares against the selected branch (else the default branch) on `origin`.
 
 **Upgrade note (Architect removed).** The Architect is gone: the upgrade renames every architect
 row and model pick back to researcher, the Architect tool is no longer registered, and `chief_plan`

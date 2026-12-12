@@ -72,7 +72,7 @@ export function createDelegation(ctx: Ctx) {
       title: params.title, chiefThreadId: chief.thread_id, mission: params.mission, context: params.context,
       revision, branch, ...(epicRules !== undefined ? { epic: { rules: epicRules, maxResultLength: MAX_RESULT_LENGTH } } : {}), commands: ctx.host.commands, helperExecution, helperPermissionMode,
     });
-    const warning = branch ? null : await ctx.freshenChiefCheckout(chief, "planner");
+    const warning = branch ? null : await ctx.freshenChiefCheckout(chief);
     const thread = await ctx.managedSpawn.launch(prepared,
       { projectId, environment: await readerEnvironment(projectId, branch), title, prompt, extra: permissionMode ? { permissionMode } : {} },
       { role: "planner", chiefThreadId: chief.thread_id, replacesThreadId: params.revises ?? null, researchThreadId: revised?.research_thread_id ?? null, researchReportSeq, planMode: params.mode ?? null, ...(branch ? { branch } : {}) },
