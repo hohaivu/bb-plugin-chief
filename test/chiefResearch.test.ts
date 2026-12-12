@@ -54,7 +54,7 @@ describe("chief_research", () => {
     expect(spawn.prompt).toContain("Who calls this?");
     expect(spawn.prompt).toContain(chief);
     expect(row.brief).toBe(spawn.prompt);
-    expect(spawn.environment).toEqual({ type: "reuse", environmentId: state.live.get(chief)!.environmentId });
+    expect(spawn.environment).toEqual({ type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "default" } } });
     expect(callRows(state)).toEqual([{ caller_thread_id: chief, role: "chief", mode: null, run_id: null, outcome: "spawned" }]);
   });
 
@@ -259,33 +259,100 @@ describe("chief_research", () => {
 
   describe("environment", () => {
     const BRANCH = "feature/pr-head";
+    const SHA = "0123456789abcdef0123456789abcdef01234567";
 
-    test("with a branch it launches in a fresh managed worktree on it, records the branch, says so in the reply and puts the branch in no prompt", async () => {
-      const state = await setup();
+    function stubOriginGit(gitCalls: string[][], sha: string | null = SHA) {
+      execFileMock.mockImplementation(async (file: string, args: string[]) => {
+        if (file !== "git") throw new Error(`unexpected CLI ${file}`);
+        gitCalls.push(args);
+        if (args[0] === "symbolic-ref") throw Object.assign(new Error("not symbolic"), { code: 1 });
+        if (args[0] === "rev-parse" && args[1] === "--verify") {
+          if (sha === null || !args[3]?.startsWith("refs/remotes/origin/")) throw Object.assign(new Error("missing ref"), { code: 1 });
+          return { stdout: `${sha}\n`, stderr: "" };
+        }
+        return { stdout: "", stderr: "" };
+      });
+    }
+
+    async function envSetup(opts: { projectPath?: string; defaultBranch?: string; sha?: string | null } = { projectPath: "/repo/proj", defaultBranch: "main" }) {
+      const state = await setup(opts.projectPath ? { projectPath: opts.projectPath } : {});
+      if (opts.defaultBranch) {
+        state.harness.sdk.stub("environments.get", async ({ environmentId }: { environmentId: string }) => ({
+          id: environmentId, hostId: "host_1", path: `/repo/builder/${environmentId}`, defaultBranch: opts.defaultBranch,
+          workspaceProvisionType: environmentId.startsWith("env_worker") ? "managed-worktree" : null,
+        }));
+      }
+      const gitCalls: string[][] = [];
+      stubOriginGit(gitCalls, opts.sha);
       const chief = await roleThread(state, "chief");
-      const reply = await call(state, chief, ask({ branch: BRANCH })) as string;
-      expect(reply).toContain(BRANCH);
+      return { state, chief, gitCalls };
+    }
+
+    test("without a branch it cuts a fresh managed worktree from chief-research/<default>, records the default branch and reports origin/<default> at <sha12>", async () => {
+      const { state, chief, gitCalls } = await envSetup();
+      const reply = await call(state, chief, ask()) as string;
+      expect(reply.split("\n")).toHaveLength(1);
+      expect(reply).toContain(`origin/main at ${SHA.slice(0, 12)}`);
       const spawn = researcherSpawn(state);
-      expect(spawn.environment).toEqual({ type: "host", hostId: expect.any(String), workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: BRANCH } } });
+      expect(spawn.environment).toEqual({ type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "chief-research/main" } } });
+      expect(researcherRows(state)[0]!.branch).toBe("main");
+      expect(gitCalls.some((args) => args[0] === "update-ref" && args[2] === "refs/heads/main")).toBe(false);
+      expect(gitCalls.some((args) => args[0] === "update-ref" && args[2] === "refs/heads/chief-research/main")).toBe(true);
+    });
+
+    test("with a branch it cuts a fresh managed worktree from chief-research/<branch>, records the branch, reports origin/<branch> at <sha12> and puts the branch in no prompt", async () => {
+      const { state, chief } = await envSetup();
+      const reply = await call(state, chief, ask({ branch: BRANCH })) as string;
+      expect(reply.split("\n")).toHaveLength(1);
+      expect(reply).toContain(`origin/${BRANCH} at ${SHA.slice(0, 12)}`);
+      const spawn = researcherSpawn(state);
+      expect(spawn.environment).toEqual({ type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: `chief-research/${BRANCH}` } } });
+      expect(spawn.prompt).not.toContain(BRANCH);
       expect(researcherRows(state)[0]!.branch).toBe(BRANCH);
     });
 
-    test("without a branch it reuses Chief's environment and records no branch", async () => {
-      const state = await setup();
-      const chief = await roleThread(state, "chief");
-      await call(state, chief, ask());
-      expect(researcherSpawn(state).environment).toEqual({ type: "reuse", environmentId: state.live.get(chief)!.environmentId });
+    test("a Chief with no environment still starts in a default-base managed worktree with one warning and no git", async () => {
+      const { state, chief, gitCalls } = await envSetup();
+      state.live.set(chief, { ...state.live.get(chief)!, environmentId: undefined } as any);
+      const reply = await call(state, chief, ask()) as string;
+      const lines = reply.split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toMatch(/Default branch unknown/);
+      expect(researcherSpawn(state).environment).toEqual({ type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "default" } } });
       expect(researcherRows(state)[0]!.branch).toBeNull();
+      expect(gitCalls).toEqual([]);
     });
 
-    test("a branch needs no reusable Chief environment, which a call without a branch does", async () => {
-      const state = await setup();
-      const chief = await roleThread(state, "chief");
-      state.live.set(chief, { ...state.live.get(chief)!, environmentId: undefined } as any);
-      await expect(call(state, chief, ask())).rejects.toThrow(/Chief's checkout cannot be shared with a Researcher thread/);
+    test("a warning-only researchBase result without a branch falls back to default-base worktree, keeps the default branch on the row and warns", async () => {
+      const { state, chief, gitCalls } = await envSetup({ defaultBranch: "main" });
+      const reply = await call(state, chief, ask()) as string;
+      const lines = reply.split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toMatch(/no source host recorded/);
+      expect(researcherSpawn(state).environment).toEqual({ type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "default" } } });
+      expect(researcherRows(state)[0]!.branch).toBe("main");
+      expect(gitCalls).toEqual([]);
+    });
+
+    test("a warning-only researchBase result with a branch falls back to the named branch with task branch sync, keeps the branch on the row and warns", async () => {
+      const { state, chief, gitCalls } = await envSetup({ defaultBranch: "main" });
+      const reply = await call(state, chief, ask({ branch: BRANCH })) as string;
+      const lines = reply.split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toContain(BRANCH);
+      expect(lines[1]).toMatch(/no source host recorded/);
+      expect(researcherSpawn(state).environment).toEqual({ type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: BRANCH } } });
+      expect(researcherRows(state)[0]!.branch).toBe(BRANCH);
+      expect(state.harness.logEntries.some((entry) => entry.level === "warn" && entry.message.includes(BRANCH))).toBe(true);
+      expect(gitCalls).toEqual([]);
+    });
+
+    test.each(["feature/*", "--upload-pack=x", "a..b", "feat\nbar"])("rejects invalid explicit branch %j before any git, research prep, or spawn", async (badBranch) => {
+      const { state, chief, gitCalls } = await envSetup();
+      await expect(call(state, chief, ask({ branch: badBranch }))).rejects.toThrow();
       expect(researcherSpawn(state)).toBeUndefined();
-      await expect(call(state, chief, ask({ branch: BRANCH }))).resolves.toContain("Started Researcher thread");
-      expect(researcherSpawn(state).environment.workspace.baseBranch).toEqual({ kind: "named", name: BRANCH });
+      expect(gitCalls).toEqual([]);
+      expect(state.harness.logEntries.some((entry) => entry.level === "warn" && entry.message.includes("Task branch"))).toBe(false);
     });
   });
 

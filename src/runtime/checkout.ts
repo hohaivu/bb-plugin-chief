@@ -1,4 +1,4 @@
-import { commitStamp, fastForward, pointBranchAtOrigin, stampLine } from "../forge/checkoutSync";
+import { commitStamp, fastForward, pointBranchAtOrigin, pointResearchBase, stampLine } from "../forge/checkoutSync";
 import { type ManagedRow, terminal } from "../types";
 import { clip } from "../core/text";
 import { bounded } from "./exec";
@@ -36,7 +36,7 @@ export function createCheckout(ctx: Ctx) {
     };
   }
 
-  type ServerCheckout = { path: string; branch: string } | { path: string | null; skipped: string };
+  type ServerCheckout = { path: string; branch: string; environmentId: string } | { path: string | null; skipped: string };
 
   /** The checkout of `threadId`'s environment, when it is on the plugin server's primary host and has a default branch. Never throws. */
   async function serverCheckout(threadId: string, read: ReturnType<typeof stageRead>): Promise<ServerCheckout> {
@@ -49,16 +49,16 @@ export function createCheckout(ctx: Ctx) {
       path = environment.path;
       if (!environment.defaultBranch) return { path, skipped: "default branch unknown" };
       if (environment.hostId !== (await read(() => ctx.host.machines.primaryId()))) return { path, skipped: "the checkout is on a remote host, not the plugin server" };
-      return { path, branch: environment.defaultBranch };
+      return { path, branch: environment.defaultBranch, environmentId };
     } catch (error) {
       const message = String((error as Error)?.message ?? error);
       return { path, skipped: message === "timed out" || message === "deadline passed" ? "timed out" : clip(message, 200) };
     }
   }
 
-  /** Fast-forwards Chief's checkout before a researcher, or a planner that shares it, starts, or when Chief asks (chief_sync). Returns the old and new commit, a warning line when it did not, or null when a planner has a separate checkout. Never throws.
+  /** Fast-forwards Chief's checkout before a planner that shares it starts, or when Chief asks (chief_sync). Returns the old and new commit, a warning line when it did not, or null when a planner has a separate checkout. Never throws.
    * Nothing that reaches git is raced: every git call is awaited to exit, so when this returns no git it started is running or can start. */
-  async function syncChiefCheckout(chief: ManagedRow, reader: "researcher" | "planner" | "chief"): Promise<{ from: string; to: string } | { warning: string } | null> {
+  async function syncChiefCheckout(chief: ManagedRow, reader: "planner" | "chief"): Promise<{ from: string; to: string } | { warning: string } | null> {
     const warn = (reason: string, branch?: string) => ({ warning: `Did not fast-forward your checkout to origin/${branch ?? "the default branch"}: ${reason}. ${reader === "chief" ? "You read" : `The ${reader} reads`} it as it is.` });
     try {
       const deadline = Date.now() + FRESHEN_MS;
@@ -74,10 +74,13 @@ export function createCheckout(ctx: Ctx) {
       if ("skipped" in co) return warn(co.skipped);
       const candidates = store.all().filter((row) => row.chief_thread_id === chief.thread_id && !terminal(row.state)
         // A row with a recorded branch runs in its own managed worktree, never in Chief's checkout.
-        && ((row.role === "researcher" && !row.branch) || (row.role === "planner" && !row.branch && sharing !== "no")));
-      // A live read that fails or times out counts as running.
+        // A null-branch planner shares Chief's checkout unless `sharing === "no"`; an active legacy null-branch Researcher may also share Chief's environment.
+        && !row.branch
+        && ((row.role === "planner" && sharing !== "no") || row.role === "researcher"));
+      // A live read that fails or times out counts as running; a Researcher in its own environment is exempt.
       const running = (await Promise.all(candidates.map(async (row) => {
         const live = await read(() => ctx.host.threads.get(row.thread_id)).catch(() => null);
+        if (row.role === "researcher" && live && live.environmentId !== co.environmentId) return null;
         return !live || BUSY_STATUSES.has(live.status) ? row : null;
       }))).find((row) => row);
       if (running) return warn(`${running.role} ${running.thread_id} is still running in it`, co.branch);
@@ -88,9 +91,9 @@ export function createCheckout(ctx: Ctx) {
     }
   }
 
-  /** The researcher and planner callers want only the warning line. */
-  async function freshenChiefCheckout(chief: ManagedRow, reader: "researcher" | "planner"): Promise<string | null> {
-    const result = await syncChiefCheckout(chief, reader);
+  /** Planner callers want only the warning line. */
+  async function freshenChiefCheckout(chief: ManagedRow): Promise<string | null> {
+    const result = await syncChiefCheckout(chief, "planner");
     return result && "warning" in result ? result.warning : null;
   }
 
@@ -110,18 +113,42 @@ export function createCheckout(ctx: Ctx) {
     }
   }
 
+  const WARNING_LIMIT = 400;
+  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  const boundWarning = (text: string) => clip(oneLine(text), WARNING_LIMIT);
+  const cleanReason = (reason: string, limit = 200) => clip(oneLine(reason) || "unknown error", limit);
+
+  /** The project checkout path when its default source (or, when `targetHostId` is named, the source on `targetHostId`) sits on the server's primary host. Never throws. */
+  async function primaryProjectPath(projectId: string, read: ReturnType<typeof stageRead>, targetHostId?: string): Promise<{ path: string } | { skipped: string }> {
+    try {
+      const project = await read(() => ctx.host.projects.get(projectId));
+      const defaultSource = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
+      if (!defaultSource?.hostId) return { skipped: "no source host recorded" };
+      const primaryId = await read(() => ctx.host.machines.primaryId());
+      if (targetHostId && targetHostId !== primaryId) return { skipped: "the worktree host is on a remote host, not the plugin server" };
+      const source = targetHostId
+        ? (project.sources?.find((candidate) => candidate.hostId === targetHostId && candidate.isDefault) ?? project.sources?.find((candidate) => candidate.hostId === targetHostId))
+        : defaultSource;
+      if (!source?.hostId) {
+        return { skipped: defaultSource.hostId !== primaryId ? "the project checkout is on a remote host, not the plugin server" : `no project source recorded on worktree host ${targetHostId}` };
+      }
+      if (source.hostId !== primaryId) return { skipped: "the project checkout is on a remote host, not the plugin server" };
+      if (!source.path) return { skipped: "no checkout path" };
+      return { path: source.path };
+    } catch (error) {
+      const message = String((error as Error)?.message ?? error);
+      return { skipped: message === "timed out" || message === "deadline passed" ? "timed out" : message };
+    }
+  }
+
   /** Moves the project checkout's local `<branch>` to origin's tip before BB cuts a worktree from it. Never throws.
    * One 30 s deadline covers the SDK lookups and git; every skip, timeout and error ends in the one warning below. */
   async function syncTaskBranch(projectId: string, branch: string): Promise<void> {
-    const deadline = Date.now() + 30_000;
-    const read = stageRead(deadline);
+    const deadline = Date.now() + FRESHEN_MS;
     let skip: string | null = null;
     try {
-      const project = await read(() => ctx.host.projects.get(projectId));
-      const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
-      if (!source?.hostId) skip = "no source host recorded";
-      else if (source.hostId !== (await read(() => ctx.host.machines.primaryId()))) skip = "the project checkout is on a remote host, not the plugin server";
-      else if (!source.path) skip = "no checkout path";
+      const source = await primaryProjectPath(projectId, stageRead(deadline));
+      if ("skipped" in source) skip = source.skipped;
       else {
         const result = await pointBranchAtOrigin({ cwd: source.path, env: forgeEnv(), branch, deadline });
         if ("skipped" in result) skip = result.skipped;
@@ -130,8 +157,34 @@ export function createCheckout(ctx: Ctx) {
       skip = String((error as Error)?.message ?? error);
     }
     // The whole line (branch included) is one bounded line; an empty reason still warns.
-    if (skip !== null) bb.log.warn(clip(`Task branch ${branch} not moved to origin before a worktree spawn: ${skip.trim() || "unknown error"}`.replace(/\s+/g, " "), 400));
+    if (skip !== null) bb.log.warn(boundWarning(`Task branch ${branch} not moved to origin before a worktree spawn: ${oneLine(skip) || "unknown error"}`));
   }
-  return { checkoutHostSkip, freshenChiefCheckout, reportStamp, syncChiefCheckout, syncTaskBranch };
+
+  /** Fetches `origin/<base>` and points `chief-research/<base>` at it on `hostId` so a Researcher worktree cuts from fresh origin code.
+   * Never throws; a failed fetch keeps the last known `origin/<base>` with a warning, and any other skip returns a warning-only fallback. */
+  async function researchBase(projectId: string, base: string, hostId: string): Promise<{ name: string; sha: string; warning?: string } | { warning: string }> {
+    const baseLabel = clip(oneLine(base), 80);
+    const compose = (prefix: string, reason: string, suffix: string) => {
+      const reasonBudget = Math.max(20, Math.min(200, WARNING_LIMIT - prefix.length - suffix.length));
+      return boundWarning(`${prefix}${cleanReason(reason, reasonBudget)}${suffix}`);
+    };
+    const skipWarning = (reason: string) => ({
+      warning: compose(`Could not prepare a fresh origin/${baseLabel} base (`, reason, "); BB cut the Researcher's worktree from its usual base."),
+    });
+    const deadline = Date.now() + FRESHEN_MS;
+    try {
+      const source = await primaryProjectPath(projectId, stageRead(deadline), hostId);
+      if ("skipped" in source) return skipWarning(source.skipped);
+      const result = await pointResearchBase({ cwd: source.path, env: forgeEnv(), base, deadline });
+      if ("skipped" in result) return skipWarning(result.skipped);
+      const warning = result.fetchError
+        ? compose(`Could not fetch origin/${baseLabel} (`, result.fetchError, `); the Researcher starts from the last known origin/${baseLabel} at ${result.sha.slice(0, 12)}.`)
+        : undefined;
+      return { name: result.ref, sha: result.sha, ...(warning ? { warning } : {}) };
+    } catch (error) {
+      return skipWarning(String((error as Error)?.message ?? error));
+    }
+  }
+  return { checkoutHostSkip, freshenChiefCheckout, reportStamp, researchBase, syncChiefCheckout, syncTaskBranch };
 }
 
