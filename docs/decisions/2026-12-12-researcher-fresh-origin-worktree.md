@@ -12,5 +12,5 @@ Each `chief_research` run starts its Researcher in a new managed worktree. The b
 
 - Each run adds one worktree, which Chief's cleanup does not remove.
 - Each base ever researched keeps one `chief-research/<base>` local ref.
-- A failed fetch starts the run from the last known `origin/<base>`.
+- A failed fetch starts the run from the cached `origin/<base>` only when a cached SHA exists and the ref passes preparation. Otherwise the run takes the usual fallback with a warning.
 - A user branch with the same `chief-research/<base>` name is never moved; the run takes the fallback.
