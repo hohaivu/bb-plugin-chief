@@ -93,7 +93,7 @@ describe("checkout freshness", () => {
     const w = {
       r, state, chief, cfg, calls, hold, ctx,
       inflight: () => inflight,
-      research: () => tool("chief_research", SURVEY(`Question ${q += 1}`)),
+      research: (extra: Record<string, unknown> = {}) => tool("chief_research", { ...SURVEY(`Question ${q += 1}`), ...extra }),
       plan: () => tool("chief_plan", { title: `Plan ${q += 1}`, mission: "Propose how to fix totals" }),
       cliPlan: (...extra: string[]) => state.harness.behavior.runCli(["plan", "--title", `Plan ${q += 1}`, "--mission", "Propose how to fix totals", ...extra], ctx),
       /** Threads spawned by the call under test, excluding Chief itself. */
@@ -266,6 +266,35 @@ describe("checkout freshness", () => {
       if (noGit) expect(w.calls).toEqual([]);
     });
 
+    test("chief_research for an adopted Chief on host_2 with default source on primary host_1 falls back on host_2 and writes no ref on host_1", async () => {
+      const w = await world({ projectPath: "clone" });
+      await w.r.push();
+      w.cfg.hostId = "host_2";
+      expectWarned(w, "researcher", await w.research(), /remote host/);
+      expect(w.spawnedRole("researcher")).toHaveLength(1);
+      expect(w.spawnedRole("researcher")[0].environment).toEqual({
+        type: "host", hostId: "host_2", workspace: { type: "managed-worktree", baseBranch: { kind: "default" } },
+      });
+      expect(w.calls).toEqual([]);
+      expect(await git(w.r.chief, "for-each-ref", "refs/heads/chief-research/")).toBe("");
+    });
+
+    test("a long hierarchical branch with failed fetch preserves the cached origin SHA in the warning line itself", async () => {
+      const w = await world({ projectPath: "clone" });
+      const longBranch = `feature/${"segment/".repeat(24)}tip`;
+      expect(longBranch.length).toBeGreaterThan(190);
+      await git(join(w.r.root, "other"), "push", "-q", "origin", `HEAD:refs/heads/${longBranch}`);
+      const tip = await git(join(w.r.root, "other"), "rev-parse", "HEAD");
+      await git(w.r.chief, "fetch", "-q", "origin", `refs/heads/${longBranch}:refs/remotes/origin/${longBranch}`);
+      await git(w.r.chief, "remote", "set-url", "origin", join(w.r.root, "gone.git"));
+      const reply = await w.research({ branch: longBranch });
+      const lines = reply.split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[1]!.length).toBeLessThanOrEqual(400);
+      expect(lines[1]).toContain("Could not fetch origin/");
+      expect(lines[1]).toContain(tip.slice(0, 12));
+    });
+
     test("a planner call whose shared checkout is dirty skips with one warning and the planner still starts", async () => {
       const w = await world({ projectPath: "clone" });
       await w.r.push();
@@ -317,18 +346,6 @@ describe("checkout freshness", () => {
       expect(await w.r.head()).toBe(head);
     });
 
-    test("a running researcher of this Chief (with or without a branch) never blocks chief_sync, which fast-forwards", async () => {
-      const w = await world({ projectPath: "clone" });
-      await w.research();
-      await w.state.harness.behavior.callAgentTool("chief_research", { ...SURVEY("Branch question"), branch: "feature/x" }, w.ctx);
-      for (const researcher of w.rows("researcher")) w.setLive(researcher, "active");
-      const tip = await w.r.push();
-      const reply = await sync(w);
-      for (const researcher of w.rows("researcher")) expect(reply).not.toContain(researcher);
-      expect(reply).toContain(tip.slice(0, 12));
-      expect(await w.r.head()).toBe(tip);
-    });
-
     test("a running planner that shares Chief's checkout is a warning naming it and leaves HEAD", async () => {
       const w = await world({ projectPath: "clone" });
       await w.plan();
@@ -356,18 +373,49 @@ describe("checkout freshness", () => {
   });
 
   describe("busy rule", () => {
-    test("a running researcher (any branch value) never blocks chief_sync or chief_plan's fast-forward", async () => {
-      const w = await world({ projectPath: "clone" });
+    /** Starts a Researcher while Chief's defaultBranch is missing so its row records `branch = null`, then restores `defaultBranch`. */
+    async function spawnNullBranchResearcher(w: World) {
+      delete w.cfg.env.defaultBranch;
       await w.research();
-      await w.state.harness.behavior.callAgentTool("chief_research", { ...SURVEY("Branch question"), branch: "feature/x" }, w.ctx);
+      w.cfg.env.defaultBranch = "main";
+      const id = w.rows("researcher").at(-1)!;
+      const row = w.state.db.prepare("SELECT branch FROM managed_threads WHERE thread_id=?").get(id) as { branch: string | null };
+      expect(row.branch).toBeNull();
+      return id;
+    }
+
+    test("running separate-worktree researchers (actual null row branch and recorded branch) never block chief_sync or chief_plan", async () => {
+      const w = await world({ projectPath: "clone" });
+      const nullBranchResearcher = await spawnNullBranchResearcher(w);
+      expect(w.state.live.get(nullBranchResearcher)!.environmentId).not.toBe(w.state.live.get(w.chief)!.environmentId);
+      await w.research({ branch: "feature/x" });
       for (const researcher of w.rows("researcher")) w.setLive(researcher, "active");
       const tip1 = await w.r.push();
       noWarning(w, "planner", await w.plan());
       expect(await w.r.head()).toBe(tip1);
       const tip2 = await w.r.push();
       const syncReply = await w.state.harness.behavior.callAgentTool("chief_sync", {}, w.ctx) as string;
+      for (const researcher of w.rows("researcher")) expect(syncReply).not.toContain(researcher);
       expect(syncReply).toContain(tip2.slice(0, 12));
       expect(await w.r.head()).toBe(tip2);
+    });
+
+    test("an active legacy null-branch researcher sharing Chief's environment still blocks chief_sync and chief_plan until idle", async () => {
+      const w = await world({ projectPath: "clone" });
+      const legacy = await spawnNullBranchResearcher(w);
+      const chiefEnvId = w.state.live.get(w.chief)!.environmentId;
+      w.state.live.set(legacy, { ...w.state.live.get(legacy)!, environmentId: chiefEnvId, status: "active" });
+      const tip = await w.r.push();
+      const syncBlocked = await w.state.harness.behavior.callAgentTool("chief_sync", {}, w.ctx) as string;
+      expect(syncBlocked).toContain(legacy);
+      expect(syncBlocked).not.toContain(tip.slice(0, 12));
+      expect(await w.r.head()).toBe(w.r.c0);
+      expectWarned(w, "planner", await w.plan(), new RegExp(legacy));
+      expect(await w.r.head()).toBe(w.r.c0);
+      w.setLive(legacy, "idle");
+      const syncOk = await w.state.harness.behavior.callAgentTool("chief_sync", {}, w.ctx) as string;
+      expect(syncOk).toContain(tip.slice(0, 12));
+      expect(await w.r.head()).toBe(tip);
     });
 
     test("a sharing planner whose live read throws counts as running", async () => {
@@ -516,6 +564,33 @@ describe("checkout freshness", () => {
 
   describe("deadlines: settled means stopped", () => {
     const named = (w: World, name: string) => w.calls.filter((call) => call.args[0] === name);
+
+    test("a held git fetch still leaves budget for cached origin/main fallback when SDK reads consume 15 s", async () => {
+      const w = await world({ projectPath: "clone" });
+      await w.r.push();
+      let armed = false;
+      w.state.harness.sdk.stub("system.config", async () => {
+        if (armed) vi.setSystemTime(Date.now() + 15_000);
+        return { primaryHostId: "host_1" };
+      });
+      w.hold.git = (args, options) => (args[0] === "fetch" ? killedAfterTimeout(options) : undefined);
+      await withFakeTimers(async () => {
+        armed = true;
+        const call = track(w.research());
+        await until(() => named(w, "fetch").length === 1);
+        await flush(10_000);
+        expect(call.done).toBe(false);
+        await until(() => named(w, "fetch").length === 2);
+        await flush(2_000);
+        await call.settled;
+        expect(w.inflight()).toBe(0);
+        expectWarned(w, "researcher", call.value!, new RegExp(`Could not fetch origin/main.*${w.r.c0.slice(0, 12)}`));
+      });
+      expect(w.spawnedRole("researcher")[0].environment).toEqual({
+        type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "chief-research/main" } },
+      });
+      expect(await git(w.r.chief, "rev-parse", "refs/heads/chief-research/main")).toBe(w.r.c0);
+    });
 
     test("a held git fetch is killed twice, falls back to the last known origin/main, and no git runs when the researcher starts", async () => {
       const w = await world({ projectPath: "clone" });

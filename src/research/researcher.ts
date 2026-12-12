@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { worktreeEnvironment, type ManagedSpawn } from "./managedSpawn";
+import { isLiteralBranchName } from "../forge/checkoutSync";
 import type { ChiefHost, HostCommands, HostSpawnEnvironment, PermissionMode } from "../host/port";
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
@@ -15,7 +16,10 @@ export const RESEARCH_MAX_HELPERS = 6;
 /** One flat object: tool parameters must publish as a JSON Schema of type object. */
 export const researchParams = z.object({
   question: z.string().trim().min(1).max(4_000).describe("The ticket: the issue text or the user's request in full. With no ticket, your question is the ticket."),
-  branch: z.string().trim().min(1).max(300).optional().describe("Base branch to cut the Researcher's fresh worktree from (latest origin/<branch>); omit for the default branch."),
+  branch: z.string().trim().min(1).max(300)
+    .refine(isLiteralBranchName, "Must be a literal Git branch name (no wildcards, refspecs, whitespace, or leading '-').")
+    .optional()
+    .describe("Base branch to cut the Researcher's fresh worktree from (latest origin/<branch>); omit for the default branch."),
 });
 type ResearchParams = z.infer<typeof researchParams>;
 
@@ -75,8 +79,8 @@ export interface ResearchDeps {
   /** The machine a project's threads run on, and the host a fresh worktree is created on when Chief's own environment names none. */
   projectHost: (projectId: string) => Promise<string>;
   projectHostId: (projectId: string) => Promise<string | null | undefined>;
-  /** Prepares `chief-research/<base>` at a freshly fetched `origin/<base>`, or returns a warning on fallback. Never throws. */
-  researchBase: (projectId: string, base: string) => Promise<{ name: string; sha: string; warning?: string } | { warning: string }>;
+  /** Prepares `chief-research/<base>` on `hostId` at a freshly fetched `origin/<base>`, or returns a warning on fallback. Never throws. */
+  researchBase: (projectId: string, base: string, hostId: string) => Promise<{ name: string; sha: string; warning?: string } | { warning: string }>;
   clip: (value: string, limit?: number) => string;
   maxResultLength: number;
 }
@@ -147,6 +151,9 @@ export function createResearcher(deps: ResearchDeps) {
    * (cooldown, provider not installed) is refused before any base prep or git runs.
    */
   async function startResearcher(params: ResearchParams, chief: ManagedRow) {
+    if (params.branch !== undefined && !isLiteralBranchName(params.branch)) {
+      throw new Error(`chief_research did not start: invalid branch name "${clip(params.branch.replace(/\s+/g, " "), 80)}". Pass a literal Git branch name.`);
+    }
     const live = await host.threads.get(chief.thread_id).catch(() => null);
     const environmentId = live?.environmentId ?? null;
     const hostId = (environmentId ? await environmentHostId(environmentId) : null) ?? (await projectHostId(chief.project_id)) ?? null;
@@ -169,7 +176,7 @@ export function createResearcher(deps: ResearchDeps) {
     let sha: string | undefined;
     let warning: string | undefined;
     if (base) {
-      const prepared = await researchBase(chief.project_id, base);
+      const prepared = await researchBase(chief.project_id, base, worktreeHostId);
       if ("name" in prepared) {
         environment = worktreeEnvironment(worktreeHostId, prepared.name);
         baseSynced = true;
