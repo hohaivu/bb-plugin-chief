@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { MERGE_MIN_MS, commitStamp, fastForward, pointBranchAtOrigin, stampLine } from "../src/forge/checkoutSync";
+import { MERGE_MIN_MS, RESEARCH_BASE_PREFIX, commitStamp, fastForward, pointBranchAtOrigin, pointResearchBase, stampLine } from "../src/forge/checkoutSync";
 
 // Real git against local bare remotes in temp dirs: no network, no mocks.
 const ENV = process.env;
@@ -359,5 +359,114 @@ describe("pointBranchAtOrigin", () => {
     expect(await w.call()).toEqual({ from: w.c0, to: tip });
     expect(w.local()).toBe(tip);
     expect(sh(join(w.chief, "sub"), "rev-parse", "refs/heads/feat")).toBe(s1);
+  });
+});
+
+describe("pointResearchBase", () => {
+  function world() {
+    const r = repos();
+    const call = async (base = "main", env: NodeJS.ProcessEnv = ENV, deadline = Date.now() + 30_000) => {
+      const ignored = new Set([`refs/remotes/origin/${base}`, `refs/heads/${RESEARCH_BASE_PREFIX}${base}`]);
+      const unrelatedRefs = () => sh(r.chief, "for-each-ref", "--format=%(refname)\t%(if)%(symref)%(then)%(symref)%(else)%(objectname)%(end)")
+        .split("\n")
+        .filter((line) => line && !ignored.has(line.split("\t")[0]!));
+      const before = {
+        head: r.head(),
+        status: sh(r.chief, "status", "--porcelain"),
+        cached: sh(r.chief, "diff", "--cached"),
+        localMain: sh(r.chief, "rev-parse", "refs/heads/main"),
+        unrelatedRefs: unrelatedRefs(),
+      };
+      const result = await pointResearchBase({ cwd: r.chief, env, base, deadline });
+      expect({
+        head: r.head(),
+        status: sh(r.chief, "status", "--porcelain"),
+        cached: sh(r.chief, "diff", "--cached"),
+        localMain: sh(r.chief, "rev-parse", "refs/heads/main"),
+        unrelatedRefs: unrelatedRefs(),
+      }).toEqual(before);
+      return result;
+    };
+    const refSha = (base = "main") => sh(r.chief, "rev-parse", `refs/heads/${RESEARCH_BASE_PREFIX}${base}`);
+    return { ...r, call, refSha };
+  }
+
+  test("creates chief-research/main at origin's tip, and HEAD, the index, local main and side branches stay unchanged", async () => {
+    const w = world();
+    sh(w.chief, "branch", "side", w.c0);
+    const tip = w.push();
+    expect(RESEARCH_BASE_PREFIX).toBe("chief-research/");
+    expect(await w.call()).toEqual({ ref: "chief-research/main", sha: tip });
+    expect(w.refSha()).toBe(tip);
+    expect(sh(w.chief, "rev-parse", "refs/remotes/origin/main")).toBe(tip);
+    expect(sh(w.chief, "rev-parse", "refs/heads/side")).toBe(w.c0);
+  });
+
+  test("moves the ref forward after origin moves, and a repeat call with no change is idempotent", async () => {
+    const w = world();
+    const tip1 = w.push();
+    expect(await w.call()).toEqual({ ref: "chief-research/main", sha: tip1 });
+    const refsAfterFirst = sh(w.chief, "for-each-ref");
+    expect(await w.call()).toEqual({ ref: "chief-research/main", sha: tip1 });
+    expect(sh(w.chief, "for-each-ref")).toBe(refsAfterFirst);
+    const tip2 = w.push();
+    expect(await w.call()).toEqual({ ref: "chief-research/main", sha: tip2 });
+    expect(w.refSha()).toBe(tip2);
+  });
+
+  test("moves the research ref while main is checked out in the clone, and while another worktree has the base branch checked out", async () => {
+    const w = world();
+    const mainTip = w.push();
+    expect(sh(w.chief, "branch", "--show-current")).toBe("main");
+    expect(await w.call("main")).toEqual({ ref: "chief-research/main", sha: mainTip });
+    expect(w.refSha("main")).toBe(mainTip);
+
+    sh(w.other, "checkout", "-q", "-b", "feat", w.c0);
+    sh(w.chief, "branch", "feat", w.c0);
+    const wt = join(w.root, "wt");
+    sh(w.chief, "worktree", "add", wt, "feat");
+
+    writeFileSync(join(w.other, "feat.txt"), "f2\n");
+    sh(w.other, "add", "-A");
+    sh(w.other, "commit", "-q", "-m", "f2");
+    sh(w.other, "push", "-q", "origin", "HEAD:feat");
+    const featTip = sh(w.other, "rev-parse", "HEAD");
+
+    expect(await w.call("feat")).toEqual({ ref: "chief-research/feat", sha: featTip });
+    expect(w.refSha("feat")).toBe(featTip);
+    expect(sh(wt, "rev-parse", "HEAD")).toBe(w.c0);
+    expect(sh(w.chief, "rev-parse", "refs/heads/feat")).toBe(w.c0);
+  });
+
+  test("a bad origin falls back to the last known origin/main SHA with fetchError set and never throws", async () => {
+    const w = world();
+    sh(w.chief, "remote", "set-url", "origin", join(w.root, "does-not-exist.git"));
+    const result = await w.call();
+    expect(result).toEqual({ ref: "chief-research/main", sha: w.c0, fetchError: expect.stringMatching(/\S/) });
+    expect(w.refSha()).toBe(w.c0);
+  });
+
+  test("a repo with no origin/<base> ref returns skipped and leaves no chief-research/ ref", async () => {
+    const w = world();
+    expect(await w.call("missing-branch")).toEqual({ skipped: "no origin/missing-branch ref" });
+    expect(sh(w.chief, "for-each-ref", `refs/heads/${RESEARCH_BASE_PREFIX}`)).toBe("");
+  });
+
+  test("after origin is force-pushed back, the research ref follows origin back", async () => {
+    const w = world();
+    const tip = w.push();
+    expect(await w.call()).toEqual({ ref: "chief-research/main", sha: tip });
+    sh(w.other, "reset", "--hard", w.c0);
+    sh(w.other, "push", "-q", "--force", "origin", "HEAD:main");
+    expect(await w.call()).toEqual({ ref: "chief-research/main", sha: w.c0 });
+    expect(w.refSha()).toBe(w.c0);
+  });
+
+  test("a deadline already past skips without changing any ref", async () => {
+    const w = world();
+    w.push();
+    const before = sh(w.chief, "for-each-ref");
+    expect(await w.call("main", ENV, Date.now() - 1)).toEqual({ skipped: "timed out" });
+    expect(sh(w.chief, "for-each-ref")).toBe(before);
   });
 });

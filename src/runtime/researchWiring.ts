@@ -10,7 +10,7 @@ export function createResearchWiring(ctx: Ctx) {
     db, log: ctx.bb.log, host: ctx.host, managedRow: ctx.managedRow, terminal, isActiveChief: ctx.isActiveChief,
     environmentHostId: ctx.environmentHostId, discover: ctx.discover, managedSpawn: ctx.managedSpawn,
     launchModes: ctx.launchModes,
-    freshenCheckout: (chief) => ctx.freshenChiefCheckout(chief, "researcher"), projectHost: ctx.projectHost, projectHostId: ctx.projectHostId,
+    researchBase: ctx.researchBase, projectHost: ctx.projectHost, projectHostId: ctx.projectHostId,
     clip, maxResultLength: MAX_RESULT_LENGTH,
   });
   return { research };
