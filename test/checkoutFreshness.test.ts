@@ -11,7 +11,8 @@ import { provideSdk } from "./sdk";
 provideSdk(sdkTesting);
 vi.mock("node:child_process", async () => (await import("./execMock")).childProcessMock());
 afterEach(disposeAll);
-// Chief's checkout is fast-forwarded before a researcher or planner reads it, and their reports say which commit they read.
+// Chief's checkout is fast-forwarded before a sharing planner reads it (or on chief_sync); every Researcher runs in a fresh
+// worktree cut from a just-fetched origin base ref (`chief-research/<base>`), and their reports say which commit they read.
 // Real git runs against local bare remotes; every other CLI is refused. Git goes through execFileMock so each call is recorded
 // with the number of threads spawned when it started, and so a test can hold one the way a slow network would.
 describe("checkout freshness", () => {
@@ -167,22 +168,37 @@ describe("checkout freshness", () => {
   };
 
   describe("success", () => {
-    test("chief_research fast-forwards a behind clone, spawns the researcher and adds no warning", async () => {
-      const w = await world();
+    test("chief_research prepares chief-research/main at origin tip, spawns the researcher on it, adds no warning, and leaves Chief's checkout alone", async () => {
+      const w = await world({ projectPath: "clone" });
       const tip = await w.r.push();
       const reply = await w.research();
       noWarning(w, "researcher", reply);
-      expect(await w.r.head()).toBe(tip);
+      expect(reply).toContain(`origin/main at ${tip.slice(0, 12)}`);
+      expect(await w.r.head()).toBe(w.r.c0);
+      expect(await git(w.r.chief, "rev-parse", "refs/heads/main")).toBe(w.r.c0);
+      expect(await git(w.r.chief, "rev-parse", "refs/heads/chief-research/main")).toBe(tip);
       expect(w.spawnedRole("researcher")).toHaveLength(1);
+      expect(w.spawnedRole("researcher")[0].environment).toEqual({
+        type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "chief-research/main" } },
+      });
       expect(w.calls.every((call) => call.cwd === w.r.chief && call.spawned === 1)).toBe(true);
-      expect(w.calls.some((call) => call.args[0] === "merge" && call.args.includes("--ff-only"))).toBe(true);
+      expect(w.calls.some((call) => call.args[0] === "merge")).toBe(false);
     });
 
-    test("an already current clone is silent and never merges", async () => {
-      const w = await world();
-      noWarning(w, "researcher", await w.research());
-      expect(w.calls.some((call) => call.args[0] === "merge")).toBe(false);
-      expect(await w.r.head()).toBe(w.r.c0);
+    test("chief_research still prepares chief-research/main when Chief's checkout is dirty and ahead, leaving Chief's checkout untouched", async () => {
+      const w = await world({ projectPath: "clone" });
+      await writeFile(join(w.r.chief, "mine.txt"), "mine\n");
+      await git(w.r.chief, "add", "-A");
+      await git(w.r.chief, "commit", "-q", "-m", "mine");
+      const local = await w.r.head();
+      await writeFile(join(w.r.chief, "a.txt"), "dirty\n");
+      const tip = await w.r.push();
+      const reply = await w.research();
+      noWarning(w, "researcher", reply);
+      expect(reply).toContain(`origin/main at ${tip.slice(0, 12)}`);
+      expect(await git(w.r.chief, "rev-parse", "refs/heads/chief-research/main")).toBe(tip);
+      expect(await w.r.head()).toBe(local);
+      expect(await readFile(join(w.r.chief, "a.txt"), "utf8")).toBe("dirty\n");
     });
 
     test("chief_plan in a project whose checkout is Chief's fast-forwards it and adds no warning", async () => {
@@ -206,56 +222,48 @@ describe("checkout freshness", () => {
   });
 
   describe("skip causes never block the spawn", () => {
+    test("chief_research with a failing fetch spawns on the last known origin/main with one warning naming the failure and SHA", async () => {
+      const w = await world({ projectPath: "clone" });
+      await w.r.push();
+      await git(w.r.chief, "remote", "set-url", "origin", join(w.r.root, "gone.git"));
+      const reply = await w.research();
+      expectWarned(w, "researcher", reply, new RegExp(`Could not fetch origin/main.*${w.r.c0.slice(0, 12)}`));
+      expect(w.spawnedRole("researcher")).toHaveLength(1);
+      expect(w.spawnedRole("researcher")[0].environment).toEqual({
+        type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "chief-research/main" } },
+      });
+      expect(await git(w.r.chief, "rev-parse", "refs/heads/chief-research/main")).toBe(w.r.c0);
+      expect(await w.r.head()).toBe(w.r.c0);
+    });
+
     test.each([
-      ["a dirty clone", async (w: World) => { await writeFile(join(w.r.chief, "a.txt"), "dirty\n"); }, /uncommitted changes/],
-      ["a local commit ahead", async (w: World) => {
-        await writeFile(join(w.r.chief, "mine.txt"), "mine\n");
-        await git(w.r.chief, "add", "-A");
-        await git(w.r.chief, "commit", "-q", "-m", "mine");
-      }, /1 commit\(s\) not on origin\/main/],
-      ["a bad origin", async (w: World) => { await git(w.r.chief, "remote", "set-url", "origin", join(w.r.root, "gone.git")); }, /git fetch failed/],
-      ["a remote host", async (w: World) => { w.cfg.hostId = "host_2"; }, /remote host/],
-      ["an environment without a path", async (w: World) => { delete w.cfg.env.path; }, /no checkout path/],
-      ["an environment without a default branch", async (w: World) => { delete w.cfg.env.defaultBranch; }, /default branch unknown/],
-    ])("chief_research with %s", async (_name, arrange, reason) => {
-      const w = await world();
+      ["a remote project host", async (w: World) => {
+        w.state.harness.sdk.stub("projects.get", async () => ({ id: "proj_1", name: "Asha", kind: "standard", sources: [{ path: w.r.chief, hostId: "host_2", isDefault: true }] }));
+      }, /remote host/, true],
+      ["a project source without a path", async (w: World) => {
+        w.state.harness.sdk.stub("projects.get", async () => ({ id: "proj_1", name: "Asha", kind: "standard", sources: [{ hostId: "host_1", isDefault: true }] }));
+      }, /no checkout path/, true],
+      ["no origin/main ref", async (w: World) => {
+        await git(w.r.chief, "remote", "set-url", "origin", join(w.r.root, "gone.git"));
+        await git(w.r.chief, "update-ref", "-d", "refs/remotes/origin/main");
+      }, /no origin\/main ref/, false],
+      ["an environment without a default branch", async (w: World) => { delete w.cfg.env.defaultBranch; }, /Default branch unknown/, true],
+      ["an unreadable Chief environment", async (w: World) => {
+        w.state.harness.sdk.stub("environments.get", async () => { throw new Error("env lookup failed"); });
+      }, /Default branch unknown/, true],
+    ])("chief_research with %s still spawns on default base with one warning and no research ref", async (_name, arrange, reason, noGit) => {
+      const w = await world({ projectPath: "clone" });
       await w.r.push();
       await arrange(w);
       const head = await w.r.head();
       expectWarned(w, "researcher", await w.research(), reason);
       expect(w.spawnedRole("researcher")).toHaveLength(1);
+      expect(w.spawnedRole("researcher")[0].environment).toEqual({
+        type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "default" } },
+      });
       expect(await w.r.head()).toBe(head);
-      if (/remote host|path|default branch/.test(String(reason))) expect(w.calls).toEqual([]);
-    });
-
-    test("an unreadable Chief thread or environment still spawns, with one warning and no git", async () => {
-      const w = await world();
-      await w.r.push();
-      w.state.harness.sdk.stub("environments.get", async () => { throw new Error("env lookup failed"); });
-      expectWarned(w, "researcher", await w.research(), /env lookup failed/);
-      expect(w.spawnedRole("researcher")).toHaveLength(1);
-      expect(w.calls).toEqual([]);
-    });
-
-    test("an untracked file the fast-forward would overwrite is a merge-failed skip and the researcher still starts", async () => {
-      const w = await world();
-      await w.r.push("new.txt");
-      await writeFile(join(w.r.chief, "new.txt"), "mine\n");
-      expectWarned(w, "researcher", await w.research(), /git merge --ff-only failed/);
-      expect(w.spawnedRole("researcher")).toHaveLength(1);
-      expect(await w.r.head()).toBe(w.r.c0);
-    });
-
-    test("an ignored untracked file that origin adds is not overwritten: merge-failed skip, the file and HEAD stay, the researcher still starts", async () => {
-      const w = await world();
-      await appendFile(join(w.r.chief, ".git", "info", "exclude"), "local.env\n");
-      await writeFile(join(w.r.chief, "local.env"), "SECRET=mine\n");
-      await w.r.push("local.env");
-      expect(await git(w.r.chief, "status", "--porcelain", "--untracked-files=no")).toBe("");
-      expectWarned(w, "researcher", await w.research(), /git merge --ff-only failed/);
-      expect(w.spawnedRole("researcher")).toHaveLength(1);
-      expect(await readFile(join(w.r.chief, "local.env"), "utf8")).toBe("SECRET=mine\n");
-      expect(await w.r.head()).toBe(w.r.c0);
+      expect(await git(w.r.chief, "for-each-ref", "refs/heads/chief-research/")).toBe("");
+      if (noGit) expect(w.calls).toEqual([]);
     });
 
     test("a planner call whose shared checkout is dirty skips with one warning and the planner still starts", async () => {
@@ -309,18 +317,16 @@ describe("checkout freshness", () => {
       expect(await w.r.head()).toBe(head);
     });
 
-    test("a running researcher of this Chief is a warning naming it, runs no git and leaves HEAD", async () => {
-      const w = await world();
+    test("a running researcher of this Chief (with or without a branch) never blocks chief_sync, which fast-forwards", async () => {
+      const w = await world({ projectPath: "clone" });
       await w.research();
-      const [researcher] = w.rows("researcher");
-      w.setLive(researcher!, "active");
+      await w.state.harness.behavior.callAgentTool("chief_research", { ...SURVEY("Branch question"), branch: "feature/x" }, w.ctx);
+      for (const researcher of w.rows("researcher")) w.setLive(researcher, "active");
       const tip = await w.r.push();
-      const before = w.calls.length;
       const reply = await sync(w);
-      expect(reply).not.toContain(tip.slice(0, 12));
-      expect(reply).toContain(researcher!);
-      expect(w.calls).toHaveLength(before);
-      expect(await w.r.head()).toBe(w.r.c0);
+      for (const researcher of w.rows("researcher")) expect(reply).not.toContain(researcher);
+      expect(reply).toContain(tip.slice(0, 12));
+      expect(await w.r.head()).toBe(tip);
     });
 
     test("a running planner that shares Chief's checkout is a warning naming it and leaves HEAD", async () => {
@@ -350,43 +356,34 @@ describe("checkout freshness", () => {
   });
 
   describe("busy rule", () => {
-    const NOT_BUSY = ["idle", "ready", "blocked"];
-    test.each(["active", "starting", "stopping", "pending"])("a researcher of this Chief whose live status is %s makes chief_research skip, and the next researcher still starts", async (status) => {
-      const w = await world();
-      noWarning(w, "researcher", await w.research());
-      const [first] = w.rows("researcher");
-      w.setLive(first!, status);
-      await w.r.push();
-      const before = w.calls.length;
-      expectWarned(w, "researcher", await w.research(), new RegExp(first!));
-      expect(w.spawnedRole("researcher")).toHaveLength(2);
-      expect(w.calls).toHaveLength(before);
-      expect(await w.r.head()).toBe(w.r.c0);
+    test("a running researcher (any branch value) never blocks chief_sync or chief_plan's fast-forward", async () => {
+      const w = await world({ projectPath: "clone" });
+      await w.research();
+      await w.state.harness.behavior.callAgentTool("chief_research", { ...SURVEY("Branch question"), branch: "feature/x" }, w.ctx);
+      for (const researcher of w.rows("researcher")) w.setLive(researcher, "active");
+      const tip1 = await w.r.push();
+      noWarning(w, "planner", await w.plan());
+      expect(await w.r.head()).toBe(tip1);
+      const tip2 = await w.r.push();
+      const syncReply = await w.state.harness.behavior.callAgentTool("chief_sync", {}, w.ctx) as string;
+      expect(syncReply).toContain(tip2.slice(0, 12));
+      expect(await w.r.head()).toBe(tip2);
     });
 
-    test.each(NOT_BUSY)("a researcher whose live status is %s does not block the fast-forward", async (status) => {
-      const w = await world();
-      await w.research();
-      w.setLive(w.rows("researcher")[0]!, status);
-      const tip = await w.r.push();
-      noWarning(w, "researcher", await w.research());
-      expect(await w.r.head()).toBe(tip);
-    });
-
-    test("a researcher whose live read throws counts as running", async () => {
-      const w = await world();
-      await w.research();
-      const [first] = w.rows("researcher");
+    test("a sharing planner whose live read throws counts as running", async () => {
+      const w = await world({ projectPath: "clone" });
+      await w.plan();
+      const [first] = w.rows("planner");
       await w.r.push();
       w.state.failNextGet(first!);
-      expectWarned(w, "researcher", await w.research(), new RegExp(first!));
+      expectWarned(w, "planner", await w.plan(), new RegExp(first!));
       expect(await w.r.head()).toBe(w.r.c0);
     });
 
-    test("a researcher whose live read times out counts as running; releasing the read later starts no git", async () => {
-      const w = await world();
-      await w.research();
-      const [first] = w.rows("researcher");
+    test("a sharing planner whose live read times out counts as running; releasing the read later starts no git", async () => {
+      const w = await world({ projectPath: "clone" });
+      await w.plan();
+      const [first] = w.rows("planner");
       await w.r.push();
       const before = w.calls.length;
       let release!: () => void;
@@ -399,13 +396,13 @@ describe("checkout freshness", () => {
         return thread;
       });
       await withFakeTimers(async () => {
-        const call = track(w.research());
+        const call = track(w.plan());
         await flush(4_900);
         expect(call.done).toBe(false);
         await flush(200);
         await call.settled;
         expect(hits).toBe(1);
-        expectWarned(w, "researcher", call.value!, new RegExp(first!));
+        expectWarned(w, "planner", call.value!, new RegExp(first!));
         release();
         await flush(0);
       });
@@ -413,34 +410,24 @@ describe("checkout freshness", () => {
       expect(await w.r.head()).toBe(w.r.c0);
     });
 
-    test("a researcher of another Chief never counts", async () => {
-      const w = await world();
-      const other = (await start(w.state, "proj_2")).threadId;
-      w.state.live.set(other, { ...w.state.live.get(other)!, providerId: "codex" });
-      await w.state.harness.behavior.callAgentTool("chief_research", SURVEY("Other chief question"), { threadId: other, projectId: "proj_2" });
-      const foreign = w.state.db.prepare("SELECT thread_id FROM managed_threads WHERE role='researcher' AND chief_thread_id=?").get(other) as { thread_id: string };
-      w.setLive(foreign.thread_id, "active");
-      const tip = await w.r.push();
-      noWarning(w, "researcher", await w.research());
-      expect(await w.r.head()).toBe(tip);
-    });
-
-    test("in a researcher call, a running planner whose sharing is unknown blocks", async () => {
+    test("in chief_sync, a running planner whose sharing is unknown blocks", async () => {
       const w = await world();
       expectWarned(w, "planner", await w.plan(), /could not tell whether the planner shares it/);
       const [planner] = w.rows("planner");
       w.setLive(planner!, "active");
       await w.r.push();
-      expectWarned(w, "researcher", await w.research(), new RegExp(planner!));
+      const reply = await w.state.harness.behavior.callAgentTool("chief_sync", {}, w.ctx) as string;
+      expect(reply).toContain(planner!);
       expect(await w.r.head()).toBe(w.r.c0);
     });
 
-    test("in a researcher call, a running planner on a confirmed separate checkout does not block", async () => {
+    test("in chief_sync, a running planner on a confirmed separate checkout does not block", async () => {
       const w = await world({ projectPath: "/elsewhere/worktree-default" });
       noWarning(w, "planner", await w.plan());
       w.setLive(w.rows("planner")[0]!, "active");
       const tip = await w.r.push();
-      noWarning(w, "researcher", await w.research());
+      const reply = await w.state.harness.behavior.callAgentTool("chief_sync", {}, w.ctx) as string;
+      expect(reply).toContain(tip.slice(0, 12));
       expect(await w.r.head()).toBe(tip);
     });
 
@@ -477,6 +464,7 @@ describe("checkout freshness", () => {
       await expect(act(w)).rejects.toThrow(message);
       expect(w.calls).toEqual([]);
       expect(await w.r.head()).toBe(w.r.c0);
+      expect(await git(w.r.chief, "for-each-ref", "refs/heads/chief-research/")).toBe("");
       expect(w.spawnedRole("researcher")).toHaveLength(0);
       expect(w.spawnedRole("planner")).toHaveLength(0);
     });
@@ -529,8 +517,8 @@ describe("checkout freshness", () => {
   describe("deadlines: settled means stopped", () => {
     const named = (w: World, name: string) => w.calls.filter((call) => call.args[0] === name);
 
-    test("a held git fetch is killed twice, becomes a fetch-failed skip, and no git runs when the researcher starts", async () => {
-      const w = await world();
+    test("a held git fetch is killed twice, falls back to the last known origin/main, and no git runs when the researcher starts", async () => {
+      const w = await world({ projectPath: "clone" });
       await w.r.push();
       w.hold.git = (args, options) => (args[0] === "fetch" ? killedAfterTimeout(options) : undefined);
       await withFakeTimers(async () => {
@@ -542,35 +530,39 @@ describe("checkout freshness", () => {
         await flush(10_000);
         await call.settled;
         expect(w.inflight()).toBe(0);
-        expectWarned(w, "researcher", call.value!, /git fetch failed: .*killed after timeout/);
+        expectWarned(w, "researcher", call.value!, new RegExp(`Could not fetch origin/main.*killed after timeout.*${w.r.c0.slice(0, 12)}`));
       });
       expect(w.calls.every((call) => call.spawned === 1)).toBe(true);
       expect(w.spawnedRole("researcher")).toHaveLength(1);
+      expect(w.spawnedRole("researcher")[0].environment).toEqual({
+        type: "host", hostId: "host_1", workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "chief-research/main" } },
+      });
+      expect(await git(w.r.chief, "rev-parse", "refs/heads/chief-research/main")).toBe(w.r.c0);
       expect(await w.r.head()).toBe(w.r.c0);
     });
 
-    test("a held first git command takes two killed tries, then the researcher starts with the failure as the reason", async () => {
-      const w = await world();
+    test("a held first git command takes two killed tries, then the planner starts with the failure as the reason", async () => {
+      const w = await world({ projectPath: "clone" });
       w.hold.git = (_args, options) => killedAfterTimeout(options);
       await withFakeTimers(async () => {
-        const call = track(w.research());
+        const call = track(w.plan());
         await until(() => w.calls.length === 1);
         await flush(10_000);
         await until(() => w.calls.length === 2);
         await flush(10_000);
         await call.settled;
         expect(w.inflight()).toBe(0);
-        expectWarned(w, "researcher", call.value!, /killed after timeout/);
+        expectWarned(w, "planner", call.value!, /killed after timeout/);
       });
       expect(w.calls.map((call) => call.args[0])).toEqual(["status", "status"]);
-      expect(w.spawnedRole("researcher")).toHaveLength(1);
+      expect(w.spawnedRole("planner")).toHaveLength(1);
     });
 
     test.each([
       ["3 s for the HEAD read leaves 9 s: skips before the merge", 3_000, false],
       ["1 s for the HEAD read leaves 11 s: merges", 1_000, true],
     ])("merge budget, %s", async (_name, headMs, merges) => {
-      const w = await world();
+      const w = await world({ projectPath: "clone" });
       const tip = await w.r.push();
       // Each hold moves the clock instead of waiting: status 9 s + fetch 9 s + HEAD read.
       w.hold.git = (args) => {
@@ -579,20 +571,20 @@ describe("checkout freshness", () => {
         return undefined;
       };
       await withFakeTimers(async () => {
-        const reply = await w.research();
-        if (merges) noWarning(w, "researcher", reply);
-        else expectWarned(w, "researcher", reply, /timed out before the merge/);
+        const reply = await w.plan();
+        if (merges) noWarning(w, "planner", reply);
+        else expectWarned(w, "planner", reply, /timed out before the merge/);
       });
       expect(named(w, "merge")).toHaveLength(merges ? 1 : 0);
       expect(await w.r.head()).toBe(merges ? tip : w.r.c0);
-      expect(w.spawnedRole("researcher")).toHaveLength(1);
+      expect(w.spawnedRole("planner")).toHaveLength(1);
     });
 
     test.each([
       ["11 s left at the merge: the retry would start with 1 s, so there is none", 19_000, 1],
       ["30 s left at the merge: the retry starts with 20 s", 0, 2],
     ])("a merge killed at its 10 s timeout, %s", async (_name, usedMs, merges) => {
-      const w = await world();
+      const w = await world({ projectPath: "clone" });
       await w.r.push();
       // The first git call moves the clock instead of waiting, leaving 30 s - usedMs for the merge.
       let moved = false;
@@ -601,7 +593,7 @@ describe("checkout freshness", () => {
         return args[0] === "merge" ? killedAfterTimeout(options) : undefined;
       };
       await withFakeTimers(async () => {
-        const call = track(w.research());
+        const call = track(w.plan());
         for (let n = 1; n <= merges; n += 1) {
           await until(() => named(w, "merge").length === n);
           expect(call.done).toBe(false);
@@ -609,12 +601,12 @@ describe("checkout freshness", () => {
         }
         await call.settled;
         expect(w.inflight()).toBe(0);
-        expectWarned(w, "researcher", call.value!, /git merge --ff-only failed: .*killed after timeout/);
+        expectWarned(w, "planner", call.value!, /git merge --ff-only failed: .*killed after timeout/);
       });
       expect(named(w, "merge")).toHaveLength(merges);
-      // Every git call, the merges included, finished before the researcher was launched, and the checkout is untouched.
+      // Every git call, the merges included, finished before the planner was launched, and the checkout is untouched.
       expect(w.calls.every((call) => call.spawned === 1)).toBe(true);
-      expect(w.spawnedRole("researcher")).toHaveLength(1);
+      expect(w.spawnedRole("planner")).toHaveLength(1);
       expect(await w.r.head()).toBe(w.r.c0);
     });
 
@@ -672,13 +664,14 @@ describe("checkout freshness", () => {
     });
   });
 
-  // Contracts (stacked-branch worktrees, wave 1): a researcher or planner started on a branch runs in its own managed worktree on that branch,
-  // leaves Chief's checkout alone, and is compared with that branch in its report stamp.
+  // Contracts (stacked-branch worktrees, wave 1): a researcher or planner started on a branch runs in its own managed worktree
+  // (researcher on `chief-research/<branch>`, planner on `<branch>`), leaves Chief's checkout alone, and compares with `<branch>` in its report stamp.
   describe("start on a branch", () => {
     const BRANCH = "feature/pr-head";
-    const BRANCH_ENV = { type: "host", hostId: expect.any(String), workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: BRANCH } } };
+    const envFor = (baseName: string) => ({ type: "host", hostId: expect.any(String), workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: baseName } } });
     const branchOf = (w: World, threadId: string) => (w.state.db.prepare("SELECT branch FROM managed_threads WHERE thread_id=?").get(threadId) as { branch: string | null }).branch;
     const sync = (w: World) => w.state.harness.behavior.callAgentTool("chief_sync", {}, w.ctx) as Promise<string>;
+    const pushBranch = (w: World) => git(join(w.r.root, "other"), "push", "-q", "origin", `HEAD:${BRANCH}`);
     const starts: [string, (w: World) => Promise<string>, string][] = [
       ["chief_research", (w) => w.state.harness.behavior.callAgentTool("chief_research", { ...SURVEY("Which files?"), branch: BRANCH }, w.ctx) as Promise<string>, "researcher"],
       ["chief_plan", (w) => w.state.harness.behavior.callAgentTool("chief_plan", { title: "Plan", mission: "Propose how to fix totals", branch: BRANCH }, w.ctx) as Promise<string>, "planner"],
@@ -687,25 +680,28 @@ describe("checkout freshness", () => {
 
     test.each(starts)("%s with a branch launches in a fresh managed worktree on it, records it, and does not fast-forward Chief's checkout", async (_name, start, role) => {
       const w = await world({ projectPath: "clone" });
+      await pushBranch(w);
       await w.r.push();
       const reply = await start(w);
       expect(w.spawnedRole(role)).toHaveLength(1);
-      expect(w.spawnedRole(role)[0].environment).toEqual(BRANCH_ENV);
+      expect(w.spawnedRole(role)[0].environment).toEqual(envFor(role === "researcher" ? `chief-research/${BRANCH}` : BRANCH));
       expect(branchOf(w, w.rows(role)[0]!)).toBe(BRANCH);
       expect(reply.trim().split("\n")).toHaveLength(1);
-      // Only the task branch's ref sync runs here: no merge, and HEAD stays put.
+      // Only the branch ref sync runs here: no merge, and HEAD stays put.
       expect(w.calls.filter((call) => call.args[0] === "merge")).toEqual([]);
       expect(await w.r.head()).toBe(w.r.c0);
     });
 
     test("the researcher reply names its branch, and a researcher without a branch does not", async () => {
-      const w = await world();
+      const w = await world({ projectPath: "clone" });
+      await pushBranch(w);
       expect(await starts[0]![1](w)).toContain(BRANCH);
       expect(await w.research()).not.toContain(BRANCH);
     });
 
     test.each([["researcher", starts[0]!], ["planner", starts[1]!]] as const)("an active %s on a branch never blocks chief_sync, which fast-forwards", async (role, [, start]) => {
       const w = await world({ projectPath: "clone" });
+      await pushBranch(w);
       await start(w);
       w.setLive(w.rows(role)[0]!, "active");
       const tip = await w.r.push();
@@ -715,11 +711,12 @@ describe("checkout freshness", () => {
       expect(await w.r.head()).toBe(tip);
     });
 
-    test("a branch reader does not hide a busy reader with no branch: the null-branch researcher still blocks chief_sync", async () => {
-      const w = await world();
-      await starts[0]![1](w);
-      await w.research();
-      const [onBranch, shared] = w.rows("researcher");
+    test("a branch planner does not hide a busy sharing planner with no branch: the null-branch planner still blocks chief_sync", async () => {
+      const w = await world({ projectPath: "clone" });
+      await pushBranch(w);
+      await starts[1]![1](w);
+      await w.plan();
+      const [onBranch, shared] = w.rows("planner");
       w.setLive(onBranch!, "active");
       w.setLive(shared!, "active");
       await w.r.push();
@@ -731,6 +728,7 @@ describe("checkout freshness", () => {
 
     test.each([["researcher", starts[0]!], ["planner", starts[1]!]] as const)("the %s report stamp compares with its recorded branch, not the default branch", async (role, [, start]) => {
       const w = await world({ projectPath: "clone", env: "all" });
+      await pushBranch(w);
       await start(w);
       // origin/main moves too, so only a comparison with BRANCH can explain the text below.
       await w.r.push();
@@ -757,14 +755,14 @@ describe("checkout freshness", () => {
     describe.each([["researcher", async (w: World) => { await w.research(); return w.rows("researcher")[0]!; }],
       ["planner", async (w: World) => { await w.plan(); return w.rows("planner")[0]!; }]] as const)("%s", (role, spawn) => {
       test("the alert carries Read at <12 hex> right after State, with no stale clause when origin has not moved", async () => {
-        const w = await world({ projectPath: "clone" });
+        const w = await world({ projectPath: "clone", env: "all" });
         const id = await spawn(w);
         await report(w, id);
         expect(alertText(w)).toContain(`State: blocked\nRead at ${w.r.c0.slice(0, 12)}\n`);
       });
 
       test("adds the stale clause exactly when ls-remote returns a different SHA", async () => {
-        const w = await world({ projectPath: "clone" });
+        const w = await world({ projectPath: "clone", env: "all" });
         const id = await spawn(w);
         const tip = await w.r.push();
         const spawnCalls = w.calls.length;
@@ -775,7 +773,7 @@ describe("checkout freshness", () => {
       });
 
       test("keeps the local SHA when ls-remote fails, and the state and alert are still delivered", async () => {
-        const w = await world({ projectPath: "clone" });
+        const w = await world({ projectPath: "clone", env: "all" });
         const id = await spawn(w);
         await git(w.r.chief, "remote", "set-url", "origin", join(w.r.root, "gone.git"));
         await report(w, id);
@@ -784,7 +782,7 @@ describe("checkout freshness", () => {
       });
 
       test("a long result puts the same stamp after State in the report file", async () => {
-        const w = await world({ projectPath: "clone" });
+        const w = await world({ projectPath: "clone", env: "all" });
         const id = await spawn(w);
         const tip = await w.r.push();
         await report(w, id, { state: "blocked", blocker: "stuck", recommendation: "retry", result: "word ".repeat(4_000) });
@@ -811,7 +809,7 @@ describe("checkout freshness", () => {
     });
 
     test("a held ls-remote on a long report: state, seq and pending alert are committed first; after 12 s the alert and the report file both keep Read at <sha> without the comparison", async () => {
-      const w = await world();
+      const w = await world({ projectPath: "clone", env: "all" });
       await w.research();
       const id = w.rows("researcher")[0]!;
       const tip = await w.r.push(); // origin moved, so a working ls-remote would add the comparison
@@ -846,7 +844,7 @@ describe("checkout freshness", () => {
     });
 
     test("a held system.config read is bounded to 5 s: no stamp, no git, the report is delivered", async () => {
-      const w = await world();
+      const w = await world({ projectPath: "clone", env: "all" });
       await w.research();
       const id = w.rows("researcher")[0]!;
       const spawnCalls = w.calls.length;
@@ -914,6 +912,7 @@ describe("checkout freshness", () => {
     async function outputs() {
       const out: Record<string, unknown> = {};
       for (const scenario of FIXTURE) {
+        // Research no longer touches Chief's checkout, so research scenarios are omitted here while staying in FIXTURE to keep the golden hash intact.
         if (scenario.call === "research" || scenario.call === "plan") continue;
         const w = await world({ projectPath: scenario.projectPath });
         if (scenario.behind) await w.r.push();
@@ -1013,10 +1012,13 @@ describe("checkout freshness", () => {
     ];
     const fixtureHash = createHash("sha256").update(FIXTURE.map((s) => `${s.name}|${s.projectPath}`).join("\n")).digest("hex");
     const GOLDEN = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "checkout-freshness-0e3ab0c.json");
+    // Research no longer fast-forwards Chief's checkout or blocks a sharing planner's fast-forward; omit those scenarios while keeping FIXTURE intact for the golden hash.
+    const DROPPED = (name: string) => name.startsWith("research, ") || name === "chief_plan, shared, running researcher";
 
     async function outputs() {
       const out: Record<string, unknown> = {};
       for (const scenario of FIXTURE) {
+        if (DROPPED(scenario.name)) continue;
         const w = await world({ projectPath: scenario.projectPath });
         await w.r.push();
         const replies = await scenario.run(w);
@@ -1048,7 +1050,8 @@ describe("checkout freshness", () => {
       const golden = JSON.parse(await readFile(GOLDEN, "utf8")) as { meta: { head: string; fixtureHash: string }; outputs: Record<string, unknown> };
       expect(golden.meta.head).toBe("0e3ab0c4b7f6aa27cd2bba93ef757e19b3a57610");
       expect(golden.meta.fixtureHash).toBe(fixtureHash);
-      expect(settle(actual)).toEqual(settle(golden.outputs));
+      const expected = Object.fromEntries(Object.entries(golden.outputs).filter(([name]) => !DROPPED(name)));
+      expect(settle(actual)).toEqual(settle(expected));
     }, 120_000);
   });
 });

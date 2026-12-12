@@ -93,6 +93,39 @@ export async function pointBranchAtOrigin(opts: { cwd: string; env: NodeJS.Proce
   }
 }
 
+export const RESEARCH_BASE_PREFIX = "chief-research/";
+
+export type ResearchBase = { ref: string; sha: string; fetchError?: string } | { skipped: string };
+
+/** Fetches `origin/<base>` and points the Chief-owned local ref `refs/heads/chief-research/<base>` at `refs/remotes/origin/<base>`.
+ * Nothing ever checks out that ref, so no checked-out or old-value guard is needed. A failed fetch falls back to the last known `origin/<base>`
+ * with `fetchError` set instead of failing. Never throws, and never touches HEAD, the index, a working tree, or local `<base>`. */
+export async function pointResearchBase(opts: { cwd: string; env: NodeJS.ProcessEnv; base: string; deadline: number }): Promise<ResearchBase> {
+  const { base, deadline } = opts;
+  const git = gitWithin(opts.cwd, opts.env, deadline);
+  const remote = `refs/remotes/origin/${base}`;
+  const ref = `${RESEARCH_BASE_PREFIX}${base}`;
+  const local = `refs/heads/${ref}`;
+  let step = "";
+  try {
+    let fetchError: string | undefined;
+    try {
+      // --refmap= ignores configured fetch mappings, so no other local ref is written by this fetch.
+      await git(["fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--refmap=", "origin", `+refs/heads/${base}:${remote}`]);
+    } catch (error) {
+      fetchError = ((error as Error)?.message === "deadline" ? "timed out" : oneLine(error)) || "git fetch failed";
+    }
+    const sha = (await git(["rev-parse", "--verify", "-q", remote], true)).trim();
+    if (!sha) return { skipped: `no origin/${base} ref` };
+    step = "git update-ref failed";
+    await git(["update-ref", "--no-deref", local, sha]);
+    return { ref, sha, ...(fetchError ? { fetchError } : {}) };
+  } catch (error) {
+    if ((error as Error)?.message === "deadline") return { skipped: "timed out" };
+    return { skipped: step ? `${step}: ${oneLine(error)}` : oneLine(error) };
+  }
+}
+
 /** The commit the checkout is at and, when readable, the commit `origin/<branch>` points to now. Never throws, never changes a ref. */
 export async function commitStamp(opts: { cwd: string; env: NodeJS.ProcessEnv; branch: string; deadline: number }): Promise<{ read: string; head: string | null } | null> {
   const git = gitWithin(opts.cwd, opts.env, opts.deadline);

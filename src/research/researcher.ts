@@ -1,7 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { worktreeEnvironment, type ManagedSpawn } from "./managedSpawn";
-import type { ChiefHost, HostCommands, PermissionMode } from "../host/port";
+import type { ChiefHost, HostCommands, HostSpawnEnvironment, PermissionMode } from "../host/port";
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
@@ -15,7 +15,7 @@ export const RESEARCH_MAX_HELPERS = 6;
 /** One flat object: tool parameters must publish as a JSON Schema of type object. */
 export const researchParams = z.object({
   question: z.string().trim().min(1).max(4_000).describe("The ticket: the issue text or the user's request in full. With no ticket, your question is the ticket."),
-  branch: z.string().trim().min(1).max(300).optional().describe("Run the Researcher in a fresh worktree on this branch instead of your checkout."),
+  branch: z.string().trim().min(1).max(300).optional().describe("Base branch to cut the Researcher's fresh worktree from (latest origin/<branch>); omit for the default branch."),
 });
 type ResearchParams = z.infer<typeof researchParams>;
 
@@ -75,8 +75,8 @@ export interface ResearchDeps {
   /** The machine a project's threads run on, and the host a fresh worktree is created on when Chief's own environment names none. */
   projectHost: (projectId: string) => Promise<string>;
   projectHostId: (projectId: string) => Promise<string | null | undefined>;
-  /** Fast-forwards Chief's checkout before a Researcher reads it; the warning line when it did not. Never throws. */
-  freshenCheckout: (chief: ManagedRow) => Promise<string | null>;
+  /** Prepares `chief-research/<base>` at a freshly fetched `origin/<base>`, or returns a warning on fallback. Never throws. */
+  researchBase: (projectId: string, base: string) => Promise<{ name: string; sha: string; warning?: string } | { warning: string }>;
   clip: (value: string, limit?: number) => string;
   maxResultLength: number;
 }
@@ -85,7 +85,7 @@ export interface ResearchDeps {
 export function createResearcher(deps: ResearchDeps) {
   const {
     db, log, host, managedRow, terminal, isActiveChief, environmentHostId, discover, managedSpawn, launchModes,
-    freshenCheckout, projectHost, projectHostId, clip, maxResultLength,
+    researchBase, projectHost, projectHostId, clip, maxResultLength,
   } = deps;
 
   /** What a chief_research call ended as, mutated by research()'s paths and written once to chief_research_calls. */
@@ -125,7 +125,12 @@ export function createResearcher(deps: ResearchDeps) {
       const chief = await researchCaller(context.threadId, context.projectId, call);
       const started = await startResearcher(params, chief);
       call.outcome = "spawned";
-      return `Started Researcher thread ${started.threadId} (${started.title}). It answers in ${params.branch ? `a fresh worktree on branch ${params.branch}` : "your checkout"} and reports through chief_report; the report arrives as a lifecycle alert. Do not poll: end your turn.${started.warning ? `\n${started.warning}` : ""}`;
+      const where = started.sha && started.base
+        ? `in a fresh worktree from origin/${started.base} at ${started.sha.slice(0, 12)}`
+        : params.branch
+          ? `in a fresh worktree on branch ${params.branch}`
+          : "in a fresh worktree from BB's default base";
+      return `Started Researcher thread ${started.threadId} (${started.title}). It answers ${where} and reports through chief_report; the report arrives as a lifecycle alert. Do not poll: end your turn.${started.warning ? `\n${started.warning}` : ""}`;
     } finally {
       try {
         db.prepare(`INSERT INTO chief_research_calls (caller_thread_id, role, mode, run_id, outcome, started_at, ended_at) VALUES (?, ?, NULL, ?, ?, ?, ?)`)
@@ -137,8 +142,9 @@ export function createResearcher(deps: ResearchDeps) {
   }
 
   /**
-   * Chief's chief_research: the Researcher runs in a thread on Chief's own checkout. Everything that can
-   * be refused (cooldown, quota, no shareable checkout) is refused here, before a thread exists.
+   * Chief's chief_research: every run starts the Researcher in a fresh managed worktree cut from a just-fetched
+   * `origin/<base>` (`params.branch`, else Chief's environment default branch). Everything that can be refused
+   * (cooldown, provider not installed) is refused before any base prep or git runs.
    */
   async function startResearcher(params: ResearchParams, chief: ManagedRow) {
     const live = await host.threads.get(chief.thread_id).catch(() => null);
@@ -152,27 +158,42 @@ export function createResearcher(deps: ResearchDeps) {
     const blocked = hostId ? (providerId && await researchPreflight(hostId, providerId)) || (helperExecution.providerId && helperExecution.providerId !== providerId && await researchPreflight(hostId, helperExecution.providerId)) || null : null;
     if (blocked) throw new Error(`chief_research did not start: ${blocked}. Pick another Researcher or research helper model in Chief settings.`);
     const { branch } = params;
-    // The Researcher reads Chief's working tree, so it must reuse Chief's environment: no fresh worktree fallback.
-    // With a branch it reads its own worktree on that branch instead.
-    if (!branch && !environmentId) {
-      throw new Error("chief_research did not start: Chief's checkout cannot be shared with a Researcher thread (this thread has no reusable environment).");
-    }
+    const base = branch ?? (environmentId ? (await host.environments.get(environmentId).catch(() => null))?.defaultBranch?.trim() || undefined : undefined);
+    const worktreeHostId = hostId ?? await projectHost(chief.project_id);
     const title = `Research · ${clip(params.question, 60)}`;
     const prompt = researcherBrief({ chiefThreadId: chief.thread_id, question: params.question, helperExecution, helperPermissionMode, maxResultLength, commands: host.commands });
-    // After every refusal above: a refused call leaves Chief's checkout as it was.
-    const warning = branch ? undefined : await freshenCheckout(chief);
+    // After every refusal above: a refused call runs no git and creates no research ref.
+    let environment: HostSpawnEnvironment;
+    let baseSynced = false;
+    let rowBranch: string | undefined;
+    let sha: string | undefined;
+    let warning: string | undefined;
+    if (base) {
+      const prepared = await researchBase(chief.project_id, base);
+      if ("name" in prepared) {
+        environment = worktreeEnvironment(worktreeHostId, prepared.name);
+        baseSynced = true;
+        rowBranch = base;
+        sha = prepared.sha;
+        warning = prepared.warning;
+      } else {
+        environment = worktreeEnvironment(worktreeHostId, branch);
+        rowBranch = branch ?? base;
+        warning = prepared.warning;
+      }
+    } else {
+      environment = worktreeEnvironment(worktreeHostId);
+      warning = "Default branch unknown; BB cut the Researcher's worktree from its default base.";
+    }
     const thread = await managedSpawn.launch(managed, {
       projectId: chief.project_id,
-      environment: branch
-        ? worktreeEnvironment(hostId ?? await projectHost(chief.project_id), branch)
-        : { type: "reuse", environmentId: environmentId! },
+      environment,
+      baseSynced,
       title, prompt,
       extra: permissionMode ? { permissionMode } : {},
-      onSpawnError: (error) => new Error(branch
-        ? `chief_research did not start: BB could not run a Researcher thread in a fresh worktree on branch ${branch} (${clip(error instanceof Error ? error.message : String(error), 200)}).`
-        : `chief_research did not start: BB could not run a Researcher thread in Chief's checkout (${clip(error instanceof Error ? error.message : String(error), 200)}). Nothing was started in a fresh worktree.`),
-    }, { role: "researcher", chiefThreadId: chief.thread_id, brief: prompt, ...(branch ? { branch } : {}) });
-    return { threadId: thread.id, title, warning };
+      onSpawnError: (error) => new Error(`chief_research did not start: BB could not run a Researcher thread in a fresh worktree on ${base ?? "the default base"} (${clip(error instanceof Error ? error.message : String(error), 200)}).`),
+    }, { role: "researcher", chiefThreadId: chief.thread_id, brief: prompt, ...(rowBranch ? { branch: rowBranch } : {}) });
+    return { threadId: thread.id, title, warning, base, sha };
   }
 
   return { research };
