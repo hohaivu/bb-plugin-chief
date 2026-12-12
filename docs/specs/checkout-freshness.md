@@ -21,13 +21,13 @@ The checkout freshness domain fast-forwards Chief's checkout only before a plann
 - **Local ref**: the branch ref `refs/heads/<branch>` in the project repository. BB cuts a named-branch worktree from it.
 - **Task branch sync**: the step that points a local ref at origin's tip before a worktree starts. See Task branch base.
 - **Old-value guard**: a ref write that git refuses unless the ref still holds the SHA the caller expects.
-- **Research base**: the Chief-owned local ref `chief-research/<base>`, which nothing checks out. It is pointed at `origin/<base>` before each Researcher worktree is cut, with no checked-out or diverged guard, because only Chief writes it and only to origin SHAs.
+- **Research base**: the Chief-owned local ref `chief-research/<base>`, which nothing checks out. It is pointed at `origin/<base>` before each Researcher worktree is cut. Chief records the SHA it wrote in the repository config, and it moves the ref only when that record matches.
 
 ## Ownership and Entry Points
 
 | Entry point | File | Role |
 | --- | --- | --- |
-| `fastForward`, `commitStamp`, `stampLine`, `pointBranchAtOrigin`, `pointResearchBase` | `src/forge/checkoutSync.ts` | Run git and build the stamp text. `pointBranchAtOrigin` runs the task branch sync's git steps. `pointResearchBase` fetches `origin/<base>` and points the research base at it. |
+| `fastForward`, `commitStamp`, `stampLine`, `pointBranchAtOrigin`, `pointResearchBase`, `isLiteralBranchName` | `src/forge/checkoutSync.ts` | Run git and build the stamp text. `pointBranchAtOrigin` runs the task branch sync's git steps. `pointResearchBase` fetches `origin/<base>` and points the research base at it. `isLiteralBranchName` rejects wildcards and refspecs before any refspec is built. |
 | `freshenChiefCheckout`, `syncChiefCheckout`, `syncTaskBranch`, `researchBase`, `reportStamp`, `serverCheckout`, `stageRead` | `src/runtime/checkout.ts` | Decide whether to fast-forward, run the task branch sync, prepare the research base, and read the stamp. `reportStamp` is an adapter of the report intake. |
 | `createManagedSpawn` (`launch`) | `src/research/managedSpawn.ts` | Run the task branch sync before a managed launch on a named branch, unless the caller passes `baseSynced`. |
 | `startResearcher` | `src/research/researcher.ts` | Set the base, prepare it, and start a Researcher in a fresh worktree. Build the tool reply. |
@@ -38,7 +38,7 @@ The checkout freshness domain fast-forwards Chief's checkout only before a plann
 
 ## Baseline: Behaviour Before the Fast-Forward
 
-This section describes the code before this change. The next sections describe the behaviour after it.
+Historical: this section describes the code before this change. It is not the current contract. The next sections describe the current behaviour.
 
 ### Researcher start
 
@@ -93,13 +93,14 @@ Chief names a branch with `branch` on `chief_plan` or `chief_consult`. The role 
 
 `chief_research` never calls `freshenChiefCheckout`. It prepares a research base instead.
 
-1. `startResearcher` sets the base: `branch` when Chief names one, else the `defaultBranch` of Chief's environment.
-2. `researchBase` runs `pointResearchBase` under a 30 s deadline.
-3. `pointResearchBase` fetches `origin/<base>`. A failed fetch keeps the last known `origin/<base>` and records the reason.
-4. `pointResearchBase` points `refs/heads/chief-research/<base>` at the `origin/<base>` SHA.
-5. `launch` starts the Researcher in a managed worktree cut from `chief-research/<base>`, with `baseSynced` set, so no task branch sync runs.
+1. `startResearcher` refuses an invalid `branch` before any git runs.
+2. `startResearcher` sets the base: `branch` when Chief names one, else the `defaultBranch` of Chief's environment.
+3. `researchBase` runs `pointResearchBase` under a 30 s deadline, in the project checkout on the worktree host.
+4. `pointResearchBase` fetches `origin/<base>` under a sub-deadline that leaves 3 s (`RESEARCH_LOCAL_RESERVE_MS`). A failed or timed-out fetch keeps the last known `origin/<base>` and records the reason.
+5. `pointResearchBase` points `refs/heads/chief-research/<base>` at the `origin/<base>` SHA. It skips the write when Chief does not own the ref or a worktree has it checked out.
+6. `launch` starts the Researcher in a managed worktree cut from `chief-research/<base>`, with `baseSynced` set, so no task branch sync runs.
 
-When `researchBase` returns a warning only, `startResearcher` uses BB's usual base instead (see Research base).
+When `researchBase` returns a warning only, `startResearcher` uses BB's usual base instead: the named `branch` with the task branch sync, or BB's default base when no branch is named (see researcher.md Environment).
 
 ### Fast-forward before a spawn
 
@@ -134,15 +135,15 @@ The sharing value applies only to a planner call without a `branch`.
 
 ### Busy check
 
-A planner is running when it meets all of these conditions:
+A reader blocks the fast-forward when it meets all of these conditions:
 
 - It belongs to this Chief.
 - Its stored state is not terminal.
-- It is a planner whose sharing is not `no`.
 - Its recorded branch is null.
-- Its live status is `active`, `starting`, `stopping`, or `pending`, or the live read fails or times out.
+- It is a planner whose sharing is not `no`, or a Researcher whose live environment is Chief's environment.
+- Its live status is `active`, `starting`, `stopping`, or `pending`, or the live read fails or times out. A Researcher with a failed live read counts as blocking.
 
-A Researcher never blocks, in any state, because it runs in its own worktree. A reader of another Chief never blocks. A reader with a recorded branch never blocks, because it runs in its own worktree.
+A Researcher in its own environment never blocks, in any state. Reason: it reads its own worktree. A Researcher on Chief's environment blocks while it runs. Reason: a Researcher started before the fresh-worktree change still reads Chief's checkout. A reader of another Chief never blocks. A reader with a recorded branch never blocks, because it runs in its own worktree.
 
 ### Skip causes
 
@@ -150,7 +151,7 @@ Each skip causes one warning line and never stops the reader from starting.
 
 | Cause | Warning reason |
 | --- | --- |
-| A planner is running | `planner <id> is still running in it` |
+| A planner or legacy Researcher is running | `<role> <id> is still running in it` |
 | Tracked uncommitted changes | `it has uncommitted changes` |
 | Local commits ahead | `its branch has <n> commit(s) not on origin/<branch>` |
 | Fetch failure | `git fetch failed: <text>` |
@@ -176,7 +177,7 @@ The warning has this form: `Did not fast-forward your checkout to origin/<branch
 The report intake (`report`) calls `reportStamp` for a Researcher or planner report. Worker, reviewer, and advisor alerts do not change.
 
 1. `store.batch` commits the report state, the sequence number, and the pending alert.
-2. `reportStamp` reads the reporter's own checkout. A Researcher reads its own worktree, cut from `chief-research/<base>`.
+2. `reportStamp` reads the reporter's own checkout. A Researcher reads its own worktree, cut from `chief-research/<base>` or, on a fallback, from BB's usual base.
 3. `commitStamp` reads `git rev-parse HEAD`. A failure here omits the stamp.
 4. `commitStamp` then reads `git ls-remote origin refs/heads/<compared branch>`. The compared branch is the recorded branch, else the default branch. A failure here drops only the comparison.
 5. `reportAlert` puts the stamp line after `State:`, clipped to 160 characters. `reportFileBody` puts it after `State:`.
@@ -202,10 +203,10 @@ Each contract carries its reason.
 
 ### Branch start
 
-- A call without `branch` launches with the same environment and freshness calls as before this change. Reason: existing callers must see no change.
-- A call with `branch` never calls `freshenChiefCheckout`. Reason: the reader does not read Chief's checkout.
+- A `chief_plan`, plan consult or advisor call without `branch` launches with the same environment and freshness calls as before this change. Reason: existing planner and advisor callers must see no change. A `chief_research` call does not follow this rule. See Research start and Research base.
+- A `chief_plan` or advisor call with `branch` never calls `freshenChiefCheckout`. Reason: the reader does not read Chief's checkout.
 - Only planners that can be in Chief's checkout delay its fast-forward. A planner with a recorded branch never delays it. Reason: that planner runs in its own worktree.
-- A Researcher never delays the fast-forward. Reason: a Researcher never reads Chief's checkout.
+- A Researcher in its own environment never delays the fast-forward. A legacy Researcher on Chief's environment delays it while it runs. Reason: a new Researcher never reads Chief's checkout, but a legacy one still does.
 - `chief_consult` with both `workerThreadId` and `branch` is refused before any thread exists. Reason: a worker's worktree and branch belong to the worker.
 - `chief_research` from a caller other than Chief is refused before any thread exists. Reason: only Chief starts a Researcher.
 - The Researcher's prompt never contains `branch`. Reason: the Researcher's own `chief_research` call would refuse it.
@@ -243,15 +244,23 @@ Each contract carries its reason.
 
 - `researchBase` never throws. Reason: a failed prep must not stop a spawn.
 - `researchBase` runs under one absolute deadline of 30 s, and each SDK lookup runs under `min(5 s, time left)`. Reason: the same bound as the task branch sync.
+- `researchBase` uses the project source on the worktree host. It skips when that host has no project source, or when the host is not the primary host. Reason: the server runs git only on the primary host, and the ref must exist in the repository the worktree is cut from.
+- `pointResearchBase` returns a skip and runs no git for a base that is not a literal branch name. Reason: a wildcard refspec such as `feature/*` would write several refs.
 - `pointResearchBase` fetches only `refs/heads/<base>` from origin, into `refs/remotes/origin/<base>`. Reason: origin holds the current state of the base.
 - The fetch uses the same arguments as `pointBranchAtOrigin`. Reason: a configured mapping would write other refs.
-- A failed fetch, or a fetch that hits the deadline, counts as a fetch failure. Reason: a failed fetch must not fail the run.
+- The fetch stops 3 s before the absolute deadline (`RESEARCH_LOCAL_RESERVE_MS`). Reason: the cached `origin/<base>` read and the ref write still have time after a slow fetch.
+- A failed fetch, or a fetch that hits its sub-deadline, counts as a fetch failure. Reason: a failed fetch must not fail the run.
 - After a fetch failure, `pointResearchBase` keeps the last known `origin/<base>` and returns its SHA with the reason. Reason: the run starts from the last known base.
 - With no `origin/<base>` ref, `pointResearchBase` returns a skip and writes no ref. Reason: no origin tip exists to point at.
-- `pointResearchBase` writes `refs/heads/chief-research/<base>` with `git update-ref` and no old-value guard. Reason: only Chief writes this ref, and it writes only origin SHAs.
+- `pointResearchBase` skips a `refs/heads/chief-research/<base>` that is symbolic. Reason: a move through it would change its target.
+- `pointResearchBase` skips a `refs/heads/chief-research/<base>` that Chief did not write. Reason: a branch with that name made by a user holds work that a move would drop.
+- Chief records the SHA it wrote in `branch.chief-research/<base>.chiefManagedSha`, in the repository config. A ref counts as Chief's only when its SHA equals that record. Reason: the record is the only proof of ownership the server has.
+- `pointResearchBase` skips a `chief-research/<base>` that a worktree has checked out or is rebasing on. Reason: a move would change that worktree's HEAD and leave its files at the old commit.
+- `pointResearchBase` moves the ref with `git update-ref`, and the old value is the SHA that it read. Reason: git refuses the write when another writer moved the ref after the check.
 - A second call with origin unchanged leaves the same SHA. Reason: a repeat call has no effect.
-- `pointResearchBase` never changes HEAD, the index, a working tree, the local `<base>`, or any other ref. Reason: Chief's checkout may hold work that belongs to the user.
+- `pointResearchBase` never changes HEAD, the index, a working tree, the local `<base>`, or any ref except the research base and its owner record. Reason: Chief's checkout may hold work that belongs to the user.
 - `pointResearchBase` never pushes. Reason: the sync moves refs only.
+- A warning line keeps the SHA it names. The branch name is clipped to 80 characters, and the reason is clipped to the space that is left. Reason: the owner must see which commit the Researcher reads.
 
 ### Deadlines
 
@@ -277,7 +286,8 @@ Each contract carries its reason.
 - The stamp is taken at report time, not at spawn time. It does not prove what the reader saw earlier in the run.
 - "Moved" means a different SHA. It does not mean ancestry or chronology.
 - Every Researcher gets a new worktree, so each research run adds one. See [the decision](../decisions/2026-12-12-researcher-fresh-origin-worktree.md).
-- Each base ever researched keeps one `chief-research/<base>` local ref.
+- Each base ever researched keeps one `chief-research/<base>` local ref and one owner record in the repository config.
+- A user branch named `chief-research/<base>` makes the run take the warning fallback. It is never moved.
 - Chief's cleanup does not remove a Researcher's worktree, because Researcher rows are never cleanup-eligible.
 - Origin is the source of truth for a task branch. The local ref is plumbing that the server moves before each new worktree.
 - A task branch sync may add up to 30 s to a spawn call on a slow network.
