@@ -47,9 +47,9 @@ The Researcher reports through `chief_report`.
 3. `startResearcher` reads Chief's environment and the host of that environment.
 4. `managedSpawn.prepare` resolves the Researcher's execution: the usable pick, else the BB default.
 5. `startResearcher` refuses when the target model cools down or the preflight check blocks it.
-6. `startResearcher` sets the base: `branch`, else the default branch of Chief's environment.
-7. `researchBase` fetches `origin/<base>` and points `chief-research/<base>` at it. A failed fetch keeps the last known SHA.
-8. `managedSpawn.launch` starts the Researcher in a new managed worktree cut from `chief-research/<base>`, with Chief's permission mode, and writes its managed row.
+6. `startResearcher` sets the base: `branch`, else the default branch of Chief's environment. It refuses an invalid `branch` before this step.
+7. `researchBase` fetches `origin/<base>` and points `chief-research/<base>` at it, unless Chief does not own that ref. A failed fetch keeps the last known SHA.
+8. `managedSpawn.launch` starts the Researcher in a new managed worktree with Chief's permission mode, and writes its managed row. The worktree is cut from `chief-research/<base>`, or from the usual base on a fallback (see Environment).
 9. The tool returns the Researcher thread id at once.
 
 ### Caller check
@@ -76,11 +76,12 @@ Every Researcher runs in a new managed worktree. Chief's checkout is never read 
 | Case | Worktree base | Row `branch` | Reply names |
 | --- | --- | --- | --- |
 | Base prepared (`researchBase` succeeds) | `chief-research/<base>`, which equals `origin/<base>` | `<base>` | `origin/<base> at <sha12>` |
-| Fetch failed, last known `origin/<base>` used | `chief-research/<base>` | `<base>` | The last known SHA, plus one warning line |
-| Other prep failure | `branch` with the task branch sync, else BB's default base | `branch` when given, else `<base>` | BB's default base, plus one warning line |
+| Fetch failed, last known `origin/<base>` used | `chief-research/<base>` | `<base>` | `origin/<base> at <sha12>`, plus one warning line |
+| Explicit `branch`, prep skipped or failed | The named `branch`, with the task branch sync | `branch` | `on branch <branch>`, plus one warning line |
+| No `branch`, prep skipped or failed | BB's default base | `<base>` (the default branch) | BB's default base, plus one warning line |
 | Base unknown (no default branch, or Chief's environment unreadable) | BB's default base | none | BB's default base, plus one warning line |
 
-`<base>` is the `branch` param, else the default branch of Chief's environment.
+`<base>` is the `branch` param, else the default branch of Chief's environment. Reason: an explicit branch names the base the owner chose, so the fallback keeps that name.
 
 ### Researcher work
 
@@ -128,20 +129,25 @@ The Researcher reports ready with the Answer: the fact report, the answer and a 
 - `question` is 1 to 4,000 characters after trimming. Reason: not stated in the code.
 - The tool takes no outcome flag. The Researcher always answers. Reason: a design needs a planner.
 - `branch` is optional, 1 to 300 characters, and only Chief may pass it. It names the base of the fresh worktree, in place of the default branch. Reason: only Chief chooses the base.
+- `branch` must be a literal Git branch name. Wildcards, refspecs, whitespace and a leading `-` are refused before any git runs. Reason: a wildcard refspec would write several refs.
 - Every call writes one `chief_research_calls` row. `outcome` is `spawned` or `error`. Reason: the roster counts research calls.
-- Every refusal happens before any thread exists. Reason: a refused call leaves Chief's checkout as it was.
+- Every refusal happens before any thread exists. Reason: a refused call leaves the repository as it was.
 - The reply names the Researcher thread and its title. It names the base it reads, then says `Do not poll: end your turn.` Reason: the report arrives as a lifecycle alert.
 - The title is `Research · <question clipped to 60 characters>`.
 
 ### Research base
 
 - Every Researcher starts in a new managed worktree. Reason: a Researcher must read the latest code on origin, not Chief's checkout.
-- The base is `chief-research/<base>`, a local ref that only Chief writes. Reason: BB cuts a named-branch worktree only from a local ref.
+- The base is `chief-research/<base>`, a local ref that Chief owns. Reason: BB cuts a named-branch worktree only from a local ref.
 - `researchBase` never throws. Reason: a failed prep must not stop the Researcher's spawn.
+- Prep runs in the project checkout on the worktree host, and that host must be the primary host. Reason: a local ref exists only in the repository where it was written.
 - A failed fetch never fails the run. The Researcher starts from the last known `origin/<base>`, and the reply carries one warning line. Reason: a stale base is better than no answer.
-- Any other prep failure starts the Researcher on BB's usual base, with one warning line. Reason: the run still starts.
+- A warning-only prep result on an explicit `branch` starts the Researcher on that branch, with the task branch sync and one warning line. Reason: the owner named that base.
+- A warning-only prep result without `branch` starts the Researcher on BB's default base, with one warning line. Reason: the run still starts.
+- A `chief-research/<base>` ref that Chief did not write is never moved. The run takes the warning-only fallback. Reason: moving it would drop a user's commits or move a checked-out worktree.
 - The Researcher's row `branch` is `<base>` whenever the base is known. Reason: the report stamp compares `origin/<base>`.
 - A Researcher with no known base starts on BB's default base, with the warning `Default branch unknown`. Reason: no base is known to prepare.
+- A warning line keeps the SHA it names. The branch name in it is clipped to 80 characters. Reason: the owner must see which commit the Researcher reads.
 
 ### Researcher start
 
