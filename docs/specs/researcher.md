@@ -26,7 +26,8 @@ The Researcher reports through `chief_report`.
 | --- | --- | --- |
 | `chief_research` | `src/tools/research.ts` | Registers the tool, its params and its description. |
 | `createResearcher` | `src/research/researcher.ts` | Check the caller and write the research call row. |
-| `startResearcher` | `src/research/researcher.ts` | Check the model, cooldown, quota and checkout, then spawn the Researcher. |
+| `startResearcher` | `src/research/researcher.ts` | Check the model, cooldown and quota, prepare the base, then spawn the Researcher in a fresh worktree. |
+| `researchBase` | `src/runtime/checkout.ts` | Fetch `origin/<base>` and point `chief-research/<base>` at it. Never throws. |
 | `researcherBrief` | `src/research/researcher.ts` | Build the Researcher's prompt from `src/prompts/researcher/contract.md`. |
 | `researchStages` | `src/research/researcher.ts` | Fill `src/prompts/research/stages.md`. The planner uses the same file. |
 | `researcherNextLine` | `src/research/researcher.ts` | Give the Next line of a Researcher's alert and roster row. |
@@ -46,9 +47,9 @@ The Researcher reports through `chief_report`.
 3. `startResearcher` reads Chief's environment and the host of that environment.
 4. `managedSpawn.prepare` resolves the Researcher's execution: the usable pick, else the BB default.
 5. `startResearcher` refuses when the target model cools down or the preflight check blocks it.
-6. `startResearcher` refuses when there is no `branch` and no reusable environment.
-7. Without a `branch`, `freshenCheckout` fast-forwards Chief's checkout once.
-8. `managedSpawn.launch` starts the Researcher with Chief's permission mode and writes its managed row.
+6. `startResearcher` sets the base: `branch`, else the default branch of Chief's environment.
+7. `researchBase` fetches `origin/<base>` and points `chief-research/<base>` at it. A failed fetch keeps the last known SHA.
+8. `managedSpawn.launch` starts the Researcher in a new managed worktree cut from `chief-research/<base>`, with Chief's permission mode, and writes its managed row.
 9. The tool returns the Researcher thread id at once.
 
 ### Caller check
@@ -70,11 +71,16 @@ The first failing check decides the refusal.
 
 ### Environment
 
-| Call | Environment | Freshen |
-| --- | --- | --- |
-| No `branch` | Reuses Chief's environment. | Once, after every refusal check. |
-| With `branch` | A fresh worktree on the branch (`worktreeEnvironment`). | No. |
-| No `branch` and no reusable environment | Refused before any spawn. | No. |
+Every Researcher runs in a new managed worktree. Chief's checkout is never read or fast-forwarded.
+
+| Case | Worktree base | Row `branch` | Reply names |
+| --- | --- | --- | --- |
+| Base prepared (`researchBase` succeeds) | `chief-research/<base>`, which equals `origin/<base>` | `<base>` | `origin/<base> at <sha12>` |
+| Fetch failed, last known `origin/<base>` used | `chief-research/<base>` | `<base>` | The last known SHA, plus one warning line |
+| Other prep failure | `branch` with the task branch sync, else BB's default base | `branch` when given, else `<base>` | BB's default base, plus one warning line |
+| Base unknown (no default branch, or Chief's environment unreadable) | BB's default base | none | BB's default base, plus one warning line |
+
+`<base>` is the `branch` param, else the default branch of Chief's environment.
 
 ### Researcher work
 
@@ -121,11 +127,21 @@ The Researcher reports ready with the Answer: the fact report, the answer and a 
 - `chief_research` is Chief-only. Reason: Chief decides when a Researcher runs. A planner uses its own helper threads.
 - `question` is 1 to 4,000 characters after trimming. Reason: not stated in the code.
 - The tool takes no outcome flag. The Researcher always answers. Reason: a design needs a planner.
-- `branch` is optional, 1 to 300 characters, and only Chief may pass it. Reason: a Researcher already reads its own worktree.
+- `branch` is optional, 1 to 300 characters, and only Chief may pass it. It names the base of the fresh worktree, in place of the default branch. Reason: only Chief chooses the base.
 - Every call writes one `chief_research_calls` row. `outcome` is `spawned` or `error`. Reason: the roster counts research calls.
 - Every refusal happens before any thread exists. Reason: a refused call leaves Chief's checkout as it was.
-- The reply names the Researcher thread and its title, then says `Do not poll: end your turn.` Reason: the report arrives as a lifecycle alert.
+- The reply names the Researcher thread and its title. It names the base it reads, then says `Do not poll: end your turn.` Reason: the report arrives as a lifecycle alert.
 - The title is `Research · <question clipped to 60 characters>`.
+
+### Research base
+
+- Every Researcher starts in a new managed worktree. Reason: a Researcher must read the latest code on origin, not Chief's checkout.
+- The base is `chief-research/<base>`, a local ref that only Chief writes. Reason: BB cuts a named-branch worktree only from a local ref.
+- `researchBase` never throws. Reason: a failed prep must not stop the Researcher's spawn.
+- A failed fetch never fails the run. The Researcher starts from the last known `origin/<base>`, and the reply carries one warning line. Reason: a stale base is better than no answer.
+- Any other prep failure starts the Researcher on BB's usual base, with one warning line. Reason: the run still starts.
+- The Researcher's row `branch` is `<base>` whenever the base is known. Reason: the report stamp compares `origin/<base>`.
+- A Researcher with no known base starts on BB's default base, with the warning `Default branch unknown`. Reason: no base is known to prepare.
 
 ### Researcher start
 
@@ -134,7 +150,7 @@ The Researcher reports ready with the Answer: the fact report, the answer and a 
 - A provider with status `not_installed` refuses the call. The message names the provider and asks for another pick. Reason: a provider that is not installed cannot run.
 - A usage window at 100% does not refuse the call. The Researcher starts, and BB logs a warning that names the window and the percent. Reason: the usage reading describes one account.
 - An `unauthenticated` or `expired` status does not refuse the call. BB logs a warning and the Researcher starts. Reason: a pooled or proxied host can still serve the provider.
-- A refused call does not freshen Chief's checkout. Reason: a refusal leaves the checkout as it was.
+- A refused call runs no git and creates no `chief-research/` ref. Reason: a refusal leaves the repository as it was.
 
 ### Researcher rows
 
@@ -145,7 +161,7 @@ The Researcher reports ready with the Answer: the fact report, the answer and a 
 ### Helper threads
 
 - A Researcher spawns at most 6 helper threads (`RESEARCH_MAX_HELPERS`). Reason: a fixed bound keeps quota use safe. The bound is in the prompt only, and no server code enforces it.
-- A helper shares the Researcher's environment. It starts with `--parent-self` and `--lifecycle-owner-thread` set to the Researcher. Reason: the helper reads the same checkout and reports to its Researcher.
+- A helper shares the Researcher's environment. It starts with `--parent-self` and `--lifecycle-owner-thread` set to the Researcher. Reason: the helper reads the same fresh worktree and reports to its Researcher.
 - A helper gets `--provider` and `--model` from its helper execution: the research-helper pick when stored, else the Researcher's execution. Reason: not stated in the code.
 - Each helper prompt states the read-only rule and the facts-only rule. Helpers do not spawn threads.
 - A helper has no managed row and no `chief_*` tools. Reason: not stated in the code.
@@ -178,4 +194,5 @@ The Researcher reports ready with the Answer: the fact report, the answer and a 
 
 - [One planner researches, asks and plans](../decisions/2026-12-08-planner-owns-research.md)
 - [Researcher is a normal agent with a role model](../decisions/2026-11-17-researcher-normal-agent.md)
+- [Every Researcher runs in a fresh origin worktree](../decisions/2026-12-12-researcher-fresh-origin-worktree.md)
 - Related specs: [plan-chains.md](plan-chains.md), [checkout-freshness.md](checkout-freshness.md), [report-intake.md](report-intake.md), [work-list.md](work-list.md).

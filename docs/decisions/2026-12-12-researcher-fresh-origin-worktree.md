@@ -1,0 +1,15 @@
+# Every Researcher runs in a fresh origin worktree
+
+## Context
+
+A Researcher reused Chief's checkout, which can be older than origin. The task branch sync cannot move a local base that a worktree has checked out.
+
+## Decision
+
+Each `chief_research` run starts its Researcher in a new managed worktree. The base is `chief-research/<base>`, a local ref that only Chief writes, pointed at a just-fetched `origin/<base>` before each spawn. Rejected: reusing Chief's checkout (stale, needs a busy guard), moving the local base (a checked-out base refuses it), and passing `origin/<base>` (the provider fetches it and fails on a fetch error).
+
+## Consequence
+
+- Each run adds one worktree, which Chief's cleanup does not remove.
+- Each base ever researched keeps one `chief-research/<base>` local ref.
+- A failed fetch starts the run from the last known `origin/<base>`.
