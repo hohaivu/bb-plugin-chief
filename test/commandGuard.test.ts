@@ -2,7 +2,8 @@ import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, symlinkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import ts from "typescript";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { guardScript, guardShim, installScript, piExtension } from "../src/research/commandGuard";
 
@@ -195,18 +196,16 @@ describe("guard.sh scope", () => {
 });
 
 describe("pi extension", () => {
-  /** The extension text with its few type annotations stripped, evaluated with Node's require and a fake pi that records its handlers. */
+  /** The extension text transpiled to CommonJS, evaluated with Node's require and a fake pi that records its handlers. */
   function load(guardShPath: string) {
-    const code = piExtension(guardShPath)
-      .replace(/^import type .*$/m, "")
-      .replace(/^import \{ spawnSync \} from "node:child_process"$/m, 'const { spawnSync } = require("node:child_process")')
-      .replace("export default function (pi: ExtensionAPI)", "exports.default = function (pi)")
-      .replace(" as { command?: unknown; path?: unknown }", "");
+    const { outputText } = ts.transpileModule(piExtension(guardShPath), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+    const code = outputText;
     const exported: { default?: (pi: unknown) => void } = {};
     new Function("require", "exports", code)(createRequire(import.meta.url), exported);
     const handlers: Record<string, (event: unknown) => Promise<unknown>> = {};
     exported.default!({ on: (name: string, handler: (event: unknown) => Promise<unknown>) => { handlers[name] = handler; } });
-    return handlers.tool_call!;
+    // The second argument of a pi tool_call handler is its context; the tool's cwd is all the extension reads.
+    return (event: unknown, cwd = "/repo") => handlers.tool_call!(event, { cwd });
   }
   const call = (command: unknown, toolName = "bash") => ({ toolName, input: { command } });
 
@@ -238,6 +237,22 @@ describe("pi extension", () => {
     }
     expect(await handler(file("/repo/a.ts", "read"))).toBeUndefined();
     expect(await handler(call("ls | head"))).toBeUndefined();
+  });
+
+  test("write and edit are checked at the path pi resolves: home-relative, at-prefixed, file: and cwd-relative notation, not the literal text", async () => {
+    const dir = readOnlyDir("thread");
+    vi.stubEnv("BB_THREAD_ID", "thr_ro");
+    vi.stubEnv("BB_THREAD_STORAGE", STORAGE);
+    vi.stubEnv("HOME", dirname(STORAGE));
+    const handler = load(join(dir, "guard.sh"));
+    const verdict = async (path: string, cwd?: string, toolName = "write") => !!(await handler({ toolName, input: { path } }, cwd));
+    for (const toolName of ["write", "edit"]) {
+      for (const allowed of ["~/thr_ro/notes.md", `@${STORAGE}/notes.md`, `file://${STORAGE}/notes.md`, "~/thr_ro/a/../b.md"]) expect(await verdict(allowed, "/repo", toolName)).toBe(false);
+      for (const refused of ["~/other/notes.md", "~/thr_ro/../x.md", "~", "@/repo/a.ts", "file:///repo/a.ts"]) expect(await verdict(refused, STORAGE, toolName)).toBe(true);
+    }
+    expect(await verdict("notes.md", STORAGE)).toBe(false);
+    expect(await verdict("notes.md", "/repo")).toBe(true);
+    expect(await verdict("../notes.md", STORAGE)).toBe(true);
   });
 
   test("in a worker thread write and edit pass", async () => {
@@ -347,6 +362,20 @@ describe("install.sh", () => {
     expect(install(dir, home).status).toBe(0);
     expect(readFileSync(settingsPath(home), "utf8")).toBe(text);
     expect(existsSync(`${settingsPath(home)}.chief-guard.bak`)).toBe(false);
+  });
+
+  test("a guard hook that shares an old Bash entry with an unrelated hook: the unrelated hook keeps its matcher and stays alone, only Chief's hook moves to the expanded matcher in an entry after it; second run changes nothing", () => {
+    const dir = guardDir();
+    const guardHook = { type: "command", command: guardCommand(dir), timeout: 5 };
+    const shared = { matcher: "Bash", hooks: [{ type: "command", command: "rtk hook claude" }, guardHook] };
+    const original = JSON.stringify({ hooks: { PreToolUse: [shared, { matcher: "Read", hooks: [] }] } }, null, 2);
+    const home = homeWith(original);
+    expect(install(dir, home).stdout).toContain("upgraded");
+    const first = readFileSync(settingsPath(home), "utf8");
+    expect(JSON.parse(first).hooks.PreToolUse).toEqual([unrelated, hookOf(guardCommand(dir)), { matcher: "Read", hooks: [] }]);
+    expect(readFileSync(`${settingsPath(home)}.chief-guard.bak`, "utf8")).toBe(original);
+    expect(install(dir, home).stdout).toContain("already present");
+    expect(readFileSync(settingsPath(home), "utf8")).toBe(first);
   });
 
   test("a symlinked, private settings file stays a link and keeps its mode; a new settings file is private", () => {

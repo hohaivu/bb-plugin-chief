@@ -161,25 +161,24 @@ export function createArtifacts(ctx: Ctx) {
     return atomicWrite(hostId, join(dataDir, "chief", "guard", "threads", threadId), `${threadId}\n`);
   }
 
-  /** Marks a planner or Researcher thread read-only for the command guard: `read-only/threads/<threadId>` and, when `environmentId` is set,
-   * `read-only/envs/<environmentId>` (helpers share the environment under their own thread ids). Throws when the data dir is unknown. */
-  async function markReadOnly(hostId: string, threadId: string, environmentId: string | null) {
-    const { dir: dataDir, reason } = await hostDataDir(hostId);
-    if (!dataDir) throw new Error(`Host ${hostId}'s BB data dir is unavailable (${reason})`);
-    const base = join(dataDir, "chief", "guard", "read-only");
-    await atomicWrite(hostId, join(base, "threads", threadId), `${threadId}\n`);
-    if (environmentId) await atomicWrite(hostId, join(base, "envs", environmentId), `${environmentId}\n`);
-  }
-
-  /** After a planner or Researcher launch: publishes the guard and marks the thread read-only. The environment is marked too only when this launch
-   * created it as a worktree (never a `reuse` spawn, Chief's environment or a shared checkout). Never throws: a failure only warns. */
+  /** After a planner or Researcher launch: publishes the guard and marks the thread read-only (`read-only/threads/<thread id>` beside guard.sh).
+   * The environment is marked too (`read-only/envs/<environment id>`, helpers share it under their own thread ids) only when this launch
+   * created it as a worktree (never a `reuse` spawn, Chief's environment or a shared checkout). Never throws: each failed step only warns. */
   async function guardReadOnly(hostId: string, thread: { id: string; environmentId: string | null }, spawned: HostSpawnEnvironment) {
+    const warn = (error: unknown) => ctx.bb.log.warn(`Could not mark ${thread.id} read-only for the command guard: ${String(error)}`);
+    let base: string;
     try {
-      await publishGuard(hostId);
-      const fresh = spawned.type !== "reuse" && thread.environmentId ? (await ctx.host.environments.get(thread.environmentId)).isWorktree : false;
-      await markReadOnly(hostId, thread.id, fresh ? thread.environmentId : null);
+      base = join(await publishGuard(hostId), "read-only");
+      await atomicWrite(hostId, join(base, "threads", thread.id), `${thread.id}\n`);
     } catch (error) {
-      ctx.bb.log.warn(`Could not mark ${thread.id} read-only for the command guard: ${String(error)}`);
+      return warn(error);
+    }
+    try {
+      if (spawned.type !== "reuse" && thread.environmentId && (await ctx.host.environments.get(thread.environmentId)).isWorktree) {
+        await atomicWrite(hostId, join(base, "envs", thread.environmentId), `${thread.environmentId}\n`);
+      }
+    } catch (error) {
+      warn(error);
     }
   }
 
@@ -257,6 +256,6 @@ export function createArtifacts(ctx: Ctx) {
     }
     for (const row of rows) void persistBrief(row.thread_id, row.project_id, row.prompt);
   }
-  return { persistBrief, resumeBriefs, readArtifact, readArtifactIfPresent, writeArtifact, writePlan, writeStorageFile, readStorageFile, readStorageFileIfPresent, retryWhileProvisioning, publishHeavy, publishGuard, markGuarded, markReadOnly, guardReadOnly };
+  return { persistBrief, resumeBriefs, readArtifact, readArtifactIfPresent, writeArtifact, writePlan, writeStorageFile, readStorageFile, readStorageFileIfPresent, retryWhileProvisioning, publishHeavy, publishGuard, markGuarded, guardReadOnly };
 }
 

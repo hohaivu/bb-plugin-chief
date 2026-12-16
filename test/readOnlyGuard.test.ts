@@ -75,6 +75,16 @@ describe("read-only guard markers", () => {
     expect(await names(state, "read-only", "threads")).toEqual([]);
   });
 
+  test("a failed environment lookup still leaves the thread marker, warns once and marks no environment", async () => {
+    const state = await setup({ heavyFiles: true });
+    const chief = (await start(state)).threadId;
+    state.harness.sdk.stub("environments.get", async () => { throw new Error("env lookup failed"); });
+    await expect(plan(state, chief, { branch: "feature/x" })).resolves.toContain("Started planner");
+    expect(await names(state, "read-only", "threads")).toEqual([await rowOf(state, "planner")]);
+    expect(await names(state, "read-only", "envs")).toEqual([]);
+    expect(warnings(state, "env lookup failed")).toBe(1);
+  });
+
   test("a failed guard publish still launches the planner and warns once", async () => {
     const state = await setup({ heavyFiles: true });
     state.failWritesMatching(/\/chief\/guard\/[^/]+$/);
