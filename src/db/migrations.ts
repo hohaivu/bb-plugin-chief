@@ -713,4 +713,6 @@ export const MIGRATIONS = [
     `DROP TABLE IF EXISTS chief_retros`,
     `DROP TABLE IF EXISTS chief_scores`,
     `DELETE FROM plugin_meta WHERE key='retros_since'`,
+    // JSON object branch → gate fix run thread id; replaces fixer_thread_id, which nothing writes any more (the store reads it only while this is NULL).
+    `ALTER TABLE review_gates ADD COLUMN fixers TEXT`,
 ];

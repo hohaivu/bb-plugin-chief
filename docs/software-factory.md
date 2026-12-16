@@ -81,14 +81,14 @@ sequenceDiagram
   Note over Chief,Forge: the plugin posts each verdict, a blocked worker and the result on the PR
 
   alt gate decision fix
-    Chief->>FixRun: chief_delegate replaces: first target, kind worker, once
+    Chief->>FixRun: chief_delegate replaces: chain target, kind worker, once per branch with findings
     FixRun->>Forge: git push fix commits and their tests, no docs edits
-    FixRun-->>Chief: report (ready passes the gate, blocked or failed escalates)
+    FixRun-->>Chief: report (ready passes the gate once every fix run is ready, blocked or failed escalates)
   else gate decision docsRepair
     Chief->>SpecWriter: chief_delegate kind spec-writer, replaces the side-lane writer
   end
-  Note over Chief,Owner: a second fix run is refused. A blocked or failed fix run escalates to the owner
-  Note over Chief,Reviewer: gateDecision pass needs a reviewer with no blocking code finding, or a ready fix run, and every docs finding settled. One advisory re-review may start after a green fix run, and it never blocks pass
+  Note over Chief,Owner: a second fix run on one branch is refused. A blocked or failed fix run escalates to the owner
+  Note over Chief,Reviewer: gateDecision pass needs every required fix run ready, and every docs finding settled. One advisory re-review may start after every required fix run is green, and it never blocks pass
 
   opt any other decision only the owner can make
     Chief->>Owner: Need you, also posted with chief_escalate
@@ -139,7 +139,7 @@ flowchart LR
 | Plan | `chief_delegate` refuses new work without `planThreadId` and `wave`. Two exceptions pass: a `replaces` handoff of a prior worker, and an explicit `unplannedReason`. A plan has 1 to 8 implementation waves. A `test` key is refused. |
 | Plan review | No required review. When Chief starts a plan advisor (`chief_consult planThreadId`), the plan review becomes `required` after the launch, and `chief_forge_init`/`chief_delegate` refuse the plan only while that advisor runs. A stopped advisor no longer blocks. Approve → delegate. `request_changes` or blocked → `chief_plan revises`, no second review. |
 | Forge | Chief owns the forge. `chief_forge_init` runs on a chain head with no worker yet. A worker never touches the pull request. |
-| Review | `chief_review` opens the one gate of the plan. The plan's readiness rules refuse it, for example for a design wave or a pending Spec Writer. Later steps follow `gateDecision`. One advisory re-review may run after a green fix run, and it never blocks pass. `skipReview` on `chief_complete` needs a reason. |
+| Review | `chief_review` opens the one gate of the plan. The plan's readiness rules refuse it, for example for a design wave or a pending Spec Writer. Later steps follow `gateDecision`. One advisory re-review may run after every required fix run is green, and it never blocks pass. `skipReview` on `chief_complete` needs a reason. |
 | Complete | `chief_complete` on a gate target needs `gateDecision` to return `pass` for the PR's current head. `skipReview` or `override` with a reason bypass it. A design wave needs the owner's approval. A Spec Writer completes like a worker, on a covering approve, `skipReview` or `override`. |
 | Merge | Only the owner merges. Chief never merges. |
 

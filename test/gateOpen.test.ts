@@ -304,7 +304,7 @@ describe("wave scheduling does not see the gate's actor rows", () => {
     expect(answers(w)).toEqual(before);
 
     w.store.insert({ threadId: "F1", role: "worker", projectId: "proj", chiefThreadId: "chief", title: "Fix F1", state: "ready", status: "idle", kind: "worker", planThreadId: "P", branch: "feature/one" });
-    w.store.batch(() => w.store.setGateActor(KEY, "fixer_thread_id", "F1"));
+    w.store.batch(() => w.store.setGateFixer(KEY, "feature/one", "F1"));
     w.store.reload();
     expect(answers(w)).toEqual(before);
     // Control: a schedule that does not hide gate actors does see the fixer, so the comparison above can fail.

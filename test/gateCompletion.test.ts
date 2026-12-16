@@ -29,7 +29,7 @@ describe("a passed gate completes the target", () => {
     await world.verdict(reviewer, "request_changes");
     const fix = await world.delegateTo({ replaces: worker.threadId, kind: "worker" });
     expect(world.row(fix.threadId)).toMatchObject({ replaces_thread_id: worker.threadId, fix_run: "gate" });
-    expect(world.gate().fixer_thread_id).toBe(fix.threadId);
+    expect(Object.values(JSON.parse(world.gate().fixers))).toEqual([fix.threadId]);
     expect(world.row(worker.threadId).state).not.toBe("complete");
     expect(await refused(world, worker.threadId)).toContain("has not passed (wait)");
     await world.ready(fix.threadId);

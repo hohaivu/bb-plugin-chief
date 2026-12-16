@@ -6,7 +6,7 @@ The review gate ran one tester after every wave, and a corrector fixed wrong tes
 
 ## Decision
 
-- The tester role, the corrector and the evidence-only run are removed. The gate holds one reviewer and at most one fix run.
+- The tester role, the corrector and the evidence-only run are removed. The gate holds one reviewer and at most one fix run. *Amended 2026-12-16: one fix run per independent chain branch, see [one fix run per chain](2026-12-16-one-fix-run-per-chain.md).*
 - Each worker writes and runs the tests of its own wave (R19). The worker rules carry short testing rules: an authoring gate, no test that asserts the wording of a prose file, and a filter on every test command.
 - The fix run is the last repair. Its ready report passes the gate. No test field decides (R15).
 - A reviewer treats a missing regression test for a bug fix, or for a contract that names a test, as a blocking finding. Any other missing test is a nit (R20).

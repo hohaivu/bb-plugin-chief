@@ -32,7 +32,7 @@ test("a stopped fix run without a report is replaced in its own environment", as
   await world.call("chief_stop", { threadId: fix.threadId });
   expect(await refused(world, { replaces: worker.threadId, kind: "worker" })).toContain(`replaces: ${fix.threadId}, kind: worker`);
   const next = await world.delegateTo({ replaces: fix.threadId, kind: "worker" });
-  expect(world.gate().fixer_thread_id).toBe(next.threadId);
+  expect(Object.values(JSON.parse(world.gate().fixers))).toEqual([next.threadId]);
   expect(world.row(fix.threadId).state).toBe("complete");
   expect(world.state.live.get(next.threadId)!.environmentId).toBe(environment);
 });
@@ -161,7 +161,7 @@ describe("the gate's one fix run", () => {
     const fix = await world.delegateTo({ replaces: worker.threadId, kind: "worker" });
     expect(world.row(fix.threadId)).toMatchObject({ role: "worker", kind: null, replaces_thread_id: worker.threadId, fix_run: "gate" });
     expect(world.state.live.get(fix.threadId)!.environmentId).toBe(targetEnvironment);
-    expect(world.gate().fixer_thread_id).toBe(fix.threadId);
+    expect(Object.values(JSON.parse(world.gate().fixers))).toEqual([fix.threadId]);
     expect(world.gate().reviewer_thread_id).toBe(reviewer);
     expect(world.row(worker.threadId).state).not.toBe("complete");
   });
@@ -179,7 +179,7 @@ describe("the gate's one fix run", () => {
     const world = await gateWorld();
     const { worker } = await inFix(world);
     expect(await refused(world, { replaces: worker.threadId })).toContain(`one fix run replaces its first target: chief_delegate (replaces: ${worker.threadId}, kind: worker)`);
-    expect(world.gate().fixer_thread_id).toBeNull();
+    expect(world.gate().fixers).toBeNull();
   });
 
   test("a gate that needs no fix refuses a fix run, and says what it wants instead", async () => {
@@ -251,7 +251,7 @@ describe("a chat fix: a change after completion", () => {
     expect(world.state.live.get(chat.threadId)!.environmentId).toBe(environment);
     const prompt = world.state.spawned.at(-1)!.prompt as string;
     expect(prompt).not.toContain("Totals go negative.");
-    expect(world.gate().fixer_thread_id).not.toBe(chat.threadId);
+    expect(Object.values(JSON.parse(world.gate().fixers ?? "{}"))).not.toContain(chat.threadId);
   });
 
   test("without kind: worker it is refused, naming the route", async () => {
@@ -314,7 +314,7 @@ describe("a gate fix run on a legacy gate", () => {
     world.state.db.prepare("UPDATE review_gates SET tester_thread_id=? WHERE gate_key=?").run(tester.threadId, world.gate().gate_key);
     await world.ready(tester.threadId); // a write: the store reloads the seeded rows
     const fix = await world.delegateTo({ replaces: worker.threadId, kind: "worker" });
-    expect(world.gate().fixer_thread_id).toBe(fix.threadId);
+    expect(Object.values(JSON.parse(world.gate().fixers))).toEqual([fix.threadId]);
     expect(world.state.live.get(fix.threadId)!.environmentId).toBe(targetEnvironment);
   });
 
