@@ -6,7 +6,7 @@ A gate reviewer asks for changes. The fix run then fixes the findings. Until now
 
 ## Decision
 
-- After a ready fix run on a `request_changes` review, one more `chief_review` starts one advisory re-reviewer.
+- After a ready fix run on a `request_changes` review, one more `chief_review` starts one advisory re-reviewer. *Amended 2026-12-16: the re-review waits until every fix run of the gate is ready or complete.*
 - The gate still passes on the green run. The re-review never starts a fix.
 - A gate gets at most one re-review.
 - Amended 2026-12-08: the re-review is opt-in at Chief's discretion, and no rule or alert starts it. Reason: reviewer token cost.

@@ -7,7 +7,7 @@ A gate admits one fix run, and a fix run never changes docs/. On an unplanned ga
 ## Decision
 
 - A Spec Writer may replace a row of an unplanned gate to repair its docs findings. This is a narrow exception to the one-fix-run rule.
-- The exception covers docs repair only. Any other kind replacing a ready fix run stays refused.
+- The exception covers docs repair only. Any other kind replacing a ready fix run stays refused. *Amended 2026-12-16: an unplanned gate has one chain, so its docs repair row is unchanged by [one fix run per chain](2026-12-16-one-fix-run-per-chain.md).*
 - A planned gate keeps its side-lane Spec Writer route. Without one, it escalates.
 
 ## Consequence
