@@ -41,11 +41,13 @@ export function createAlerts(ctx: Ctx) {
   function insertAlert(sourceId: string, targetId: string | null, dedupeKey: string, message: string, label = "Chief lifecycle alert") {
     // The last line is an id a retry finds in the target's queue or events; it is never clipped.
     const id = createHash("sha1").update(dedupeKey).digest("hex").slice(0, 10);
+    // A Chief with an open Need you gets its reminder first, so no child event reads as the owner's answer.
+    const banner = label === "Chief lifecycle alert" && targetId ? ctx.escalationAlertBanner(targetId) : null;
     return db.prepare(`INSERT OR IGNORE INTO alert_outbox
       (dedupe_key, target_thread_id, source_thread_id, message, created_at)
       VALUES (?, ?, ?, ?, ?)`).run(
       dedupeKey, targetId, sourceId,
-      `${clip(`[${label}]\n${message}`, MAX_ALERT_LENGTH - ALERT_MARKER_ROOM)}\n[alert ${id}]`, Date.now(),
+      `${clip(`[${label}]\n${banner ? `${banner}\n` : ""}${message}`, MAX_ALERT_LENGTH - ALERT_MARKER_ROOM)}\n[alert ${id}]`, Date.now(),
     ).changes > 0;
   }
 

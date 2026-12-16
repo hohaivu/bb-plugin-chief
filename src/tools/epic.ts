@@ -20,6 +20,7 @@ export function registerEpicTool(ctx: Ctx) {
       if (!planner || !isEpicPlan(planner) || !ctx.controlsThread(planner, caller.thread_id)) {
         throw new Error(`No managed epic planner ${planThreadId} for this Chief.`);
       }
+      ctx.assertNoOpenEscalation(caller.thread_id, [planThreadId]);
       if (planner.state !== "ready" || planner.last_report_state !== "ready") {
         throw new Error(`Epic planner ${planThreadId} is ${planner.state}: chief_epic needs its ready report (the user's approval of epic.md).`);
       }

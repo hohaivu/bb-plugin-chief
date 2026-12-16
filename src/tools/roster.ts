@@ -24,7 +24,8 @@ export function registerRosterTool(ctx: Ctx) {
         why: z.string().trim().max(2_000).optional(),
         threadId: z.string().trim().min(1).max(64).optional(),
         todoId: z.number().int().optional(),
-      }).optional().describe("Records an owner answer (given in chat or relayed to you) or a sequencing agreement in your decisions file."),
+        escalationId: z.number().int().min(1).optional().describe("Closes this open Need-you escalation once the owner has answered explicitly in chat or via Coordinator relay."),
+      }).optional().describe("Records an owner answer (given in chat or relayed to you) or a sequencing agreement in your decisions file. Only escalationId closes an open Need-you escalation."),
     }),
     async execute({ includeComplete, includeWaiting, includeOthers, todo, decision }, context) {
       const caller = context.threadId ? store.get(context.threadId) : undefined;
@@ -32,6 +33,8 @@ export function registerRosterTool(ctx: Ctx) {
       ctx.touchCallerChief(caller);
       let note = "";
       if (decision?.todoId !== undefined && !todoById.get(decision.todoId, caller.project_id)) throw new Error(`No todo #${decision.todoId} in this project.`);
+      // Validated before any write, so a bad escalationId changes neither chief_todos nor decisions.md.
+      if (decision?.escalationId !== undefined) ctx.requireOpenEscalation(caller.thread_id, decision.escalationId);
       if (todo) {
         const now = Date.now();
         if (todo.id === undefined) {
@@ -48,8 +51,9 @@ export function registerRosterTool(ctx: Ctx) {
         }
         store.reload();
       }
+      const resolved = decision?.escalationId === undefined ? undefined : ctx.resolveEscalation(caller.thread_id, decision.escalationId, decision.text);
       // A todo change rebuilds the after-section; a failed write only adds a note.
-      const written = decision ? await ctx.recordDecision(caller.thread_id, { kind: "decision", ...decision }) : todo ? await ctx.writeDecisions(caller.thread_id, (entries) => entries) : true;
+      const written = decision ? await ctx.recordDecision(caller.thread_id, { kind: "decision", ...decision, threadId: decision.threadId ?? resolved?.thread_id ?? undefined }) : todo ? await ctx.writeDecisions(caller.thread_id, (entries) => entries) : true;
       if (!written) note += "Note: decisions.md was not updated (see the plugin log).\n";
       // The path line comes first and its room is taken before anything else is fitted.
       const head = `Decisions: ${ctx.host.commands.storageDir}/decisions.md\n`;

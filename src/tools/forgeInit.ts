@@ -52,6 +52,7 @@ export function registerForgeInitTool(ctx: Ctx) {
         if (!planner || planner.role !== "planner" || !ctx.controlsThread(planner, caller.thread_id)) {
           throw new Error(`No managed planner ${planThreadId} for this Chief.`);
         }
+        ctx.assertNoOpenEscalation(caller.thread_id, [planThreadId]);
         const reviewRefusal = ctx.planReviewRefusal(planner);
         if (reviewRefusal) throw new Error(reviewRefusal);
         const waves = planWavesFor(planThreadId);
@@ -70,6 +71,8 @@ export function registerForgeInitTool(ctx: Ctx) {
         }
         // The plan base is authoritative for a stacked or branch-based chain: forge, admission and review read the same value.
         const pb = planBase(planThreadId, wave);
+        // A stacked head is cut from the base wave's branch: an open Need you on that wave's workers holds it too.
+        ctx.assertNoOpenEscalation(caller.thread_id, ctx.stackSources(planThreadId, wave));
         if (pb) {
           if (params.base !== undefined && params.base !== pb.base) {
             throw new Error(`Wave ${wave}'s base is fixed by the plan (${pb.base ?? "the parent chain's branch"}); omit base.`);

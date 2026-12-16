@@ -94,8 +94,11 @@ export function registerCli(ctx: Ctx) {
           const projectId = readScope ? readProject : args.one("project") ?? context.projectId ?? (await settings.get()).chiefProject;
           if (!projectId) return fail("status requires --project outside a project thread");
           const managedRows = readScope ? ctx.rosterForChief(readScope, true) : ctx.rosterFor(projectId, true);
+          const shown = new Set(managedRows.map((row) => row.thread_id));
+          const standalone = (readScope ? ctx.openEscalationsForChief(readScope) : ctx.openEscalationsForProject(projectId))
+            .filter((e) => !e.thread_id || !shown.has(e.thread_id)).map((e) => ctx.escalationPendingLine(e, readScope));
           const text = [
-            ...ctx.pendingLines(readScope ? managedRows.filter((row) => row.thread_id !== readScope) : managedRows, ctx.todoLines(projectId, false, readScope)),
+            ...ctx.pendingLines(readScope ? managedRows.filter((row) => row.thread_id !== readScope) : managedRows, ctx.todoLines(projectId, false, readScope), standalone),
             ...managedRows.map((row) => ctx.rosterRowLines(row).join("\n  ")),
           ].join("\n");
           return ok({ sectionId: ctx.storedSectionId(), threads: managedRows.map(ctx.toManaged) }, text);

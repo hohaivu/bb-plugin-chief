@@ -7,6 +7,7 @@ import { createCompletionSnapshot } from "./src/observe/completionSnapshot";
 import { runDailyReport } from "./src/observe/report";
 import { createSweep } from "./src/runtime/sweep";
 import { createSettingsRuntime } from "./src/runtime/settings";
+import { createEscalations } from "./src/runtime/escalations";
 import { createChiefs } from "./src/runtime/chiefs";
 import { createDelegation } from "./src/runtime/delegation";
 import { createNextAction } from "./src/runtime/nextAction";
@@ -60,6 +61,7 @@ export default async function plugin(bb: BbPluginApi) {
   ctx.host = createBbHost(ctx.bb);
   Object.assign(ctx, createSweep(ctx));
   Object.assign(ctx, createSettingsRuntime(ctx));
+  Object.assign(ctx, createEscalations(ctx));
   Object.assign(ctx, createChiefs(ctx));
   Object.assign(ctx, createDelegation(ctx));
   Object.assign(ctx, createNextAction(ctx));

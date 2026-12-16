@@ -14,6 +14,9 @@ The work list is the one place where a Chief reads what is pending: the Pending 
 | Active Chief | A Chief row whose state is not `complete`, `archived` or `deleted` (`isActiveChief`). |
 | Sweep | The pass that completes absorbed supporting rows (`sweep`, `completeAbsorbed`). |
 | `pendingReady` | A flag in `ctx.state` (`src/runtime/context.ts`), set in `server.ts`. The sweep starts on a store reload only after it is set. |
+| Need you | A request that asks the owner for an answer. `chief_escalate` records it. |
+| Open escalation | A row of `chief_escalations` that records a Need you while its state is `open`. See `## Open escalations`. |
+| Active open escalation | An open escalation whose linked thread is not `complete`, `archived` or `deleted`. Only an active open escalation holds work. |
 
 ## Baseline (behaviour at base 310043a)
 
@@ -91,11 +94,11 @@ The work list is the one place where a Chief reads what is pending: the Pending 
 
 | Contract | Reason |
 | --- | --- |
-| The Pending block, the `todo #N` lines and the `after:` collapse line of `chief_roster` equal base for the same state, except the Missing-Report lines and the plan-chain rules in `## Missing-Report line`. With `includeOthers: true`, the "Other Chiefs' todos" section equals base too. | The roster is now the only work list. |
-| The JSON of `bb chief status` equals base for the same state. The text of `bb chief status` equals base for the same state, except the Missing-Report line. | The CLI reads the same state. The text output prints the Pending block (`pendingLines`). The JSON output does not. |
-| `handOver` moves `chief_todos` and undelivered alerts as at base. | A successor must keep the open work. |
+| The Pending block, the `todo #N` lines and the `after:` collapse line of `chief_roster` equal base for the same state, except the Missing-Report lines, the plan-chain rules in `## Missing-Report line` and the open escalation lines in `## Open escalations`. With `includeOthers: true`, the "Other Chiefs' todos" section equals base too. | The roster is now the only work list. |
+| The JSON of `bb chief status` equals base for the same state. The text of `bb chief status` equals base for the same state, except the Missing-Report line and the open escalation lines. | The CLI reads the same state. The text output prints the Pending block (`pendingLines`). The JSON output does not. |
+| `handOver` moves `chief_todos` and undelivered alerts as at base, and it also moves open escalations. | A successor must keep the open work and the owner's open Need you requests. |
 | A Coordinator's roster renders a Children block. Each child entry holds that child's own Pending block. See `coordinator.md`. | A Coordinator owns no managed thread. It reads the work of its children. |
-| The Pending block of a plain Chief equals base for the same state. | The Coordinator change must not alter a plain Chief's work list. |
+| The Pending block of a plain Chief equals base for the same state, except the open escalation lines. | The Coordinator change must not alter a plain Chief's work list. |
 | A plan-chain row renders a Pending line only as `### Plan chains: one owner` states. Its other Pending output equals a219693. | One owner per plan chain gives one line per chain. Reason: four selectors read the chain with different rules. |
 | `handOver` refuses to run when the previous or the next Chief is a Coordinator, and writes nothing. | A Coordinator never owns open work, todos or alerts of a superseded Chief. |
 | The sweep still runs on a store reload once `pendingReady` is set, and on `idle` and `failed` events. | The sweep completes absorbed rows. It does not depend on the panel. |
@@ -308,6 +311,105 @@ The alert is separate from Pending. It reaches Chief once per turn.
 - Each cycle gets at most one `noreport` alert, because the outbox key dedupes it. Reading `chief_roster` sends no alert. Reason: The alert belongs to the end of a turn, not to a read.
 - The alert and Pending differ in scope. Every managed row with a Chief can get the alert. A worker row gets the Pending line. A plan-chain row gets both the alert and, as chain owner, the Pending line.
 
+## Open escalations
+
+An open escalation records a Need you that waits on the owner. It holds the work that depends on the answer until Chief records the owner's explicit answer.
+
+### Storage
+
+**Code:** `src/db/migrations.ts` (`chief_escalations`), `src/runtime/escalations.ts` (`createEscalations`).
+
+- Calling `chief_escalate` creates one row in `chief_escalations` with state `open`.
+- The row stores these columns: `project_id`, `chief_thread_id`, `thread_id`, `request_hash`, `request`, `planner_waiting`, `state`, `answer`, `created_at` and `resolved_at`.
+- `thread_id` is null when the call names no thread. `request_hash` holds the first 12 hex characters of the SHA-1 hash of `request`.
+- A repeat call with the same `chief_thread_id`, `thread_id` and `request_hash` reuses the open row and its `#id`. It creates no duplicate row.
+- Reason: Chief needs durable, server-tracked state. An escalation cannot then be forgotten across turns or compactions.
+
+### Summary
+
+**Code:** `src/runtime/escalations.ts` (`escalationSummary`).
+
+- When the request has a `Decide:` line, with or without bold markers, `escalationSummary` returns its text.
+- When that line has no text, it returns the next non-empty line.
+- Without a `Decide:` line, it returns the first non-empty line of the request.
+- It never returns the `Recommend` section. It collapses runs of whitespace. It clips the result to the caller's limit.
+- Reason: the summary shows the decision question. It never repeats Chief's own recommendation, so Chief cannot take that recommendation for the owner's decision.
+
+### Active filter
+
+**Code:** `src/runtime/escalations.ts` (`isActiveEscalation`, `openEscalationsForChief`, `openEscalationsForThread`, `openEscalationsForGate`, `openEscalationsForProject`).
+
+- An open escalation is active when its linked thread is not `complete`, `archived` or `deleted`.
+- An open escalation without a linked thread is active while its state is `open`.
+- Only active open escalations count as holds. The Pending block, `bb chief status`, `nextAction` and alerts read only these.
+- Reason: archiving or deleting a thread must not leave a permanent hold.
+
+### Pending block and `bb chief status`
+
+**Code:** `src/runtime/roster.ts` (`pendingLines`, `pendingBlock`, `rosterRowLines`), `src/runtime/cli.ts` (`status`).
+
+- Active open escalations appear at the top of `Pending:`, before threads and todos.
+- An escalation whose thread row is not rendered gets a standalone line. The line names the `#id`, the time it opened, its summary and the `chief_roster` call that resolves it.
+- An escalated thread row gets a `waiting on owner:` line. The line names each of its escalations by `#id` and summary, clipped to 100 characters.
+- Escalated thread rows come before other pending thread rows.
+- `bb chief status` lists the standalone lines of its scope. Its scope is one Chief, or else the project.
+- Without active open escalations, the output of `chief_roster` and `bb chief status` does not change.
+- Reason: `clipPendingBlock` never drops an open escalation before normal rows or todos.
+
+### Next-action hold
+
+**Code:** `src/runtime/nextAction.ts` (`nextAction`, `planChainAction`), `src/runtime/escalations.ts` (`escalationHoldLine`).
+
+- A non-terminal thread with an active open escalation gets the hold line from `nextAction`.
+- The hold line replaces the next call. It names the `#id` values, the time of the oldest escalation and the summary of the first.
+- The hold line says that child events, alerts and silence are not the owner's answer. It says Chief never acts on `Recommend` without an owner answer. It names the `chief_roster` call that resolves the escalation.
+- A review gate holds when an active open escalation names one of its targets or actors. In Pending, only the gate's display target shows the hold line. In an alert, every gated row shows it.
+- A row of a plan chain shows the hold line when its chain owner has an active open escalation.
+- Reason: alerts and Pending must never tell Chief to advance work that waits on an unanswered Need you.
+
+### Lifecycle alert banner
+
+**Code:** `src/runtime/alerts.ts` (`insertAlert`), `src/runtime/escalations.ts` (`escalationAlertBanner`).
+
+- `insertAlert` adds a banner to each `Chief lifecycle alert` whose target Chief has active open escalations.
+- The banner lists at most 3 escalations. It clips each summary to 100 characters. It adds `(+N more)` when more escalations exist. It stays at most 450 characters.
+- The banner says the alert is not the owner's answer. It says Chief never acts on `Recommend` without an explicit owner reply.
+- The banner stands above the alert message. The body stays within `MAX_ALERT_LENGTH`. The `[alert <id>]` marker stays at the end, unclipped.
+- Without active open escalations, the alert body does not change.
+- Reason: a child event, on another thread or on the escalated thread, must never look like owner approval.
+
+### Advancing-action guards
+
+**Code:** `src/runtime/escalations.ts` (`assertNoOpenEscalation`), `src/runtime/delegation.ts` (`startWorker`, `continueThread`, `startPlan`), `src/runtime/completion.ts` (`markComplete`), `src/tools/review.ts`, `src/tools/forgeInit.ts`, `src/tools/epic.ts`.
+
+- The guard refuses an advancing call when its target thread has an active open escalation.
+- When the target thread belongs to a review gate, the guard also checks the gate's targets and actors.
+- The guarded calls are `chief_delegate` (with `replaces` or `planThreadId`), `chief_continue`, `chief_complete`, `chief_review` (with `workerThreadId`), `chief_plan` (with `revises`), `chief_forge_init` (with `planThreadId`) and `chief_epic` (with `planThreadId`).
+- The refusal names the open escalation `#id` and its summary. It names the `chief_roster` call that resolves it after an explicit owner answer.
+- Calls on unrelated threads continue. `chief_inspect`, `chief_stop`, `chief_roster`, `chief_escalate` and `chief_sync` are never refused.
+- Reason: independent work must go on. Read and safety tools must stay usable while a Need you is open.
+
+### Resolution
+
+**Code:** `src/tools/roster.ts` (`chief_roster`), `src/runtime/escalations.ts` (`resolveEscalation`, `resolvePlannerWaitingEscalations`), `src/report/reportIntake.ts`.
+
+- An open escalation stays open through child events and silence. Child events include reports, stalls, failures and alerts from other threads.
+- Chief resolves an open escalation with `chief_roster` and `decision: { escalationId, text }`. It does so after the owner answers explicitly, in chat or through `Owner's decision (relayed by Coordinator):`.
+- `decisions-file.md` (DEC-8) defines that call, its checks and its decision entry.
+- A `decision` without `escalationId` resolves nothing. Reason: sequencing agreements and unrelated decisions must not close an open Need you.
+- One exception applies. An escalation opened while its planner had `waiting_on_user` set to 1 has `planner_waiting = 1`. When that planner's `chief_report` clears `waiting_on_user` (1 to 0) without `waitingOnUser`, the escalation resolves in the same `store.batch`. Its answer reads `Owner answered in planner thread.`
+- An escalation with `planner_waiting = 0` never resolves on any report.
+- Reason: the owner answers in the planner thread, and the planner resumes after that answer.
+
+### Hand-over
+
+**Code:** `src/runtime/chiefs.ts` (`handOver`).
+
+- `handOver` moves each open escalation of the superseded Chief to its successor.
+- The move runs in the same `store.batch` as the moves of rows, todos and undelivered alerts.
+- Resolved escalations stay with the superseded Chief.
+- Reason: a replacement Chief must not lose the owner's pending decisions.
+
 ## Entry points
 
 | Item | Code |
@@ -321,3 +423,4 @@ The alert is separate from Pending. It reaches Chief once per turn.
 | Todo storage | `src/runtime/core.ts`: `chief_todos`, `todosForProject`, `closedTodosForProject` |
 | Chief to another Chief | `src/runtime/chiefs.ts`: `handOver` |
 | Startup unpin | `src/runtime/chiefs.ts`: `unpinPendingTab`. `server.ts`: where `pendingReady` is set |
+| Open escalations | `src/runtime/escalations.ts`: `createEscalations`, `escalationSummary`, `assertNoOpenEscalation`. `src/tools/escalate.ts`: `chief_escalate`. `src/tools/roster.ts`: `decision.escalationId`. `src/runtime/alerts.ts`: `insertAlert` banner |
