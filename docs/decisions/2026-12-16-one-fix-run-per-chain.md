@@ -15,4 +15,4 @@ A plan with two unstacked chains had one review gate. Its one fix run replaced t
 
 - Routing relies on the reviewer's `[branch]` tag. An untagged finding falls back to the first chain.
 - A fix on a lower stacked branch does not reach the branches above it. Stacked chains keep one fix run.
-- The gate passes only when every fix run that it admitted is ready or complete.
+- The gate counts one required fix run per branch that the original verdict routes code findings to. It passes only when every required run exists and is ready or complete. An advisory re-review adds no required run and starts only after that.
