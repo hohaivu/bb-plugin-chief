@@ -715,4 +715,7 @@ export const MIGRATIONS = [
     `DELETE FROM plugin_meta WHERE key='retros_since'`,
     // JSON object branch → gate fix run thread id; replaces fixer_thread_id, which nothing writes any more (the store reads it only while this is NULL).
     `ALTER TABLE review_gates ADD COLUMN fixers TEXT`,
+    // An open Need you waits on the owner until Chief resolves it with the owner's explicit answer (chief_roster decision.escalationId).
+    `CREATE TABLE IF NOT EXISTS chief_escalations (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, chief_thread_id TEXT NOT NULL, thread_id TEXT, request_hash TEXT NOT NULL, request TEXT NOT NULL, planner_waiting INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','resolved')), answer TEXT, created_at INTEGER NOT NULL, resolved_at INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS chief_escalations_chief ON chief_escalations (chief_thread_id, state, id)`,
 ];

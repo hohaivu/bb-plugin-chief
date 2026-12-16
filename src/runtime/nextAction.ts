@@ -253,6 +253,8 @@ export function createNextAction(ctx: Ctx) {
     // An epic planner and its advisor have no plan chain: epic.md becomes issues through chief_epic.
     if (planReview.reviewsEpic(row)) {
       const P = row.plan_thread_id;
+      const held = P ? ctx.openEscalationsForThread(P, row.chief_thread_id ?? undefined) : [];
+      if (held.length && (row.state === "ready" || row.state === "blocked")) return ctx.escalationHoldLine(held);
       if (row.state === "ready" || row.state === "blocked") return `The advisor reviewed epic planner ${P}'s epic.md. Relay its full report to the planner: chief_continue (threadId: ${P}) with the advisor's findings${row.report_path ? ` (${row.report_path})` : ""}; the planner corrects epic.md and asks the user to approve it.`;
       return null;
     }
@@ -269,6 +271,11 @@ export function createNextAction(ctx: Ctx) {
     const chain = planReview.owner(row);
     if (!chain.owner || (!forAlert && chain.owner !== row.thread_id)) return null;
     const owner = store.get(chain.owner);
+    // An advisor or revision reports for a chain whose owner waits on the owner's answer: the owner's hold covers the chain.
+    if (owner && owner.thread_id !== row.thread_id && !terminal(owner.state)) {
+      const held = ctx.openEscalationsForThread(owner.thread_id, owner.chief_thread_id ?? undefined);
+      if (held.length) return ctx.escalationHoldLine(held);
+    }
     // A planner asking the user its research decisions (active or blocked) waits on the user, not on Chief.
     if (owner && (chain.kind === "planning" || chain.kind === "revising" || chain.kind === "advising")) {
       const waiting = waitingLine(owner);
@@ -305,10 +312,21 @@ export function createNextAction(ctx: Ctx) {
    * chief_roster's Pending block so the two surfaces never disagree. Purely a
    * function of already-persisted row state — no new columns, no new tracking. */
   function nextAction(row: ManagedRow, forAlert = false): string | null {
+    // An open Need you holds its thread: no imperative call renders until the owner's answer is recorded.
+    if (!terminal(row.state)) {
+      const own = ctx.openEscalationsForThread(row.thread_id, row.chief_thread_id ?? undefined);
+      if (own.length) return ctx.escalationHoldLine(own);
+    }
     if (row.role === "planner" || (row.role === "advisor" && row.plan_thread_id)) return planChainAction(row, forAlert);
     // A gate target or actor renders the gate's one line: on the gate's display target, and on any row in an alert.
     const gated = (row.role === "worker" || row.role === "reviewer") && row.state !== "complete" ? gateOf(row) : null;
-    if (gated) return forAlert || displayTarget(gated.gate, (id) => store.get(id)?.state) === row.thread_id ? gateLine(gated.gate, gated.decision) : null;
+    if (gated) {
+      const shows = forAlert || displayTarget(gated.gate, (id) => store.get(id)?.state) === row.thread_id;
+      // An open Need you on any target or actor holds the whole gate line.
+      const held = ctx.openEscalationsForGate(gated.gate, row.chief_thread_id ?? undefined);
+      if (held.length) return shows ? ctx.escalationHoldLine(held) : null;
+      return shows ? gateLine(gated.gate, gated.decision) : null;
+    }
     // A chat fix run gets no review: its own green run completes it.
     if (row.fix_run === "chat" && row.state === "blocked") return `Chat fix run ${row.thread_id} is blocked: ${clip(row.blocker ?? "", 200)}. Escalate to the user.`;
     if (row.fix_run === "chat" && row.state === "ready") return `Chat fix run ${row.thread_id} is ready. Complete it: chief_complete (threadId: ${row.thread_id}); it marks the pull request ready. No review.`;

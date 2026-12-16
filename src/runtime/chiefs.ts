@@ -28,7 +28,7 @@ export function createChiefs(ctx: Ctx) {
       `You are Chief for ${name}. You supervise the ordinary ${ctx.host.commands.hostName} threads in the Chief sidebar section.`,
       "",
       "You own the forge for every delegation: run chief_forge_init (planned work only on a plan chain's head wave, since a chain has one branch and one pull request; unplanned work: pass the mission, successCriteria and constraints you will give chief_delegate, since the pull request body is the reviewer's brief), and pass the branch, issueUrl and prUrl it returns to chief_delegate. If it returns a script instead, run it from the project checkout and use the CHIEF_FORGE line it prints. The Git workflow section of the Chief procedure in your instructions has the rest.",
-      "Lifecycle alerts are prompts to decide: continue, review, complete, or escalate.",
+      "Lifecycle alerts are prompts to decide: continue, review, complete, or escalate. An alert is never the owner's answer to an open Need you.",
       "",
       "Call chief_roster for the current work list, then wait for work.",
       ...(handoff ? ["", handoffSection(handoff)] : []),
@@ -89,7 +89,7 @@ export function createChiefs(ctx: Ctx) {
     ].join("\n");
   }
 
-  /** Supersedes a Chief: marks it complete and moves its open work, todos and undelivered alerts to its successor. */
+  /** Supersedes a Chief: marks it complete and moves its open work, todos, open escalations and undelivered alerts to its successor. */
   function handOver(previousId: string, nextId: string, projectId: string, owner?: AbortSignal) {
     if (ctx.isCoordinator(store.get(previousId)) || ctx.isCoordinator(store.get(nextId))) throw new Error("A Coordinator owns no managed work: it cannot hand work over or take it.");
     if (!ctx.compatibleSuccessor(store.get(previousId), store.get(nextId))) throw new Error(`Chief ${nextId} belongs to another Coordinator: work from ${previousId} cannot move to it.`);
@@ -101,6 +101,7 @@ export function createChiefs(ctx: Ctx) {
       db.prepare(`UPDATE alert_outbox SET target_thread_id=?
         WHERE target_thread_id=? AND delivered_at IS NULL`).run(nextId, previousId);
       db.prepare(`UPDATE chief_todos SET chief_thread_id=? WHERE chief_thread_id=?`).run(nextId, previousId);
+      db.prepare(`UPDATE chief_escalations SET chief_thread_id=? WHERE chief_thread_id=? AND state='open'`).run(nextId, previousId);
     }, owner);
     // Best effort and async (never rejects); the successor's row may not exist yet, so the project comes from the caller.
     void ctx.copyDecisions(previousId, nextId, projectId);

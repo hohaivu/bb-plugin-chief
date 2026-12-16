@@ -73,6 +73,7 @@ export function createCompletion(ctx: Ctx) {
   async function markComplete(threadId: string, result?: string, override?: string, skipReview?: string) {
     const row = store.get(threadId);
     if (!row || row.role === "chief") throw new Error(`No managed worker or reviewer ${threadId}.`);
+    ctx.assertNoOpenEscalation(row.chief_thread_id ?? undefined, [threadId]);
     const live = await ctx.host.threads.get(threadId);
     if (BUSY_STATUSES.has(live.status)) throw new Error(`Cannot complete ${threadId} while it is ${live.status}.`);
     if (live.deletedAt !== null || live.archivedAt !== null) throw new Error(`Cannot complete ${threadId} because it is not a live thread.`);

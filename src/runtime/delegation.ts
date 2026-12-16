@@ -52,6 +52,7 @@ export function createDelegation(ctx: Ctx) {
     if (params.mode === "epic" && epicRules === undefined) {
       throw new Error("chief_plan did not start: epic mode needs the plugin's epic rules file epic-rules.md (dist/prompts/epic-rules.md or src/prompts/epic-rules.md), which is missing. Reinstall or rebuild the plugin.");
     }
+    if (params.revises) ctx.assertNoOpenEscalation(chief.thread_id, [params.revises]);
     const revision = params.revises ? revisionInput(params.revises, chief.thread_id) : undefined;
     // A revision keeps the binding its original planner had; every refusal below runs before any freshen or spawn.
     const revised = params.revises ? store.get(params.revises) : undefined;
@@ -326,6 +327,7 @@ export function createDelegation(ctx: Ctx) {
     if (params.replaces && (!prior || prior.role !== "worker" || !ctx.controlsThread(prior, chief.thread_id) || prior.project_id !== projectId)) {
       throw new Error(`No managed worker ${params.replaces} for this Chief.`);
     }
+    ctx.assertNoOpenEscalation(chief.thread_id, [params.planThreadId, params.replaces]);
     let priorLive: HostThread | undefined;
     if (prior) {
       priorLive = await ctx.waitIdleAfterReport(prior);
@@ -484,6 +486,7 @@ export function createDelegation(ctx: Ctx) {
     const effectiveChiefId = (callerChief && callerChief.role === "chief")
       ? callerChief.thread_id
       : (row.chief_thread_id ?? undefined);
+    ctx.assertNoOpenEscalation(effectiveChiefId, [threadId]);
     const handoff = `Hand it to a fresh worker instead: ${ctx.replacesCall(row)} ${ctx.sideLane(row) ? "starts a fresh worktree on the same branch and pull request" : "keeps the same worktree, branch, and pull request"}.`;
     if (row.role === "worker" && (row.state === "ready" || row.state === "complete")) {
       throw new Error(`Worker ${threadId} already reported ${row.state}. chief_continue never reuses a finished worker for more work — deferred acceptance criteria, a rebase or restack, or a new task. ${handoff}`);

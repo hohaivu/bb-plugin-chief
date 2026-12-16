@@ -23,6 +23,8 @@ export interface ReportIntakeAdapters {
   writeArtifact(threadId: string, projectId: string, name: string, content: string): Promise<string>;
   /** In-batch outbox write (server.ts writeAlert). */
   writeAlert(row: ManagedRow, key: string, message: string): void;
+  /** In-batch: closes the escalations opened while a planner waited on the user, once its report clears that marker. */
+  resolvePlannerWaitingEscalations?(threadId: string, now: number): void;
   /** Enqueue and deliver (server.ts alertChief). */
   alertChief(row: ManagedRow, key: string, message: string): Promise<boolean>;
   /** In-batch forge comment content builders; they stay in server.ts (docs/specs/forge-comments.md names server.ts as their owner). */
@@ -456,7 +458,7 @@ export function reportFileBody(input: {
 
 /** The one owner of chief_report acceptance and publication: required state commits first, then the optional files and the alert. */
 export function createReportIntake(adapters: ReportIntakeAdapters): { report(threadId: string, params: ReportParams, callerProjectId: string): Promise<boolean> } {
-  const { store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, readEpic, readFacts, snapshot, warn, event } = adapters;
+  const { store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, resolvePlannerWaitingEscalations, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, readEpic, readFacts, snapshot, warn, event } = adapters;
   async function report(threadId: string, params: ReportParams, callerProjectId: string) {
     const found = await lookupRow(threadId, callerProjectId);
     // A row recovered from spawn metadata is only a candidate until the report validates: a rejection writes nothing.
@@ -576,6 +578,8 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         waitingOnUser: params.waitingOnUser ? 1 : 0, now,
       });
       if (!reserved) throw new Error(`Managed thread ${threadId} is already finished and can no longer report.`);
+      // The owner answered in the planner's own thread and it resumed: the Need you it waited on is answered.
+      if (row.role === "planner" && row.waiting_on_user === 1 && !params.waitingOnUser) resolvePlannerWaitingEscalations?.(threadId, now);
       // An epic planner asks for its one advisor round; a decided or running round is never reset.
       if (params.epicReview) store.requestEpicReview(threadId);
       if (row.role === "advisor" && (params.state === "ready" || params.state === "blocked")) {

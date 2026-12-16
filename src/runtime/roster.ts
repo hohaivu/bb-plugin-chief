@@ -4,6 +4,7 @@ import { clip } from "../core/text";
 import { spawnMetadataSchema, type TodoRow } from "../tools/shapes";
 import type { Ctx } from "./context";
 import { isWriter } from "../plan/waveSchedule";
+import { HOLD_PREFIX, escalationSummary } from "./escalations";
 
 const MAX_DECISIONS = 8;
 const MAX_DECISION_LENGTH = 300;
@@ -203,6 +204,7 @@ export function createRoster(ctx: Ctx) {
   }
 
   function rosterRowLines(row: ManagedRow): string[] {
+    const escalations = ctx.openEscalationsForThread(row.thread_id);
     return [
       `${row.role} | ${row.state} | live:${row.status ?? "unknown"} | ${row.title} | ${row.thread_id}`,
       ...(row.kind ? [`kind: ${row.kind}`] : []),
@@ -217,6 +219,7 @@ export function createRoster(ctx: Ctx) {
       ...(row.summary || row.result ? [`result: ${row.summary ?? clip(row.result!, 300)}`] : []),
       ...(row.role === "planner" ? decisionLines(row) : []),
       ...(row.report_path ? [`report: ${row.report_path}`] : []),
+      ...(escalations.length ? [`waiting on owner: ${escalations.map((e) => `escalation #${e.id} (${escalationSummary(e.request, 100)})`).join("; ")}`] : []),
       ...(row.blocker ? [`blocker: ${clip(row.blocker, 200)}`] : []),
       ...(row.recommendation ? [`recommendation: ${clip(row.recommendation, 200)}`] : []),
       ...(row.verdict ? [`verdict: ${row.verdict}`] : []),
@@ -385,12 +388,15 @@ export function createRoster(ctx: Ctx) {
 
   /** The Pending block, in the same wording as the lifecycle alert — "Pending: none."
    * when nothing is, so the block is never silently missing (an empty roster included). */
-  function pendingLines(rows: ManagedRow[], todos: string[] = []): string[] {
-    const pending = rows
+  function pendingLines(rows: ManagedRow[], todos: string[] = [], escalations: string[] = []): string[] {
+    // An escalated row is held by its own hold line: those float first, so clipping never drops a waiting-on-owner item before normal work.
+    const entries = rows
       .map((row) => [row, ctx.nextAction(row)] as const)
-      .filter((entry): entry is [ManagedRow, string] => entry[1] !== null)
+      .filter((entry): entry is [ManagedRow, string] => entry[1] !== null);
+    const held = ([, action]: readonly [ManagedRow, string]) => action.startsWith(HOLD_PREFIX);
+    const pending = [...entries.filter(held), ...entries.filter((entry) => !held(entry))]
       .map(([row, action]) => `- ${row.role} “${row.title}” (${row.thread_id}): ${action}`);
-    return pending.length || todos.length ? ["Pending:", ...pending, ...todos] : ["Pending: none."];
+    return pending.length || todos.length || escalations.length ? ["Pending:", ...escalations, ...pending, ...todos] : ["Pending: none."];
   }
 
   /** Who owns a todo, seen by `viewer` (none = operator shell): "" for the viewer's own. */
@@ -461,7 +467,10 @@ export function createRoster(ctx: Ctx) {
 
   /** The Pending block exactly as chief_roster prints it. */
   function pendingBlock(chiefThreadId: string, includeWaiting = false, limit = 6_000, includeOthers = false) {
-    return clipPendingBlock(pendingLines([...rosterForChief(chiefThreadId)].filter((row) => row.thread_id !== chiefThreadId).reverse(), todoLines(store.get(chiefThreadId)?.project_id, !includeWaiting, chiefThreadId, !includeOthers)), limit);
+    const rows = [...rosterForChief(chiefThreadId)].filter((row) => row.thread_id !== chiefThreadId).reverse();
+    const shown = new Set(rows.map((row) => row.thread_id));
+    const standalone = ctx.openEscalationsForChief(chiefThreadId).filter((e) => !e.thread_id || !shown.has(e.thread_id)).map((e) => ctx.escalationPendingLine(e, chiefThreadId));
+    return clipPendingBlock(pendingLines(rows, todoLines(store.get(chiefThreadId)?.project_id, !includeWaiting, chiefThreadId, !includeOthers), standalone), limit);
   }
   return { INACTIVE_CHIEF_STATES, belongsToChief, chiefStats, controlledTarget, controlsThread, isActiveChief, isCoordinator, isLinkedChild, compatibleSuccessor, liveCoordinatorId, pendingBlock, pendingLines, replacesCall, requireChiefCaller, rerouteSteps, resolveTarget, rosterFor, rosterForChief, rosterRowLines, statsText, taskReviews, todoLine, todoLines };
 }

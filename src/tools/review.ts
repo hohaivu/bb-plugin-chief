@@ -25,6 +25,7 @@ export function registerReviewTool(ctx: Ctx) {
       ctx.requireChiefCaller(caller, "chief_review");
       if (params.workerThreadId) {
         await ctx.controlledTarget(params.workerThreadId, caller);
+        ctx.assertNoOpenEscalation(caller.thread_id, [params.workerThreadId]);
         ctx.touchCallerChief(caller);
         return (await ctx.startReview(caller, params.workerThreadId, params.focus, params.acceptedGaps)).reply;
       }

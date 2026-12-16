@@ -52,6 +52,7 @@ export function registerForgeInitTool(ctx: Ctx) {
         if (!planner || planner.role !== "planner" || !ctx.controlsThread(planner, caller.thread_id)) {
           throw new Error(`No managed planner ${planThreadId} for this Chief.`);
         }
+        ctx.assertNoOpenEscalation(caller.thread_id, [planThreadId]);
         const reviewRefusal = ctx.planReviewRefusal(planner);
         if (reviewRefusal) throw new Error(reviewRefusal);
         const waves = planWavesFor(planThreadId);
