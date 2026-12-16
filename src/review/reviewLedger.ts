@@ -112,6 +112,12 @@ export function createReviewLedger<Row extends LedgerRow>(
     return (db.prepare(`SELECT reviewer_thread_id FROM reviewer_verdicts WHERE worker_thread_id IN (${threadIds.map(() => "?").join(",")}) ORDER BY id DESC LIMIT 1`).get(...threadIds) as { reviewer_thread_id: string } | undefined)?.reviewer_thread_id;
   }
 
+  /** The reviewer of the newest reviewer_verdicts row over these worker ids recorded at or before a time (the verdict a fix run created then was admitted on); undefined when none. */
+  function verdictReviewerAt(threadIds: string[], at: number): string | undefined {
+    if (!threadIds.length) return undefined;
+    return (db.prepare(`SELECT reviewer_thread_id FROM reviewer_verdicts WHERE worker_thread_id IN (${threadIds.map(() => "?").join(",")}) AND at <= ? ORDER BY id DESC LIMIT 1`).get(...threadIds, at) as { reviewer_thread_id: string } | undefined)?.reviewer_thread_id;
+  }
+
   /** The newest verdict on the worker's task chain, with the report it covered; undefined when none was recorded. */
   function newestVerdict(worker: { thread_id: string }) {
     const chain = taskChain(worker.thread_id);
@@ -142,5 +148,5 @@ export function createReviewLedger<Row extends LedgerRow>(
     return counts;
   }
 
-  return { targets, openReview, openReviews, busyReview, covering, isCurrent, taskChain, addTargets, recordVerdict, newestVerdict, newestVerdictAt, newestVerdictReviewer, reviewersWithVerdict, eventCounts };
+  return { targets, openReview, openReviews, busyReview, covering, isCurrent, taskChain, addTargets, recordVerdict, newestVerdict, newestVerdictAt, newestVerdictReviewer, verdictReviewerAt, reviewersWithVerdict, eventCounts };
 }

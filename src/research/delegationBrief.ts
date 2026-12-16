@@ -144,11 +144,12 @@ export type FixRunInput =
   | { run: "chat"; branch: string | null }
   | {
     run: "gate";
-    /** This run's branch, and how many fix chains the gate has: with more than one, the run works on its branch alone. */
+    /** This run's branch, and how many branches the gate fixes: with more than one, the run works on its branch alone. */
     branch: string;
     chainCount: number;
     targets: { threadId: string; branch: string; prUrl: string | null; headSha: string }[];
-    reviewer: { threadId: string; verdict: string | null; verdictPath: string | null; findings: Finding[] } | null;
+    /** The original verdict's reviewer, and its blocking code findings routed to this run's branch. */
+    reviewer: { threadId: string; verdict: string | null; verdictPath: string | null; findings: Finding[] };
   };
 
 /** The `## Fix run` section: the evidence, the rules and the report contract of a gate fix or a chat fix. */
@@ -164,10 +165,10 @@ function fixRunLines(fix: FixRunInput, heavy: string): string[] {
     ];
   }
   const targets = fix.targets.map((target) => `- ${target.threadId}: branch ${target.branch}${target.prUrl ? `, ${target.prUrl}` : ""}, pinned ${target.headSha}`);
-  const evidence = fix.reviewer ? [
+  const evidence = [
     `Reviewer ${fix.reviewer.threadId}: ${fix.reviewer.verdict ?? "no verdict"}${fix.reviewer.verdictPath ? `; verdict file: ${fix.reviewer.verdictPath} (read it in full)` : ""}.`,
-    ...findingLines(fix.reviewer.findings.filter((entry) => !entry.file.startsWith("docs/")), "blocking"),
-  ] : [];
+    ...findingLines(fix.reviewer.findings, "blocking"),
+  ];
   return [
     "", "## Fix run",
     ...(fix.chainCount > 1

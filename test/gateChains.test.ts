@@ -3,9 +3,10 @@ import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { MIGRATIONS } from "../src/db/migrations";
 import { createThreadStore, type GateTarget } from "../src/db/threadStore";
 import type { ManagedRow } from "../src/types";
-import { disposeAll } from "./harness";
+import { disposeAll, withoutAlertMarker } from "./harness";
 import { type GateWorld, gateWorld } from "./gateWorld";
 import { provideSdk } from "./sdk";
+import { ACTION_ROOM } from "../src/reportLimits";
 
 provideSdk(sdkTesting);
 vi.mock("node:child_process", async () => (await import("./execMock")).childProcessMock());
@@ -102,6 +103,56 @@ describe("a plan gate with unstacked chains", () => {
   });
 });
 
+describe("the gate counts every required fix run", () => {
+  test("a ready fix on one branch does not start the advisory re-review while the other branch has no fix run", async () => {
+    const world = await gateWorld();
+    const { a, b, reviewer } = await twoBranchGate(world, { docs: false });
+    const fixA = await world.delegateTo({ replaces: a.threadId, kind: "worker" });
+    // The fixture gate is a task gate with a plan id; chief_review finds a plan's gate by plan:<id>. The ready report reloads the store's cache.
+    world.state.db.prepare("UPDATE managed_threads SET plan_thread_id='PLAN' WHERE thread_id IN (?, ?)").run(a.threadId, b.threadId);
+    world.state.db.prepare("UPDATE review_gates SET gate_key='plan:PLAN' WHERE gate_key=?").run(world.gate().gate_key);
+    await world.ready(fixA.threadId);
+    const answer = String(await world.call("chief_review", { workerThreadId: a.threadId }));
+    expect(answer).toContain(`chief_delegate (replaces: ${b.threadId}, kind: worker)`);
+    expect(world.gate().reviewer_thread_id).toBe(reviewer);
+    const roster = String(await world.call("chief_roster", {}));
+    expect(roster).toContain(`chief_delegate (replaces: ${b.threadId}, kind: worker)`);
+    expect(roster).not.toContain(`chief_complete (threadId: ${a.threadId}`);
+  });
+
+  test("with one fix run started and the other missing, the line does not say the missing run alone passes the gate", async () => {
+    const world = await gateWorld();
+    const { a, b } = await twoBranchGate(world, { docs: false });
+    await world.delegateTo({ replaces: a.threadId, kind: "worker" });
+    const roster = String(await world.call("chief_roster", {}));
+    expect(roster).toContain(`chief_delegate (replaces: ${b.threadId}, kind: worker)`);
+    expect(roster).not.toContain("passes the gate");
+  });
+
+  test("eight unstacked branches with 148-character names keep every complete fix call within the action room", async () => {
+    const world = await gateWorld();
+    const name = (n: number) => `feature/${String(n).padStart(2, "0")}-`.padEnd(148, "x");
+    const { worker: first, reviewer } = await world.gated("Chain 1", { branch: name(1) });
+    const workers = [first];
+    for (let n = 2; n <= 8; n++) {
+      const w = await world.worker(`Chain ${n}`, { branch: name(n) });
+      await world.ready(w.threadId);
+      workers.push(w);
+    }
+    const db = world.state.db;
+    db.prepare(`INSERT INTO managed_threads (thread_id, role, project_id, chief_thread_id, title, state, status, plan_waves, created_at, updated_at) VALUES ('PLAN', 'planner', 'proj_1', ?, 'Plan', 'complete', 'idle', ?, 1, 1)`)
+      .run(world.chief, JSON.stringify(workers.map((_, n) => ({ path: `/p/plan-${n + 1}.md`, dependsOn: [] }))));
+    const [base] = JSON.parse(world.gate().targets) as GateTarget[];
+    db.prepare("UPDATE review_gates SET plan_thread_id='PLAN', targets=? WHERE gate_key=?").run(JSON.stringify(workers.map((w) => ({ ...base!, threadId: w.threadId, branch: w.branch }))), world.gate().gate_key);
+    const findings = workers.map((w, n) => ({ file: `src/${n}.ts`, line: 1, severity: "blocking", message: `[${w.branch}] defect ${n}` }));
+    await world.verdict(reviewer, "request_changes", { findings });
+    const alert = withoutAlertMarker(world.state.sent.at(-1).input[0].text);
+    const next = alert.slice(alert.lastIndexOf("Next"));
+    expect(next.length).toBeLessThanOrEqual(ACTION_ROOM + 40);
+    for (const w of workers) expect(alert).toContain(`chief_delegate (replaces: ${w.threadId}, kind: worker)`);
+  });
+});
+
 describe("a plan gate with stacked chains", () => {
   test("keeps one fix run on the first target, with every finding", async () => {
     const world = await gateWorld();
@@ -118,11 +169,11 @@ describe("a plan gate with stacked chains", () => {
 
 describe("gate fix runs in the store", () => {
   const target = (branch: string): GateTarget => ({ threadId: `T-${branch}`, reportSeq: 1, branch, prUrl: null, headSha: "a".repeat(40), base: "main" });
-  /** A store over a migrated db; `seed` writes rows before the last (backfill) migration runs. */
+  /** A store over a migrated db; `seed` writes rows as an upgraded install has them (fixers NULL). */
   function openStore(seed?: (db: ReturnType<typeof openDb>["db"]) => void) {
     const { db, bb } = openDb();
-    if (seed) { bb.storage.migrate(db, MIGRATIONS.slice(0, MIGRATIONS.findIndex((statement) => statement.includes("json_object(json_extract(targets")))); seed(db); }
     bb.storage.migrate(db, MIGRATIONS);
+    seed?.(db);
     return { db, store: createThreadStore<ManagedRow>(db, { onReload: () => undefined }) };
   }
   function openDb() {
@@ -138,17 +189,33 @@ describe("gate fix runs in the store", () => {
     store.batch(() => store.openGate({ gateKey: "k", projectId: "p", chiefThreadId: "c", planThreadId: "P", targets: [target("a"), target("b")], now: 1 }));
     store.batch(() => store.setGateFixer("k", "a", "x"));
     store.batch(() => store.setGateFixer("k", "b", "y"));
-    expect(store.gate("k")!.fixers).toEqual({ a: "x", b: "y" });
+    expect(store.gate("k")!.fixers).toEqual(new Map([["a", "x"], ["b", "y"]]));
     for (const id of ["x", "y"]) {
       expect(store.gateFor(id)?.gate_key).toBe("k");
       expect(store.isGateActor(id)).toBe(true);
     }
   });
 
-  test("a legacy fixer_thread_id migrates to the first target's branch", () => {
-    const { store } = openStore((db) => db.prepare(`INSERT INTO review_gates (gate_key, project_id, chief_thread_id, targets, fixer_thread_id, created_at) VALUES ('old', 'p', 'c', ?, 'f', 1)`).run(JSON.stringify([target("a"), target("b")])));
-    expect(store.gate("old")!.fixers).toEqual({ a: "f" });
+  const legacyRow = (db: ReturnType<typeof openDb>["db"], fixers: string | null) => db.prepare(`INSERT INTO review_gates (gate_key, project_id, chief_thread_id, targets, fixer_thread_id, fixers, created_at) VALUES ('old', 'p', 'c', ?, 'f', ?, 1)`).run(JSON.stringify([target("a"), target("b")]), fixers);
+
+  test("a row with only fixer_thread_id reads as the first target's branch, and a new run merges into it", () => {
+    const { store } = openStore((db) => legacyRow(db, null));
+    expect(store.gate("old")!.fixers).toEqual(new Map([["a", "f"]]));
+    expect(store.gateFor("f")?.gate_key).toBe("old");
     store.batch(() => store.setGateFixer("old", "b", "g"));
-    expect(store.gate("old")!.fixers).toEqual({ a: "f", b: "g" });
+    expect(store.gate("old")!.fixers).toEqual(new Map([["a", "f"], ["b", "g"]]));
+  });
+
+  test("a fixers map wins over a stale fixer_thread_id", () => {
+    const { store } = openStore((db) => legacyRow(db, JSON.stringify({ b: "g" })));
+    expect(store.gate("old")!.fixers).toEqual(new Map([["b", "g"]]));
+  });
+
+  test("a branch named like an Object.prototype member is an ordinary key", () => {
+    const { store } = openStore();
+    store.batch(() => store.openGate({ gateKey: "k", projectId: "p", chiefThreadId: "c", planThreadId: "P", targets: [target("constructor"), target("b")], now: 1 }));
+    expect(store.gate("k")!.fixers.get("constructor")).toBeUndefined();
+    store.batch(() => store.setGateFixer("k", "constructor", "x"));
+    expect(store.gate("k")!.fixers.get("constructor")).toBe("x");
   });
 });

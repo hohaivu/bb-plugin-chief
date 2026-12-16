@@ -30,23 +30,24 @@ export interface ProgressRow {
 export const neverReported = (row: Pick<ProgressRow, "last_report_state" | "state">) => row.last_report_state === null && ["idle", "blocked", "failed"].includes(row.state);
 
 /** The gate's fix chains: one pinned target per branch that can carry a fix run. Without `independent` (unplanned, stacked or horizontal gates)
- * it is the first target alone; otherwise the first target of each distinct branch, in target order, that is not a Spec Writer. */
+ * it is the first target alone, whatever it is; otherwise the first target of each distinct branch, in target order, that is not a Spec Writer
+ * (a writer never carries a code fix; the first chain is then the first code carrier, not necessarily the gate's first target). */
 export function fixChains(gate: Pick<ReviewGate, "targets">, row: (threadId: string) => Pick<ProgressRow, "kind"> | undefined, independent: boolean): GateTarget[] {
   if (!independent) return [gate.targets[0]!];
   const seen = new Set<string>();
-  return gate.targets.filter((target, index) => {
-    if (seen.has(target.branch) || (index > 0 && isWriter(row(target.threadId)?.kind))) return false;
+  const chains = gate.targets.filter((target) => {
+    if (seen.has(target.branch) || isWriter(row(target.threadId)?.kind)) return false;
     seen.add(target.branch);
     return true;
   });
+  return chains.length ? chains : [gate.targets[0]!];
 }
 
 /** Splits blocking code findings by chain branch. A finding whose message starts with `[<branch>] ` naming a chain goes to it; every other one goes to the first chain. Only branches with findings are keys. */
 export function routeFindings(findings: ReportFinding[], chains: GateTarget[]): Map<string, ReportFinding[]> {
   const routed = new Map<string, ReportFinding[]>();
   for (const finding of findings) {
-    const tag = /^\[([^\]\s]+)\] /.exec(finding.message)?.[1];
-    const branch = chains.find((chain) => chain.branch === tag)?.branch ?? chains[0]!.branch;
+    const branch = chains.find((chain) => finding.message.startsWith(`[${chain.branch}] `))?.branch ?? chains[0]!.branch;
     routed.set(branch, [...(routed.get(branch) ?? []), finding]);
   }
   return routed;
@@ -58,7 +59,8 @@ export type GateDecision<Row> =
   | { kind: "block"; refusal: string }
   | { kind: "restart"; sides: "reviewer"[]; blocked: Row[] }
   | { kind: "wait"; who: Row[] }
-  | { kind: "fix"; codeFindings: number; chains: { branch: string; replaces: string; findings: number }[] }
+  /** required: how many branches the original verdict needs a fix on (the listed chains are those still without a live fix run); reviewer: that verdict's reviewer. */
+  | { kind: "fix"; codeFindings: number; required: number; reviewer: Row; chains: { branch: string; replaces: string; findings: ReportFinding[] }[] }
   | { kind: "docsRepair"; replaces: Row }
   | { kind: "escalate"; why: string }
   | { kind: "pass" };
@@ -73,8 +75,12 @@ export function gateDecision<Row extends ProgressRow>(input: {
   /** The reviewer of the newest recorded verdict on the gate's targets. */
   settledReviewer?: Row;
   writers: Row[];
-  /** The gate's fix chains (fixChains): the first one is always the gate's repair target (repairTarget). */
+  /** The reviewer of the verdict the gate's first fix run was admitted on: only its code findings say which branches need a fix, so an advisory re-review adds no obligation. Absent before any fix run. */
+  originalReviewer?: Row;
+  /** The gate's fix chains (fixChains). */
   chains: GateTarget[];
+  /** Whether the chains are independent branches (an unstacked plan): a finding for a target branch with no chain has no code carrier. */
+  independent?: boolean;
   terminal: (state: string) => boolean;
 }): GateDecision<Row> {
   const { gate, row } = input;
@@ -84,14 +90,15 @@ export function gateDecision<Row extends ProgressRow>(input: {
   const actor = (id: string | null) => (id ? row(id) : undefined);
   // After the fix run, a pending or failed advisory re-review never holds the gate: the last settled verdict stands.
   const named = actor(gate.reviewer_thread_id);
-  const advisoryOpen = Object.keys(gate.fixers).length > 0 && !!input.settledReviewer && named?.thread_id !== input.settledReviewer.thread_id;
+  const advisoryOpen = gate.fixers.size > 0 && !!input.settledReviewer && named?.thread_id !== input.settledReviewer.thread_id;
   const reviewer = advisoryOpen ? input.settledReviewer : named;
   // Legacy tester_thread_id and corrector_thread_id are never read: the reviewer alone holds the gate.
   if (!reviewer || ["failed", "blocked", "archived", "deleted"].includes(reviewer.state)) return { kind: "restart", sides: ["reviewer"], blocked: reviewer?.state === "blocked" ? [reviewer] : [] };
   if (!isReady(reviewer) && reviewer.state !== "complete") return { kind: "wait", who: [reviewer] };
   // Docs findings go only to a Spec Writer repair created after the verdict.
-  const findings = (reviewer!.findings ? JSON.parse(reviewer!.findings) as ReportFinding[] : []).filter((entry) => entry.severity === "blocking");
-  const docsFindings = findings.filter((entry) => entry.file.startsWith("docs/"));
+  const isDocs = (entry: ReportFinding) => entry.file.startsWith("docs/");
+  const blocking = (from: Row) => (from.findings ? JSON.parse(from.findings) as ReportFinding[] : []).filter((entry) => entry.severity === "blocking");
+  const docsFindings = blocking(reviewer!).filter(isDocs);
   // The current repairs: those delegated after the verdict that no later repair replaced.
   const repairs = (input.verdictAt === null ? [] : input.writers.filter((writer) => writer.created_at > input.verdictAt!))
     .filter((writer, _, all) => !all.some((other) => other.replaces_thread_id === writer.thread_id));
@@ -105,16 +112,21 @@ export function gateDecision<Row extends ProgressRow>(input: {
   const docsWait = !!docsFindings.length && !!repair && !isSettled(repair) && !input.terminal(repair.state);
   const done = (fixRow: Row) => isReady(fixRow) || fixRow.state === "complete";
   // A fix run that stopped before it reported is absent: the gate asks for its fix run again.
-  const fixerOf = (branch: string) => { const fixRow = actor(gate.fixers[branch]); return fixRow && !neverReported(fixRow) ? fixRow : undefined; };
-  const codeFindings = findings.length - docsFindings.length;
-  const routed = routeFindings(findings.filter((entry) => !docsFindings.includes(entry)), input.chains);
-  const liveFixers = Object.keys(gate.fixers).flatMap((branch) => fixerOf(branch) ?? []);
+  const fixerOf = (branch: string) => { const fixRow = actor(gate.fixers.get(branch) ?? null); return fixRow && !neverReported(fixRow) ? fixRow : undefined; };
+  // Code fixes are owed by the original verdict alone: a later advisory re-review's findings stay on its row for display.
+  const original = input.originalReviewer ?? reviewer!;
+  const code = blocking(original).filter((entry) => !isDocs(entry));
+  const routed = routeFindings(code, input.chains);
+  // Routed chain order names the blocker first; a registered fix run on no chain follows in registration order.
+  const liveFixers = [...new Set([...input.chains.map((chain) => chain.branch), ...gate.fixers.keys()])].flatMap((branch) => fixerOf(branch) ?? []);
   const blockedFixer = liveFixers.find((fixRow) => fixRow.state === "blocked");
   if (blockedFixer) return { kind: "escalate", why: `fix run ${blockedFixer.thread_id} is blocked: answer its blocker with chief_continue (threadId: ${blockedFixer.thread_id}), or escalate` };
   const failedFixer = liveFixers.find((fixRow) => fixRow.state === "failed");
   if (failedFixer) return { kind: "escalate", why: `fix worker ${failedFixer.thread_id} failed: chief_continue (threadId: ${failedFixer.thread_id}) it, or escalate` };
+  const uncarried = input.independent ? code.find((entry) => gate.targets.some((target) => entry.message.startsWith(`[${target.branch}] `) && !input.chains.some((chain) => chain.branch === target.branch))) : undefined;
+  if (uncarried) return { kind: "escalate", why: `a blocking code finding is on a branch no implementation worker carries (${uncarried.file}:${uncarried.line}): the gate has no code fix run for it` };
   const unfixed = input.chains.filter((chain) => routed.has(chain.branch) && !fixerOf(chain.branch));
-  if (unfixed.length) return { kind: "fix", codeFindings, chains: unfixed.map((chain) => ({ branch: chain.branch, replaces: gate.fixers[chain.branch] ?? chain.threadId, findings: routed.get(chain.branch)!.length })) };
+  if (unfixed.length) return { kind: "fix", codeFindings: code.length, required: routed.size, reviewer: original, chains: unfixed.map((chain) => ({ branch: chain.branch, replaces: gate.fixers.get(chain.branch) ?? chain.threadId, findings: routed.get(chain.branch)! })) };
   const unfinished = liveFixers.filter((fixRow) => !done(fixRow));
   if (unfinished.length) return { kind: "wait", who: unfinished };
   if (docsSettled) return { kind: "pass" };

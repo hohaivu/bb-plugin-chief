@@ -100,6 +100,8 @@ export interface ReviewStartDeps<Row extends ReviewRow> {
     chainGate?: (threadId: string) => { gate: ReviewGate; open: boolean } | undefined;
     /** The gate's one next-call line. Optional: older callers omit it, and a reviewer that is not busy gets the "already runs" reply. */
     nextLine?: (gate: ReviewGate) => string;
+    /** Whether the original verdict still needs a fix run that no live row holds. Optional: older callers omit it, and only the registered fix runs count. */
+    fixMissing?: (gate: ReviewGate) => boolean;
     /** Whether the reviewer's live BB turn is still running. Optional: older callers omit it, and the reviewer counts as busy. */
     reviewerBusy?: (reviewerThreadId: string) => Promise<boolean>;
   };
@@ -242,15 +244,15 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const down = (id: string | null) => { const actor = id ? store.get(id) : undefined; return !actor || ["failed", "blocked", "archived", "deleted"].includes(actor.state); };
       let gate = store.gate(gateKey);
       const existing = !!gate;
-      // After the fix run, the reviewer side is advisory: one re-review when the review asked for changes, every fix run of the gate is ready
-      // and only one reviewer has a verdict since the gate opened. A failed no-verdict advisory attempt uses no budget and is retried with the prior verdict.
+      // After the fix run, the reviewer side is advisory: one re-review when the review asked for changes, every fix run of the gate is ready,
+      // no fix run the original verdict requires is still missing, and only one reviewer has a verdict since the gate opened. A failed no-verdict advisory attempt uses no budget and is retried with the prior verdict.
       const ids = gate ? gate.targets.map((target) => target.threadId) : [];
       const settled = gate ? store.get(ledger.newestVerdictReviewer(ids) ?? "") : undefined;
-      const fixers = gate ? Object.values(gate.fixers).map((id) => store.get(id)) : [];
+      const fixers = gate ? [...gate.fixers.values()].map((id) => store.get(id)) : [];
       const afterFix = fixers.length > 0;
       const advisoryRunning = afterFix && !down(gate!.reviewer_thread_id) && gate!.reviewer_thread_id !== settled?.thread_id;
       const rereview = afterFix && !advisoryRunning && (gate!.reviewer_thread_id === settled?.thread_id || down(gate!.reviewer_thread_id))
-        && settled?.verdict === "request_changes" && fixers.every((fixer) => !!fixer && (isReady(fixer) || fixer.state === "complete"))
+        && settled?.verdict === "request_changes" && fixers.every((fixer) => !!fixer && (isReady(fixer) || fixer.state === "complete")) && !plan.fixMissing?.(gate!)
         && ledger.reviewersWithVerdict(ids, gate!.created_at) === 1;
       const startReviewer = !gate || (afterFix ? rereview : down(gate.reviewer_thread_id));
       if (gate && !startReviewer) {

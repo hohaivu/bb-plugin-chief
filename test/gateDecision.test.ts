@@ -19,9 +19,9 @@ const fixerRow = (over: Partial<Row> = {}) => row("FX", { kind: "worker", replac
 const writerRow = (id: string, over: Partial<Row> = {}) => row(id, { kind: "spec-writer", ...over });
 
 const TARGET: GateTarget = { threadId: "W", reportSeq: 1, branch: "feature/a", prUrl: "https://github.com/acme/shop/pull/1", headSha: "a".repeat(40), base: "main" };
-const gateOf = (over: Partial<ReviewGate> = {}): ReviewGate => ({
+const gateOf = (over: Partial<Omit<ReviewGate, "fixers">> & { fixers?: Record<string, string> } = {}): ReviewGate => ({
   gate_key: "task:W", project_id: "proj_1", chief_thread_id: "CH", plan_thread_id: null, targets: [TARGET],
-  reviewer_thread_id: "RV", tester_thread_id: null, fixers: {}, corrector_thread_id: null, created_at: 1, ...over,
+  reviewer_thread_id: "RV", tester_thread_id: null, corrector_thread_id: null, created_at: 1, ...over, fixers: new Map(Object.entries(over.fixers ?? {})),
 });
 
 const VERDICT_AT = 100;
@@ -30,15 +30,17 @@ const AFTER_VERDICT = 200;
 const TERMINAL = new Set(["complete", "archived", "deleted"]);
 
 /** The gate over `rows` (the target W is added at its pinned report unless a row for it is given). */
-function decide(rows: Row[], over: { gate?: ReviewGate | undefined; writers?: Row[]; startRefusal?: string | null; independent?: boolean } = {}) {
+function decide(rows: Row[], over: { gate?: ReviewGate | undefined; writers?: Row[]; startRefusal?: string | null; independent?: boolean; original?: Row } = {}) {
   const byId = new Map([row("W"), ...rows].map((each) => [each.thread_id, each] as const));
   const writers = over.writers ?? [];
   for (const writer of writers) byId.set(writer.thread_id, writer);
   const gate = "gate" in over ? over.gate : gateOf();
-  return gateDecision({
-    gate, row: (id) => byId.get(id), startRefusal: over.startRefusal ?? null,
+  const decision = gateDecision({
+    gate, row: (id) => byId.get(id), startRefusal: over.startRefusal ?? null, originalReviewer: over.original, independent: over.independent,
     verdictAt: VERDICT_AT, writers, chains: gate ? fixChains(gate, (id) => byId.get(id), over.independent ?? false) : [], terminal: (state) => TERMINAL.has(state),
   });
+  // The routed findings as counts; the reviewer as its id.
+  return decision.kind === "fix" ? { ...decision, reviewer: decision.reviewer.thread_id, chains: decision.chains.map((chain) => ({ ...chain, findings: chain.findings.length })) } : decision;
 }
 
 describe("gateDecision: no gate yet", () => {
@@ -90,11 +92,11 @@ describe("gateDecision: the reviewer reported", () => {
   });
 
   test("request_changes with one blocking code finding is fix", () => {
-    expect(decide([reviewerRow({ verdict: "request_changes" }, [finding("src/totals.ts")])])).toEqual({ kind: "fix", codeFindings: 1, chains: [{ branch: "feature/a", replaces: "W", findings: 1 }] });
+    expect(decide([reviewerRow({ verdict: "request_changes" }, [finding("src/totals.ts")])])).toEqual({ kind: "fix", codeFindings: 1, required: 1, reviewer: "RV", chains: [{ branch: "feature/a", replaces: "W", findings: 1 }] });
   });
 
   test("two code findings are both counted", () => {
-    expect(decide([reviewerRow({ verdict: "request_changes" }, [finding("src/a.ts"), finding("src/b.ts")])])).toEqual({ kind: "fix", codeFindings: 2, chains: [{ branch: "feature/a", replaces: "W", findings: 2 }] });
+    expect(decide([reviewerRow({ verdict: "request_changes" }, [finding("src/a.ts"), finding("src/b.ts")])])).toEqual({ kind: "fix", codeFindings: 2, required: 1, reviewer: "RV", chains: [{ branch: "feature/a", replaces: "W", findings: 2 }] });
   });
 
   test("a nit is not a code finding: approve with only a nit passes", () => {
@@ -102,12 +104,12 @@ describe("gateDecision: the reviewer reported", () => {
   });
 
   test.each(["documentation/x.md", "src/docs/x.ts", "Docs/x.md", "README.md"])("a blocking finding on %s is a code finding (only a path starting with docs/ is docs)", (file) => {
-    expect(decide([reviewerRow({ verdict: "request_changes" }, [finding(file)])])).toEqual({ kind: "fix", codeFindings: 1, chains: [{ branch: "feature/a", replaces: "W", findings: 1 }] });
+    expect(decide([reviewerRow({ verdict: "request_changes" }, [finding(file)])])).toEqual({ kind: "fix", codeFindings: 1, required: 1, reviewer: "RV", chains: [{ branch: "feature/a", replaces: "W", findings: 1 }] });
   });
 
   test("a code finding wins over a docs finding: fix, with only the code finding counted", () => {
     const reviewer = reviewerRow({ verdict: "request_changes" }, [finding("docs/specs/x.md"), finding("src/a.ts")]);
-    expect(decide([reviewer], { writers: [writerRow("SW", { created_at: BEFORE_VERDICT })] })).toEqual({ kind: "fix", codeFindings: 1, chains: [{ branch: "feature/a", replaces: "W", findings: 1 }] });
+    expect(decide([reviewer], { writers: [writerRow("SW", { created_at: BEFORE_VERDICT })] })).toEqual({ kind: "fix", codeFindings: 1, required: 1, reviewer: "RV", chains: [{ branch: "feature/a", replaces: "W", findings: 1 }] });
   });
 });
 
@@ -233,7 +235,7 @@ describe("gateDecision: one fix run per independent chain branch", () => {
   const fixerOn = (id: string, branch: string, over: Partial<Row> = {}) => fixerRow({ thread_id: id, branch, ...over });
 
   test("findings on both branches ask for one fix run each", () => {
-    expect(two([reviewer(both)])).toEqual({ kind: "fix", codeFindings: 2, chains: [
+    expect(two([reviewer(both)])).toEqual({ kind: "fix", codeFindings: 2, required: 2, reviewer: "RV", chains: [
       { branch: "feature/a", replaces: "W", findings: 1 }, { branch: "feature/b", replaces: "W2", findings: 1 },
     ] });
   });
@@ -270,7 +272,43 @@ describe("gateDecision: one fix run per independent chain branch", () => {
 
   test("not independent: one chain, today's single fix run, every finding on it", () => {
     const decision = decide([row("W2"), reviewer(both)], { gate: gateOf({ targets: [TARGET, B] }) });
-    expect(decision).toEqual({ kind: "fix", codeFindings: 2, chains: [{ branch: "feature/a", replaces: "W", findings: 2 }] });
+    expect(decision).toEqual({ kind: "fix", codeFindings: 2, required: 1, reviewer: "RV", chains: [{ branch: "feature/a", replaces: "W", findings: 2 }] });
+  });
+});
+
+describe("gateDecision: the original verdict alone owes code fixes", () => {
+  const B: GateTarget = { ...TARGET, threadId: "W2", branch: "feature/b" };
+  const tagged = (branch: string, file: string) => ({ ...finding(file), message: `[${branch}] Problem in ${file}` });
+  const original = (findings: ReturnType<typeof finding>[]) => reviewerRow({ thread_id: "RV0", verdict: "request_changes" }, findings);
+  const advisory = (findings: ReturnType<typeof finding>[] = [], verdict = "approve") => reviewerRow({ thread_id: "RV", created_at: AFTER_VERDICT, verdict }, findings);
+  const fixerOn = (id: string, branch: string, over: Partial<Row> = {}) => fixerRow({ thread_id: id, branch, ...over });
+  const twoGate = (fixers: Record<string, string>) => gateOf({ targets: [TARGET, B], fixers });
+
+  test("an advisory approve does not pass a gate whose second branch still has no fix run", () => {
+    const rows = [row("W2"), original([tagged("feature/a", "src/a.ts"), tagged("feature/b", "src/b.ts")]), advisory(), fixerOn("FA", "feature/a")];
+    expect(decide(rows, { gate: twoGate({ "feature/a": "FA" }), independent: true, original: rows[1] })).toMatchObject({ kind: "fix", reviewer: "RV0", required: 2, chains: [{ branch: "feature/b", replaces: "W2", findings: 1 }] });
+  });
+
+  test("an advisory finding tagged for another branch adds no fix obligation", () => {
+    const rows = [row("W2"), original([tagged("feature/a", "src/a.ts")]), advisory([tagged("feature/b", "src/b.ts")], "request_changes"), fixerOn("FA", "feature/a")];
+    expect(decide(rows, { gate: twoGate({ "feature/a": "FA" }), independent: true, original: rows[1] })).toEqual({ kind: "pass" });
+  });
+
+  test("a branch named like an Object.prototype member has no fix run until one is named", () => {
+    const odd: GateTarget = { ...TARGET, threadId: "W5", branch: "constructor" };
+    const rows = [reviewerRow({ verdict: "request_changes" }, [finding("src/a.ts")]), row("W5", { branch: "constructor" })];
+    expect(decide(rows, { gate: gateOf({ targets: [odd] }) })).toMatchObject({ kind: "fix", chains: [{ branch: "constructor", replaces: "W5" }] });
+  });
+
+  test("two blocked fix runs name the first chain's, whichever was admitted first", () => {
+    const rows = [row("W2"), original([tagged("feature/a", "src/a.ts"), tagged("feature/b", "src/b.ts")]), fixerOn("FA", "feature/a", { state: "blocked" }), fixerOn("FB", "feature/b", { state: "blocked" })];
+    const decision = decide(rows, { gate: { ...twoGate({ "feature/b": "FB", "feature/a": "FA" }), reviewer_thread_id: "RV0" }, independent: true, original: rows[1] });
+    expect(decision).toMatchObject({ kind: "escalate", why: expect.stringContaining("fix run FA is blocked") });
+  });
+
+  test("a finding for a branch whose only target is a Spec Writer escalates: no code carrier", () => {
+    const rows = [row("SW", { kind: "spec-writer" }), row("W2"), reviewerRow({ verdict: "request_changes" }, [tagged("feature/a", "src/a.ts")])];
+    expect(decide(rows, { gate: gateOf({ targets: [{ ...TARGET, threadId: "SW" }, B] }), independent: true })).toMatchObject({ kind: "escalate", why: expect.stringContaining("no implementation worker carries") });
   });
 });
 
@@ -289,8 +327,22 @@ describe("fixChains and routeFindings", () => {
     expect(fixChains({ targets: [TARGET, B] }, rowKind, false)).toEqual([TARGET]);
   });
 
-  test("a first target that is a writer stays first", () => {
-    expect(fixChains({ targets: [WRITER, B] }, rowKind, true).map((chain) => chain.threadId)).toEqual(["SW", "W2"]);
+  test("independent: a first target that is a writer is no chain", () => {
+    expect(fixChains({ targets: [WRITER, B] }, rowKind, true).map((chain) => chain.threadId)).toEqual(["W2"]);
+  });
+
+  test("independent: a writer on a branch does not hide a later code carrier of that branch", () => {
+    expect(fixChains({ targets: [{ ...TARGET, threadId: "SW" }, SAME, B] }, rowKind, true).map((chain) => chain.threadId)).toEqual(["W3", "W2"]);
+  });
+
+  test("not independent: a first target that is a writer is the one chain", () => {
+    expect(fixChains({ targets: [WRITER, B] }, rowKind, false).map((chain) => chain.threadId)).toEqual(["SW"]);
+  });
+
+  test("a message is matched against each chain's exact `[branch] ` prefix, whatever the branch holds", () => {
+    const odd: GateTarget = { ...TARGET, threadId: "W4", branch: "feature/part]two" };
+    const routed = routeFindings([{ ...finding("src/p.ts"), message: "[feature/part]two] Fix the parser" }], [TARGET, odd]);
+    expect([...routed.keys()]).toEqual(["feature/part]two"]);
   });
 
   test("a finding lands on exactly one branch; only branches with findings are keys", () => {

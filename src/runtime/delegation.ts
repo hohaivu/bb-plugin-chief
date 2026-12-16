@@ -1,11 +1,11 @@
 import { DOCS_WORK_FILE, advisorBrief, plannerBrief, resolveDelegation, workerBrief } from "../research/delegationBrief";
 import { MAX_CARRIED_FAILS, sectionOf } from "../report/reportIntake";
 import { isWriter } from "../plan/waveSchedule";
-import { neverReported, routeFindings } from "../plan/planProgress";
+import { neverReported } from "../plan/planProgress";
 import { worktreeEnvironment } from "../research/managedSpawn";
 import { heavySlotCount } from "../research/heavySlots";
 import { isReady, isSettled } from "../plan/waveSchedule";
-import { repairTarget, type GateTarget, type ReviewGate } from "../db/threadStore";
+import { repairTarget, type ReviewGate } from "../db/threadStore";
 import { CONTINUE_REMINDERS, EPIC_ONLY, planAdmissions, planOnly } from "../core/roles";
 import { type FailEntry, type ManagedRow, type ModelSelection, type ReportFinding, terminal } from "../types";
 import { clip } from "../core/text";
@@ -265,7 +265,8 @@ export function createDelegation(ctx: Ctx) {
     return gated && !gated.gate.plan_thread_id && gated.decision.kind === "docsRepair" && gated.decision.replaces.thread_id === prior!.thread_id ? gated.gate : undefined;
   }
 
-  type FixAdmission = { run: "gate"; gate: ReviewGate; branch: string; chains: GateTarget[] } | { run: "chat"; gate?: undefined };
+  /** A gate fix run carries what justified it: its branch's routed findings, the original verdict's reviewer, and how many branches the gate fixes. */
+  type FixAdmission = { run: "gate"; gate: ReviewGate; branch: string; required: number; findings: ReportFinding[]; reviewer: ManagedRow } | { run: "chat"; gate?: undefined };
 
   /** A replaces: that is a fix run: a gate fix run (replaces its fix chain's target, or that chain's never-reported fix run), or a chat fix
    * (replaces a completed gate target or fix run while its environment lives). Throws on a refused one; null for any other delegation. */
@@ -275,13 +276,14 @@ export function createDelegation(ctx: Ctx) {
     const escalate = (fixer: string) => `The gate already had its fix run (${fixer}): escalate to the user.`;
     /** The gate's fix run on `branch`: refused unless the gate's decision asks for one there. */
     const admit = (branch: string): FixAdmission => {
-      const { decision, chains } = gated!;
-      if (decision.kind !== "fix" || !decision.chains.some((chain) => chain.branch === branch)) throw new Error(`Review gate ${gate!.gate_key} needs no fix run on branch ${branch}. ${ctx.gateLine(gate!, decision)}`);
-      return { run: "gate", gate: gate!, branch, chains };
+      const { decision } = gated!;
+      const owed = decision.kind === "fix" ? decision.chains.find((chain) => chain.branch === branch) : undefined;
+      if (decision.kind !== "fix" || !owed) throw new Error(`Review gate ${gate!.gate_key} needs no fix run on branch ${branch}. ${ctx.gateLine(gate!, decision)}`);
+      return { run: "gate", gate: gate!, branch, required: decision.required, findings: owed.findings, reviewer: decision.reviewer };
     };
     const chain = gated?.chains.find((candidate) => candidate.threadId === prior.thread_id);
     if (gate && chain && kind !== "spec-writer") {
-      const fixerId = gate.fixers[chain.branch];
+      const fixerId = gate.fixers.get(chain.branch);
       const fixer = fixerId ? store.get(fixerId) : undefined;
       if (fixer && neverReported(fixer)) throw new Error(`Fix run ${fixer.thread_id} stopped before it reported and its environment holds its partial work: chief_delegate (replaces: ${fixer.thread_id}, kind: worker).`);
       if (fixerId && prior.state !== "complete") throw new Error(escalate(fixerId));
@@ -290,7 +292,7 @@ export function createDelegation(ctx: Ctx) {
         return admit(chain.branch);
       }
     }
-    const owned = gate && Object.entries(gate.fixers).find(([, id]) => id === prior.thread_id);
+    const owned = gate && [...gate.fixers].find(([, id]) => id === prior.thread_id);
     if (gate && owned && neverReported(prior)) {
       if (kind !== "worker") throw new Error(`Fix run ${prior.thread_id} stopped before it reported, so the gate's fix-run slot is free: chief_delegate (replaces: ${prior.thread_id}, kind: worker).`);
       return admit(owned[0]);
@@ -308,16 +310,13 @@ export function createDelegation(ctx: Ctx) {
   /** The fix run's brief section input: the gate's evidence for a gate fix, only this branch's blocking code findings; nothing replayed for a chat fix. */
   function fixRunBrief(fix: FixAdmission, prior: ManagedRow) {
     if (fix.run === "chat") return { run: "chat" as const, branch: prior.branch };
-    const reviewer = fix.gate.reviewer_thread_id ? store.get(fix.gate.reviewer_thread_id) : undefined;
-    let findings: ReportFinding[] = [];
-    try { findings = reviewer?.findings ? JSON.parse(reviewer.findings) as ReportFinding[] : []; } catch { findings = []; }
-    const own = routeFindings(findings.filter((entry) => entry.severity === "blocking" && !entry.file.startsWith("docs/")), fix.chains).get(fix.branch) ?? [];
+    const { reviewer } = fix;
     return {
       run: fix.run,
       branch: fix.branch,
-      chainCount: fix.chains.length,
+      chainCount: fix.required,
       targets: fix.gate.targets,
-      reviewer: reviewer ? { threadId: reviewer.thread_id, verdict: reviewer.verdict, verdictPath: reviewer.verdict_path, findings: own } : null,
+      reviewer: { threadId: reviewer.thread_id, verdict: reviewer.verdict, verdictPath: reviewer.verdict_path, findings: fix.findings },
     };
   }
 
@@ -351,7 +350,7 @@ export function createDelegation(ctx: Ctx) {
         throw new Error(`The review gate pinned ${prior.thread_id}; fixes go through the gate's fix run on its branch's fix chain target ${owner.threadId}. ${ctx.gateLine(gate, gated.decision)}`);
       }
       // One writable owner per gate: a docs repair waits for the fix run.
-      const busyFixer = isWriter(params.kind) ? Object.values(gate.fixers).map((id) => store.get(id)).find((fixer) => fixer && !terminal(fixer.state) && !isReady(fixer) && !["blocked", "failed"].includes(fixer.state) && fixer.last_report_state !== "blocked") : undefined;
+      const busyFixer = isWriter(params.kind) ? [...gate.fixers.values()].map((id) => store.get(id)).find((fixer) => fixer && !terminal(fixer.state) && !isReady(fixer) && !["blocked", "failed"].includes(fixer.state) && fixer.last_report_state !== "blocked") : undefined;
       if (busyFixer) {
         throw new Error(`Review gate ${gate.gate_key}'s fix run ${busyFixer.thread_id} is still working on the branch: wait for its report, then repair the docs.`);
       }
@@ -359,7 +358,7 @@ export function createDelegation(ctx: Ctx) {
     const docsRepair = docsRepairGate(prior, params.kind);
     // A pinned target or fix run other than the replaced row gives way only when its live BB thread is idle too, not just its managed row.
     const liveBusy = new Set<string>();
-    for (const id of docsRepair ? [...docsRepair.targets.map((target) => target.threadId), ...Object.values(docsRepair.fixers)] : []) {
+    for (const id of docsRepair ? [...docsRepair.targets.map((target) => target.threadId), ...docsRepair.fixers.values()] : []) {
       if (id && id !== prior!.thread_id && BUSY_STATUSES.has((await ctx.host.threads.get(id)).status)) liveBusy.add(id);
     }
     const resolved = resolveDelegation(params, prior);
@@ -399,7 +398,7 @@ export function createDelegation(ctx: Ctx) {
         // A gate fix run works on the pinned targets' branch: its targets do not hold it.
         && !(fix?.gate && fix.gate.targets.some((target) => target.threadId === row.thread_id))
         // A docs repair does not wait on a gate's fixer that is no longer busy; a busy one still holds the branch.
-        && !(isWriter(kind) && gate && !BUSY_STATUSES.has(row.state) && !liveBusy.has(row.thread_id) && Object.values(gate.fixers).includes(row.thread_id))
+        && !(isWriter(kind) && gate && !BUSY_STATUSES.has(row.state) && !liveBusy.has(row.thread_id) && [...gate.fixers.values()].includes(row.thread_id))
         // An unplanned gate's docs repair: its idle targets give way (the repair works on their branch and completes none of them).
         && !(docsRepair && !BUSY_STATUSES.has(row.state) && !liveBusy.has(row.thread_id) && docsRepair.targets.some((target) => target.threadId === row.thread_id))
         // A legacy tester or corrector that is not busy does not hold the branch on the gate's repair paths; a busy one still does, whatever it last reported.
