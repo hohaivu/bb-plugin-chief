@@ -3,6 +3,10 @@ export const SUMMARY_MAX = 800;
 export const MAX_PLAN_LENGTH = 64_000;
 // ponytail: arbitrary cap so a runaway plan can't schedule an unbounded worker chain.
 export const MAX_WAVES = 8;
+// owner cap: independent chains per plan; only substantial separate-module parts split
+export const MAX_CHAIN_HEADS = 3;
+/** Each appended Simplify pass follows a chain of 2+ implementation waves, so there are at most MAX_WAVES / 2 of them. */
+export const MAX_STORED_WAVES = MAX_WAVES + Math.floor(MAX_WAVES / 2);
 export const MAX_REPORT_FAILS = 5;
 export const MAX_FINDINGS = 40;
 export const REPORT_TEXT_MAX = 4_000;

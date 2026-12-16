@@ -820,13 +820,13 @@ describe("docs work list", () => {
     const state = await setup();
     const ctx = await docsChains(state, OWN, true);
 
-    await delegateWave(state, ctx.chief.threadId, ctx.P, 4, { replaces: ctx.w4, kind: "spec-writer" });
+    await delegateWave(state, ctx.chief.threadId, ctx.P, 7, { replaces: ctx.w7, kind: "spec-writer" });
     expect(lastPrompt(state)).not.toContain("Docs work list");
-    const lane = writerOn(state, ctx.P, 4);
-    expect(lane).toMatchObject({ replaces_thread_id: ctx.w4 });
+    const lane = writerOn(state, ctx.P, 7);
+    expect(lane).toMatchObject({ replaces_thread_id: ctx.w7 });
 
-    // The old plan's chain B ends: its wave 7 (Simplify pass) worker stops holding the branch (forced, as putWriter does, then the row cache reloads).
-    state.db.prepare(`UPDATE managed_threads SET state='complete' WHERE thread_id=?`).run(ownerOn(state, ctx.P, 7).thread_id);
+    // The old plan's chain B ends: its wave 8 (Simplify pass) worker stops holding the branch (forced, as putWriter does, then the row cache reloads).
+    state.db.prepare(`UPDATE managed_threads SET state='complete' WHERE thread_id=?`).run(ownerOn(state, ctx.P, 8).thread_id);
     await tool(state, "chief_roster", { todo: { text: "reload the row cache" } }, ctx.chief.threadId);
     const fresh = await plan(state, ctx.chief.threadId, [specImpl(1)]);
     await delegateWave(state, ctx.chief.threadId, fresh.threadId, 1, { replaces: ctx.s5, kind: "spec-writer" });
@@ -845,9 +845,9 @@ describe("docs work list", () => {
     const kinds = await setup();
     const k = await docsChains(kinds, OWN);
     for (const kind of ["worker"]) {
-      await swap(kinds, k.chief, k.P, 7, kinds.db.prepare(`SELECT thread_id FROM managed_threads WHERE plan_thread_id=? AND plan_wave=7 AND role='worker' ORDER BY rowid DESC`).get(k.P)!.thread_id, kind);
+      await swap(kinds, k.chief, k.P, 8, kinds.db.prepare(`SELECT thread_id FROM managed_threads WHERE plan_thread_id=? AND plan_wave=8 AND role='worker' ORDER BY rowid DESC`).get(k.P)!.thread_id, kind);
       expect(lastPrompt(kinds)).not.toContain("Docs work list");
-      await readyIdle(kinds, workerOn(kinds, k.P, 7).thread_id);
+      await readyIdle(kinds, workerOn(kinds, k.P, 8).thread_id);
     }
   });
 
@@ -857,7 +857,7 @@ describe("docs work list", () => {
     const shared = await setup();
     const ctx = await docsChains(shared, OWN);
     forgeAnswers({ [CHAIN_PR]: CHAIN, [CHAIN_B_PR]: CHAIN_B });
-    await reviewerVerdict(shared, await openGate(shared, ctx.chief.threadId, ctx.w4), "request_changes");
+    await reviewerVerdict(shared, await openGate(shared, ctx.chief.threadId, ctx.w7), "request_changes");
     const sharedBrief = await repair(shared, ctx, 5, ctx.s5);
     expect(sharedBrief).toContain("Totals go negative.");
   });

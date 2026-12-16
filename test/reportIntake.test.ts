@@ -6,7 +6,7 @@ import { createReviewLedger } from "../src/review/reviewLedger";
 import { createPlanReview } from "../src/plan/planReview";
 import { BUSY_STATUSES } from "../src/runtime/constants";
 import { MIGRATIONS } from "../src/db/migrations";
-import { heads, parentOf, simplifyWave } from "../src/plan/waveSchedule";
+import { heads, parentOf } from "../src/plan/waveSchedule";
 import { wave } from "./harness";
 import type { ManagedRow, ReportParams } from "../src/types";
 import { createThreadStore, type ThreadInsert } from "../src/db/threadStore";
@@ -634,12 +634,27 @@ describe("checkPlan: every array-plan wave states dependsOn", () => {
     expect(checkPlan(`${wave(1)}\n\n## What we're NOT doing\n- x`)).toEqual([]);
   });
 
-  test("two explicit heads are accepted and the Simplify pass builds on the last one", () => {
+  test("two explicit 1-wave heads are accepted", () => {
     const waves = [W(1, { dependsOn: [] }), W(2, { dependsOn: [] })];
     expect(checkPlan(waves)).toEqual([]);
-    const linked = waves.map((w) => ({ ...w, contracts: contractsOf(w.body) }));
-    expect(heads(linked)).toEqual([1, 2]);
-    expect(simplifyWave(linked, "origin/HEAD")?.dependsOn).toEqual([2]);
+    expect(heads(waves.map((w) => ({ ...w, contracts: contractsOf(w.body) })))).toEqual([1, 2]);
+  });
+
+  const capErrors = (errors: string[]) => errors.filter((line) => line.includes("independent chain heads"));
+  test("three unstacked heads pass, four are refused with one error naming the max of 3", () => {
+    expect(capErrors(checkPlan([1, 2, 3].map((n) => W(n, { dependsOn: [] }))))).toEqual([]);
+    const errors = capErrors(checkPlan([1, 2, 3, 4].map((n) => W(n, { dependsOn: [] }))));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("4 independent chain heads");
+    expect(errors[0]).toContain("max 3");
+  });
+
+  test("a head with stackOn never counts toward the cap", () => {
+    expect(checkPlan([W(1, { dependsOn: [] }), W(2, { dependsOn: [], stackOn: 1 }), W(3, { dependsOn: [], stackOn: 1 }), W(4, { dependsOn: [] })])).toEqual([]);
+  });
+
+  test("a string plan is one head", () => {
+    expect(capErrors(checkPlan(`${wave(1)}\n\n## What we're NOT doing\n- x`))).toEqual([]);
   });
 
   // Backward compatibility: stored plans from before this rule keep reading an omitted dependsOn as the previous wave.

@@ -1,4 +1,4 @@
-import { MAX_WAVES, findingLines } from "../report/reportIntake";
+import { MAX_CHAIN_HEADS, MAX_WAVES, findingLines } from "../report/reportIntake";
 import { type WorkerKind } from "../core/roles";
 import { isWriter } from "../plan/waveSchedule";
 import type { FailEntry } from "../types";
@@ -431,7 +431,7 @@ export function plannerBrief(input: PlannerBriefInput): string {
     ] : []),
     ...(epic
       ? ["", fill(EPIC_MODE, { maxResultLength: String(epic.maxResultLength) }, "planner/epic-mode.md", commandValues(commands)), "", fill(epic.rules.trim(), {}, "epic-rules.md", commandValues(commands))]
-      : ["", "## Working contract", `- Split the work into at most ${MAX_WAVES} waves.`]),
+      : ["", "## Working contract", `- Split the work into at most ${MAX_WAVES} waves and at most ${MAX_CHAIN_HEADS} independent chain heads (dependsOn [] without stackOn).`]),
   ].join("\n");
 }
 
