@@ -47,21 +47,16 @@ describe("read-only guard markers", () => {
     expect(await names(state, "read-only", "envs")).toEqual([]);
   });
 
-  test("a Researcher in a fresh worktree marks its thread and environment; one reusing Chief's environment marks only its thread", async () => {
+  test("every Researcher runs in a fresh worktree and marks its thread and environment", async () => {
     const state = await setup({ heavyFiles: true });
     const chief = (await start(state)).threadId;
     await research(state, chief);
-    const reusing = await rowOf(state, "researcher");
-    expect(state.spawned.findLast((args) => args.pluginMetadata?.role === "researcher").environment.type).toBe("reuse");
-    expect(await names(state, "read-only", "threads")).toEqual([reusing]);
-    expect(await names(state, "read-only", "envs")).toEqual([]);
-
     await research(state, chief, { branch: "feature/pr-head" });
     const rows = (await status(state)).threads.filter((row) => row.role === "researcher").map((row) => row.threadId as string);
-    const fresh = rows.find((id) => id !== reusing)!;
-    expect(await names(state, "read-only", "threads")).toEqual([reusing, fresh].sort());
-    expect(await names(state, "read-only", "envs")).toEqual([envOf(state, fresh)]);
-    expect(envOf(state, fresh)).not.toBe(envOf(state, chief));
+    expect(rows).toHaveLength(2);
+    expect(await names(state, "read-only", "threads")).toEqual([...rows].sort());
+    expect(await names(state, "read-only", "envs")).toEqual(rows.map((id) => envOf(state, id)).sort());
+    for (const id of rows) expect(envOf(state, id)).not.toBe(envOf(state, chief));
   });
 
   test("a failed marker write still launches the planner and the Researcher, and warns once each", async () => {
