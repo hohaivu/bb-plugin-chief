@@ -4,7 +4,8 @@ import { join } from "node:path";
 import * as sdkTesting from "@get-bb/plugin-sdk/testing";
 import { escalationSummary } from "../src/runtime/escalations";
 import { MAX_ALERT_LENGTH } from "../src/core/text";
-import { NO_DEVIATIONS, PLAN_FIXTURE, chiefReview, delegate, disposeAll, execFileMock, ghHead, setup, start, status } from "./harness";
+import { NO_DEVIATIONS, PLAN_FIXTURE, approvePlan, chiefReview, delegate, disposeAll, execFileMock, ghHead, setup, start, status } from "./harness";
+import { delegateWave, plan, planWave, readyIdle, reviewerCount, workerOn } from "./flowHelpers";
 import { provideSdk } from "./sdk";
 
 provideSdk(sdkTesting);
@@ -245,5 +246,56 @@ describe("open escalations", () => {
     expect(pending).not.toMatch(/chief_complete|chief_review/);
     await expect(call(state, "chief_complete", { threadId: worker }, chief)).rejects.toThrow(/open escalation #1/);
     await expect(call(state, "chief_review", { workerThreadId: worker }, chief)).rejects.toThrow(/open escalation #1/);
+  });
+
+  /** An approved plan of `waves`, each delegated on its own branch and reported ready; returns the planner and the wave workers in order. */
+  async function readyPlan(state: State, chief: string, waves: object[], ready = waves.length) {
+    const planner = await plan(state, chief, waves);
+    await approvePlan(state, chief, planner.threadId);
+    const workers: string[] = [];
+    for (let n = 1; n <= ready; n++) {
+      await delegateWave(state, chief, planner.threadId, n, { branch: `feature/w${n}`, prUrl: `https://github.com/o/r/pull/${n}` });
+      workers.push(workerOn(state, planner.threadId, n).thread_id);
+      await readyIdle(state, workers[n - 1]!);
+    }
+    return { planner: planner.threadId, workers };
+  }
+
+  // Contract: the plan's first review pins every wave's tip, so an open Need you on any wave holds it, whichever wave reported last.
+  // Regression: chief_review on the last wave opened the plan gate pinned on an escalated wave 1.
+  test("a plan review is held while any wave it pins has an open escalation", async () => {
+    const state = await setup();
+    const chief = (await start(state)).threadId;
+    const { workers: [first, last] } = await readyPlan(state, chief, [planWave(1), planWave(2, { dependsOn: [] })]);
+    await escalate(state, chief, first);
+    await expect(call(state, "chief_review", { workerThreadId: last }, chief)).rejects.toThrow(/open escalation #1/);
+    expect(await reviewerCount(state)).toBe(0);
+    const roster = await call(state, "chief_roster", {}, chief);
+    expect(roster.slice(roster.indexOf("Pending:"))).not.toContain(`chief_review (workerThreadId: ${last})`);
+    expect(roster.slice(roster.indexOf("Pending:"))).toContain("Waiting on owner: escalation #1");
+  });
+
+  // Contract: chief_delegate checks the plan it resolves, not only the one it was given. Regression: replaces: W inherited a held planner P and launched.
+  test("a replacement that inherits its plan is held while the planner has an open escalation", async () => {
+    const state = await setup();
+    const chief = (await start(state)).threadId;
+    const { planner, workers: [w] } = await readyPlan(state, chief, [planWave(1)]);
+    await call(state, "chief_report", { state: "blocked", result: "Stuck", blocker: "b", recommendation: "r" }, w!);
+    await escalate(state, chief, planner);
+    const spawned = state.spawned.length;
+    await expect(call(state, "chief_delegate", { title: "Redo", mission: "Redo it", replaces: w }, chief)).rejects.toThrow(/open escalation #1/);
+    expect(state.spawned).toHaveLength(spawned);
+  });
+
+  // Contract: a stacked head is cut from its base wave's branch, so an open Need you on that wave's worker holds forge pre-flight and delegation; an unstacked head is not held.
+  test("a stacked chain head is held while its base wave's worker has an open escalation", async () => {
+    const state = await setup();
+    const chief = (await start(state)).threadId;
+    const { planner, workers: [base] } = await readyPlan(state, chief, [planWave(1), planWave(2, { dependsOn: [], stackOn: 1 }), planWave(3, { dependsOn: [] })], 1);
+    await escalate(state, chief, base);
+    const forge = (n: number) => call(state, "chief_forge_init", { title: `Wave ${n}`, planThreadId: planner, wave: n }, chief);
+    await expect(forge(2)).rejects.toThrow(/open escalation #1/);
+    await expect(call(state, "chief_delegate", { title: "Wave 2", mission: "x", planThreadId: planner, wave: 2, branch: "feature/w2" }, chief)).rejects.toThrow(/open escalation #1/);
+    expect(await forge(3)).toContain("feature/");
   });
 });

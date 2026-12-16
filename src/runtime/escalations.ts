@@ -75,6 +75,9 @@ export function createEscalations(ctx: Ctx) {
 
   const openEscalationsForThread = (threadId: string, chiefThreadId?: string) => openEscalationsForThreads([threadId], chiefThreadId);
 
+  /** The threads one chief_review of this worker pins: every review target (a plan's review covers all its waves), and the plan's planner. */
+  const reviewThreadIds = (worker: ManagedRow) => [...ctx.reviewTargetsFor(worker).map((row) => row.thread_id), ...(worker.plan_thread_id ? [worker.plan_thread_id] : [])];
+
   const gateThreadIds = (gate: ReviewGate) => [...new Set([...gate.targets.map((target) => target.threadId), ...gateActorIds(gate)])];
 
   const openEscalationsForGate = (gate: ReviewGate, chiefThreadId?: string) => openEscalationsForThreads(gateThreadIds(gate), chiefThreadId);
@@ -139,5 +142,5 @@ export function createEscalations(ctx: Ctx) {
     throw new Error(`Refusing: ${requested.join(", ")} is blocked by open escalation ${ids(open)} (${first.thread_id ?? "no thread"}): ${escalationSummary(first.request)} It waits on the owner. If the owner has not answered yet, do not act on your Recommend option. Once the owner answers explicitly, call ${resolveCall(first.id)}, then retry.`);
   }
 
-  return { assertNoOpenEscalation, escalationAlertBanner, escalationHoldLine, escalationPendingLine, isActiveEscalation, openEscalation, openEscalationsForChief, openEscalationsForGate, openEscalationsForProject, openEscalationsForThread, requireOpenEscalation, resolveEscalation, resolvePlannerWaitingEscalations };
+  return { assertNoOpenEscalation, escalationAlertBanner, escalationHoldLine, escalationPendingLine, openEscalation, openEscalationsForChief, openEscalationsForGate, openEscalationsForProject, openEscalationsForThread, openEscalationsForThreads, requireOpenEscalation, resolveEscalation, resolvePlannerWaitingEscalations, reviewThreadIds };
 }

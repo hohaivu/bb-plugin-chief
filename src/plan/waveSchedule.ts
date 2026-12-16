@@ -278,6 +278,13 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
     return branch ? { stacked: true, base: branch } : null;
   }
 
+  /** The threads a stacked head's base is cut from: wave k's chain owner and latest worker. [] for a head that stacks on nothing. */
+  function stackSources(planThreadId: string, n: number): string[] {
+    const waves = rawWaves(planThreadId);
+    const k = waves[chainOf(waves, n)[0]! - 1]?.stackOn;
+    return k === undefined ? [] : [chainOwner(planThreadId, waves, k)?.thread_id, latestWorker(planThreadId, k)?.thread_id].filter((id): id is string => !!id);
+  }
+
   /** The base a plan row's branch is reviewed and docs-checked against: its plan base, `skipped` while that is unresolved, null for the
    * project default. The one place that rule lives: a stacked or branch-based chain is never read against origin/HEAD. */
   function planBaseOf(row: { plan_thread_id: string | null; plan_wave: number | null }): { base: string } | { skipped: string } | null {
@@ -338,5 +345,5 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
     return tips(waves).every((tip) => ["ready", "complete"].includes(latestWorker(worker.plan_thread_id!, tip)?.state ?? ""));
   }
 
-  return { planWavesFor, rawWaves, isDesignWave, laneFor, laneOf, sideLane, coexists, waveWorkers, ownedWorkers, specWriters, taskWriters, specWave, planWriterWave, latestWorker, latestSideWriter, writersAt, latestWriter, writerPending, chainOwner, chainStarted, planBase, planBaseOf, specChain, pendingWaves, undelegatedHeads, reviewTargetsFor, onFinalWave };
+  return { planWavesFor, rawWaves, isDesignWave, laneFor, laneOf, sideLane, coexists, waveWorkers, ownedWorkers, specWriters, taskWriters, specWave, planWriterWave, latestWorker, latestSideWriter, writersAt, latestWriter, writerPending, chainOwner, chainStarted, planBase, planBaseOf, stackSources, specChain, pendingWaves, undelegatedHeads, reviewTargetsFor, onFinalWave };
 }

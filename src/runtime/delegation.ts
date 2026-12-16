@@ -327,7 +327,9 @@ export function createDelegation(ctx: Ctx) {
     if (params.replaces && (!prior || prior.role !== "worker" || !ctx.controlsThread(prior, chief.thread_id) || prior.project_id !== projectId)) {
       throw new Error(`No managed worker ${params.replaces} for this Chief.`);
     }
-    ctx.assertNoOpenEscalation(chief.thread_id, [params.planThreadId, params.replaces]);
+    // The effective plan (inherited through replaces:) and, for a fresh stacked head, its base wave's workers are held too.
+    const resolved = resolveDelegation(params, prior);
+    ctx.assertNoOpenEscalation(chief.thread_id, [params.planThreadId, params.replaces, resolved.planThreadId, ...(!prior && resolved.planThreadId && resolved.wave ? ctx.stackSources(resolved.planThreadId, resolved.wave) : [])]);
     let priorLive: HostThread | undefined;
     if (prior) {
       priorLive = await ctx.waitIdleAfterReport(prior);
@@ -363,10 +365,10 @@ export function createDelegation(ctx: Ctx) {
     for (const id of docsRepair ? [...docsRepair.targets.map((target) => target.threadId), ...docsRepair.fixers.values()] : []) {
       if (id && id !== prior!.thread_id && BUSY_STATUSES.has((await ctx.host.threads.get(id)).status)) liveBusy.add(id);
     }
-    const resolved = resolveDelegation(params, prior);
     const { issueUrl, verifyCommand } = resolved;
     // A fix run is no plan wave: a gate's fix run stays linked to the gate's plan; a chat fix is linked to none.
     const planThreadId = fix ? fix.gate?.plan_thread_id ?? undefined : resolved.planThreadId;
+    if (fix) ctx.assertNoOpenEscalation(chief.thread_id, [planThreadId]);
     const wave = fix ? undefined : resolved.wave;
     const unplannedReason = fix ? undefined : resolved.unplannedReason;
     // Every new delegation starts from a plan wave. replaces: hands off an already-gated

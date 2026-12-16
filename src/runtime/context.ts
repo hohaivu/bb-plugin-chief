@@ -75,6 +75,7 @@ export interface Ctx {
   chainStarted: ReturnType<typeof createCore>["chainStarted"];
   planBase: ReturnType<typeof createCore>["planBase"];
   planBaseOf: ReturnType<typeof createCore>["planBaseOf"];
+  stackSources: ReturnType<typeof createCore>["stackSources"];
   coexists: ReturnType<typeof createCore>["coexists"];
   isDesignWave: ReturnType<typeof createCore>["isDesignWave"];
   latestSideWriter: ReturnType<typeof createCore>["latestSideWriter"];
@@ -138,12 +139,13 @@ export interface Ctx {
   escalationAlertBanner: ReturnType<typeof createEscalations>["escalationAlertBanner"];
   escalationHoldLine: ReturnType<typeof createEscalations>["escalationHoldLine"];
   escalationPendingLine: ReturnType<typeof createEscalations>["escalationPendingLine"];
-  isActiveEscalation: ReturnType<typeof createEscalations>["isActiveEscalation"];
   openEscalation: ReturnType<typeof createEscalations>["openEscalation"];
   openEscalationsForChief: ReturnType<typeof createEscalations>["openEscalationsForChief"];
   openEscalationsForGate: ReturnType<typeof createEscalations>["openEscalationsForGate"];
   openEscalationsForProject: ReturnType<typeof createEscalations>["openEscalationsForProject"];
   openEscalationsForThread: ReturnType<typeof createEscalations>["openEscalationsForThread"];
+  openEscalationsForThreads: ReturnType<typeof createEscalations>["openEscalationsForThreads"];
+  reviewThreadIds: ReturnType<typeof createEscalations>["reviewThreadIds"];
   requireOpenEscalation: ReturnType<typeof createEscalations>["requireOpenEscalation"];
   resolveEscalation: ReturnType<typeof createEscalations>["resolveEscalation"];
   resolvePlannerWaitingEscalations: ReturnType<typeof createEscalations>["resolvePlannerWaitingEscalations"];

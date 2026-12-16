@@ -120,8 +120,11 @@ export function createNextAction(ctx: Ctx) {
         return `Wave ${row.plan_wave} of ${step.waves.length} is ready; ${writersLine(row.plan_thread_id, step.pending)} Do not review yet.`;
       case "unplanned":
         return gateStartLine(row.thread_id);
-      case "review":
-        return gateStartLine(step.namer.thread_id);
+      case "review": {
+        // The review pins every wave's tip: an open Need you on any of them holds the call, whichever wave reported last.
+        const held = ctx.openEscalationsForThreads(ctx.reviewThreadIds(row), row.chief_thread_id ?? undefined);
+        return held.length ? ctx.escalationHoldLine(held) : gateStartLine(step.namer.thread_id);
+      }
     }
   }
 
