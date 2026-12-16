@@ -182,7 +182,7 @@ describe("worker flows", () => {
         await readyIdle(state, workerOn(state, planner.threadId, 1).thread_id);
         const script = await forge(state, chief.threadId, planner.threadId, 3);
         expect(baseLine(script)).toBe("'feature/a'");
-        expect(script).toContain("Plan — chain of waves 3, 4, 5 of 5");
+        expect(script).toContain("Plan — chain of waves 3, 4, 6 of 6");
         const equal = await tool(state, "chief_forge_init", { title: "Wave 3 work", planThreadId: planner.threadId, wave: 3, base: "feature/a" }, chief.threadId) as string;
         expect(baseLine(equal)).toBe("'feature/a'");
         const error = await tool(state, "chief_forge_init", { title: "Wave 3 work", planThreadId: planner.threadId, wave: 3, base: "develop" }, chief.threadId).then(() => null, (e: Error) => e.message);

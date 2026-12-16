@@ -321,9 +321,9 @@ describe("Chief backend", () => {
     }, { threadId: chief.threadId, projectId: "proj_1" })).rejects.toThrow(/out of range/);
   });
 
-  // Contract: intake's Simplify pass makes an 8-wave plan hold 9 waves, so chief_delegate's schema accepts wave 9 and admitDelegation still refuses wave 10.
-  // Regression: the schema keeps max(MAX_WAVES) and the last wave of a full plan can never be delegated.
-  test("wave 9 of a full plan with its Simplify pass passes the schema", async () => {
+  // Contract: intake's Simplify passes make an 8-wave plan hold up to 12 waves, so chief_delegate's schema accepts wave 12 (admitDelegation then refuses it as past this plan's 9 stored waves) and refuses wave 13.
+  // Regression: the schema keeps max(MAX_STORED_WAVES) and a later pass of a multi-chain plan can never be delegated.
+  test("wave 12 passes the schema and wave 13 does not", async () => {
     const state = await setup();
     const chief = await start(state);
     const opts = { threadId: chief.threadId, projectId: "proj_1" };
@@ -334,9 +334,8 @@ describe("Chief backend", () => {
     }, { threadId: planner.threadId, projectId: "proj_1" });
     await approvePlan(state, chief.threadId, planner.threadId);
     const delegateWave = (n: number) => state.harness.behavior.callAgentTool("chief_delegate", { title: `Wave ${n} work`, mission: "Do it", planThreadId: planner.threadId, wave: n }, opts);
-    const nine = await delegateWave(9).then(() => "", (error: Error) => error.message);
-    expect(nine).not.toMatch(/arguments are invalid/);
-    await expect(delegateWave(10)).rejects.toThrow(/arguments are invalid/);
+    await expect(delegateWave(12)).rejects.toThrow(/out of range/);
+    await expect(delegateWave(13)).rejects.toThrow(/arguments are invalid/);
   });
 
   test("rejects delegating from another Chief's planner", async () => {
@@ -555,7 +554,7 @@ describe("Chief backend", () => {
       plan: [{ body: PLAN_FIXTURE, dependsOn: [] }, { body: wave(2), dependsOn: [], stackOn: 1 }],
     }, { threadId: planner.threadId, projectId: "proj_1" });
     const row = state.db.prepare(`SELECT plan_waves FROM managed_threads WHERE thread_id=?`).get(planner.threadId) as { plan_waves: string };
-    expect(JSON.parse(row.plan_waves).map((w: any) => w.stackOn)).toEqual([undefined, 1, undefined]);
+    expect(JSON.parse(row.plan_waves).map((w: any) => w.stackOn)).toEqual([undefined, 1]);
   });
 
   test("parallel independent waves review once per branch only after every wave is ready", async () => {
@@ -577,7 +576,7 @@ describe("Chief backend", () => {
     const w1 = await delegateWave(1, "feature/a");
     const w2 = await delegateWave(2, "feature/b");
     let roster = String(await state.harness.behavior.callAgentTool("chief_roster", {}, opts));
-    expect(roster).toContain("waves: 0/3 done, wave 1 starting, wave 2 starting");
+    expect(roster).toContain("waves: 0/2 done, wave 1 starting, wave 2 starting");
     expect(roster).toContain(`: ${path2} (independent)`);
     const gitWorkflow = section(state.spawned.at(-1).prompt, "Git workflow");
     expect(gitWorkflow).toContain("feature/b");
@@ -592,19 +591,13 @@ describe("Chief backend", () => {
 
     await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: `Wave 2 done${NO_DEVIATIONS}` }, { threadId: w2.threadId, projectId: "proj_1" });
     alert = state.sent.at(-1).input[0].text as string;
-    // The Simplify pass (wave 3) continues the highest tip, wave 2.
-    expect(alert).toContain(`chief_delegate (planThreadId: ${planner.threadId}, wave: 3, replaces: ${w2.threadId})`);
-    expect(alert).not.toContain("chief_review");
-    const w3 = JSON.parse((await state.harness.behavior.runCli([
-      "delegate", "--title", "Wave 3 work", "--mission", "Simplify", "--plan-thread", planner.threadId, "--wave", "3", "--replaces", w2.threadId, "--json",
-    ], opts)).stdout!) as { threadId: string };
-    await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: `Wave 3 done${NO_DEVIATIONS}` }, { threadId: w3.threadId, projectId: "proj_1" });
-    alert = state.sent.at(-1).input[0].text as string;
+    // Two 1-wave chains get no Simplify pass, so the last ready head opens the one review.
+    expect(alert).not.toContain("chief_delegate");
     expect(alert).toContain("chief_review (workerThreadId: ");
 
     await state.harness.behavior.callAgentTool("chief_complete", { threadId: w1.threadId, ...CLOSE_OUT }, opts);
     expect(state.db.prepare(`SELECT state FROM managed_threads WHERE thread_id=?`).get(planner.threadId)).toEqual({ state: "ready" });
-    await state.harness.behavior.callAgentTool("chief_complete", { threadId: w3.threadId, ...CLOSE_OUT }, opts);
+    await state.harness.behavior.callAgentTool("chief_complete", { threadId: w2.threadId, ...CLOSE_OUT }, opts);
     await vi.waitFor(() => expect(state.db.prepare(`SELECT state FROM managed_threads WHERE thread_id=?`).get(planner.threadId)).toEqual({ state: "complete" }));
   });
 

@@ -3,12 +3,12 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { ReviewTarget, createReviewLedger } from "../review/reviewLedger";
 import { planAdmissions, type Role } from "../core/roles";
-import { ACTION_ROOM, FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MAX_CARRIED_FAILS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
+import { ACTION_ROOM, FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MAX_CARRIED_FAILS, MAX_CHAIN_HEADS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_STORED_WAVES, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
 import type { FailEntry, ManagedRow, ReportFinding, ReportParams } from "../types";
 import type { ThreadInsert, ThreadStore } from "../db/threadStore";
 import { ALERT_MARKER_ROOM, COMMAND_EXCERPT, MAX_ALERT_LENGTH, clip, failedCommand, fitLines, recordedLines, type RecordedCommand } from "../core/text";
 import { LENSES, lensPicks } from "../review/lenses";
-import { simplifyWave, waveTitle } from "../plan/waveSchedule";
+import { simplifyWaves, waveTitle } from "../plan/waveSchedule";
 import type { createPlanReview } from "../plan/planReview";
 import type { HostCommands } from "../host/port";
 
@@ -45,7 +45,7 @@ export interface ReportIntakeAdapters {
   event?(kind: string, row: Partial<ManagedRow>, detail?: string | null): void;
 }
 
-export { MAX_CARRIED_FAILS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
+export { MAX_CARRIED_FAILS, MAX_CHAIN_HEADS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_STORED_WAVES, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
 
 /** contracts: set only on intake's Simplify pass, whose fenced literals the legacy section scan would cut. */
 type WaveInput = { body: string; contracts?: string; dependsOn?: number[]; stackOn?: number; design?: boolean; spec?: boolean; feature?: boolean; reshape?: boolean };
@@ -301,6 +301,8 @@ export function checkPlan(plan: string | unknown[]): string[] {
     if (taken.has(parent)) errors.push(`plan wave ${index + 1} and another wave both build on wave ${parent}; waves form chains only, so mark one of them dependsOn [] or chain it after the other.`);
     taken.add(parent);
   });
+  const heads = parents.filter((parent, index) => parent === null && (items[index] as { stackOn?: unknown }).stackOn === undefined).length;
+  if (heads > MAX_CHAIN_HEADS) errors.push(`plan has ${heads} independent chain heads (dependsOn [] without stackOn); max ${MAX_CHAIN_HEADS}. Make a part its own chain only when it owns separate modules or files, is worth its own PR and review, and uses none of another part's new code; chain or merge the rest.`);
   return errors;
 }
 
@@ -505,9 +507,10 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const waveList: WaveInput[] | undefined = Array.isArray(plan)
       ? (plan as WaveInput[]).map(({ body, dependsOn, stackOn, design, spec, feature, reshape }) => Object.fromEntries(Object.entries({ body: body.trim(), dependsOn, stackOn, design, spec, feature, reshape }).filter(([, value]) => value !== undefined)) as WaveInput)
       : undefined;
-    // checkPlan has capped the planner's waves at MAX_WAVES; the Simplify pass may be wave MAX_WAVES + 1.
-    const extra = waveList && simplifyWave(waveList.map((wave) => ({ ...wave, contracts: contractsOf(wave.body) })), row.branch ? `origin/${row.branch}` : "origin/HEAD");
-    if (extra) waveList!.push(extra);
+    // checkPlan has capped the planner's waves at MAX_WAVES; the Simplify passes follow them, so the stored list holds up to MAX_STORED_WAVES.
+    const extras = waveList ? simplifyWaves(waveList.map((wave) => ({ ...wave, contracts: contractsOf(wave.body) })), row.branch ? `origin/${row.branch}` : "origin/HEAD") : [];
+    const firstSimplify = extras.length ? waveList!.length + 1 : null;
+    waveList?.push(...extras);
     const planInput: string | WaveInput[] | undefined = waveList ?? (plan as string | undefined);
     const verdict = params.state === "ready" ? params.verdict ?? null : null;
     const plannerReady = row.role === "planner" && params.state === "ready";
@@ -568,7 +571,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         threadId, state: params.state, result: params.result ?? null, summary: params.summary ?? null,
         blocker: params.state === "blocked" ? params.blocker ?? null : null,
         recommendation: params.recommendation ?? null, verdict,
-        planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, simplifyWave: extra ? waveList!.length : null, regression: regressionFlag ? 1 : 0, fails,
+        planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, firstSimplifyWave: firstSimplify, regression: regressionFlag ? 1 : 0, fails,
         findings: row.role === "reviewer" && findingList ? JSON.stringify(findingList) : null,
         waitingOnUser: params.waitingOnUser ? 1 : 0, now,
       });

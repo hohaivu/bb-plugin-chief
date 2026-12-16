@@ -266,10 +266,8 @@ describe("Chief backend", () => {
       const w1 = await delegateWave(1);
       const w2 = await delegateWave(2);
       await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: `Wave 2 done${NO_DEVIATIONS}` }, { threadId: w2.threadId, projectId: "proj_1" });
-      // Intake's Simplify pass (wave 3) continues wave 2's chain.
-      const w3 = JSON.parse((await state.harness.behavior.runCli(["delegate", "--title", "Wave 3", "--mission", "Simplify", "--plan-thread", planner.threadId, "--wave", "3", "--replaces", w2.threadId, "--json"], ctx)).stdout!) as { threadId: string };
-      await completeWorker(state, chief.threadId, w3.threadId);
-      // Wave 3 is the last wave by number but wave 1's chain is still running.
+      await completeWorker(state, chief.threadId, w2.threadId);
+      // Wave 2 is the last wave by number but wave 1's chain is still running.
       expect((await stats(state)).tasks.completed).toBe(0);
       await state.harness.behavior.callAgentTool("chief_report", { state: "ready", result: `Wave 1 done${NO_DEVIATIONS}` }, { threadId: w1.threadId, projectId: "proj_1" });
       await completeWorker(state, chief.threadId, w1.threadId);

@@ -124,12 +124,16 @@ describe("Spec Writer role", () => {
     await readyIdle(state, w1.id);
     const w2 = await hop(state, chief.threadId, planner.threadId, 2, independent ? { branch: "feature/b", prUrl: PR_B } : { replaces: w1.id });
     await readyIdle(state, w2.id);
-    // Wave 3 is intake's Simplify pass on the highest tip, wave 2.
-    const w3 = await hop(state, chief.threadId, planner.threadId, 3, { replaces: w2.id });
-    await readyIdle(state, w3.id);
+    // Wave 3 is intake's Simplify pass on the chain 1-2; two independent 1-wave chains get none.
+    const rows = [w1, w2];
+    if (!independent) {
+      const w3 = await hop(state, chief.threadId, planner.threadId, 3, { replaces: w2.id });
+      await readyIdle(state, w3.id);
+      rows.push(w3);
+    }
     const writer = await hop(state, chief.threadId, planner.threadId, 2, { kind: "spec-writer" });
     expect(/baseline/i.test(writer.prompt)).toBe(expected);
-    for (const row of [w1, w2, w3]) expect(row.prompt).not.toMatch(/baseline/i);
+    for (const row of rows) expect(row.prompt).not.toMatch(/baseline/i);
   });
 
   // Contract (bypass): chief_skip_specs on a plan with a baseline wave starts no Spec Writer; no worker prompt carries a baseline and the review has no
@@ -198,7 +202,7 @@ describe("Spec Writer role", () => {
   test("intake stores baseline: true only on the spec wave that has the heading", async () => {
     const state = await setup();
     const boldOnly = specImpl(2, { dependsOn: [], body: wave(2, `Build.\n\n${SPEC_DELTA}\n\n**Spec baseline**\n- docs/x.md`) + NOT_DOING });
-    const { planner } = await specPlan(state, [baseImpl(1), boldOnly, { body: wave(3) + NOT_DOING, dependsOn: [] }, specImpl(4, { dependsOn: [] })]);
+    const { planner } = await specPlan(state, [baseImpl(1), boldOnly, { body: wave(3) + NOT_DOING, dependsOn: [] }, specImpl(4, { dependsOn: [3] })]);
     const stored = JSON.parse(planWaves(state, planner.threadId));
     expect(stored[0].baseline).toBe(true);
     for (const index of [1, 2, 3, 4]) expect(stored[index]).not.toHaveProperty("baseline");

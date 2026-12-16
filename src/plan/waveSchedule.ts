@@ -36,21 +36,23 @@ export function chainOf(waves: WaveLink[], n: number): number[] {
 export function tips(waves: WaveLink[]): number[] {
   return waves.flatMap((wave, index) => !wave.absent && successorOf(waves, index + 1) === null ? [index + 1] : []);
 }
-/** The Simplify pass wave intake appends to a plan with 2+ implementation waves, on the highest-numbered chain tip; null otherwise. */
-export function simplifyWave(waves: (WaveLink & Pick<PlanWave, "design" | "contracts">)[], base: string): { body: string; contracts: string; dependsOn: number[]; feature: false; reshape: false } | null {
-  if (waves.filter((wave) => wave.design !== true).length < 2) return null;
-  const tip = Math.max(...tips(waves));
+/** The Simplify pass waves intake appends: one per chain with 2+ non-design waves, on that chain's tip, in ascending tip order; [] when no chain qualifies. */
+export function simplifyWaves(waves: (WaveLink & Pick<PlanWave, "design" | "contracts">)[], base: string): { body: string; contracts: string; dependsOn: number[]; feature: false; reshape: false }[] {
   // An artboard contract does not apply to a code pass. Copied level-1/2 headings drop to level 3 so they cannot end this wave's level-2 contract section;
   // lines inside a fenced code block are literal content and stay as written.
   const demote = (text: string) => { let fence = false; return text.split("\n").map((line) => {
     if (/^[ \t]*(```|~~~)/.test(line)) fence = !fence;
     return fence ? line : line.replace(/^([ \t]*)#{1,2}(?=[ \t])/, "$1###");
   }).join("\n"); };
-  const contracts = chainOf(waves, tip).map((n) => waves[n - 1]!).filter((wave) => wave.design !== true && wave.contracts).map((wave) => demote(wave.contracts!)).join("\n");
-  const body = prompt("roles/simplify-wave.md", { base, contracts });
-  // Its stored contracts are everything under the template's one contracts heading, its last section; a section scan would stop at a fenced literal heading.
-  const heading = "\n## Contracts to verify\n";
-  return { body, contracts: body.slice(body.indexOf(heading) + heading.length).trim(), dependsOn: [tip], feature: false, reshape: false };
+  return tips(waves).flatMap((tip) => {
+    const implementation = chainOf(waves, tip).map((n) => waves[n - 1]!).filter((wave) => wave.design !== true);
+    if (implementation.length < 2) return [];
+    const contracts = implementation.filter((wave) => wave.contracts).map((wave) => demote(wave.contracts!)).join("\n");
+    const body = prompt("roles/simplify-wave.md", { base, contracts });
+    // Its stored contracts are everything under the template's one contracts heading, its last section; a section scan would stop at a fenced literal heading.
+    const heading = "\n## Contracts to verify\n";
+    return [{ body, contracts: body.slice(body.indexOf(heading) + heading.length).trim(), dependsOn: [tip], feature: false as const, reshape: false as const }];
+  });
 }
 /** Every chain's head: the waves with no parent. */
 export function heads(waves: WaveLink[]): number[] {

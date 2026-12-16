@@ -206,7 +206,7 @@ export interface ManagedRow {
   lifecycle_alert_key: string | null;
   /** Planner row only: JSON `[{path}]`, the schedule a planner-ready report persisted. */
   plan_waves: string | null;
-  /** Planner row only: the wave number of the Simplify pass intake appended, or null (none, or stored before provenance existed). */
+  /** Planner row only: the wave number of the first Simplify pass intake appended (every later stored wave is also a Simplify pass), or null (none, or stored before provenance existed). */
   plan_simplify_wave: number | null;
   /** Planner row only: NULL (no review needed), 'required', or the one review's outcome 'approved' or 'changes'. */
   plan_review: string | null;

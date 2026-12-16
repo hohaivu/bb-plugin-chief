@@ -115,14 +115,31 @@ describe("plan intake: the Simplify pass wave", () => {
     expect((await stored(waves(2, (n) => (n === 1 ? { design: true } : {})))).list).toHaveLength(2);
   });
 
-  test("with two chains the wave follows the highest tip and copies only its chain's contracts", async () => {
-    const { list } = await stored(waves(4, (n) => (n === 3 ? { dependsOn: [] } : {})));
-    expect(list).toHaveLength(5);
-    expect(list[4]!.dependsOn).toEqual([4]);
-    expect(list[4]!.contracts).toContain("Wave 3 keeps its invariant");
-    expect(list[4]!.contracts).toContain("Wave 4 keeps its invariant");
-    expect(list[4]!.contracts).not.toContain("Totals stay non-negative");
-    expect(list[4]!.contracts).not.toContain("Wave 2 keeps");
+  test("with two multi-wave chains each tip gets its own pass, in tip order, copying only its chain's contracts", async () => {
+    const { list, state, planner } = await stored(waves(4, (n) => (n === 3 ? { dependsOn: [] } : {})));
+    expect(list).toHaveLength(6);
+    expect(list.slice(4).map((entry) => entry.dependsOn)).toEqual([[2], [4]]);
+    expect(list[4]!.contracts).toContain("Wave 2 keeps its invariant");
+    expect(list[4]!.contracts).not.toContain("Wave 3 keeps");
+    expect(list[5]!.contracts).toContain("Wave 3 keeps its invariant");
+    expect(list[5]!.contracts).toContain("Wave 4 keeps its invariant");
+    expect(list[5]!.contracts).not.toContain("Totals stay non-negative");
+    expect(list[5]!.contracts).not.toContain("Wave 2 keeps");
+    // plan_simplify_wave names the first appended pass: the planner's 4 waves + 1.
+    expect(rowOf(state, planner.threadId).plan_simplify_wave).toBe(5);
+  });
+
+  test("a plan whose chains all have one implementation wave stores no pass and a NULL plan_simplify_wave", async () => {
+    const { list, state, planner } = await stored(waves(3, () => ({ dependsOn: [] })));
+    expect(list).toHaveLength(3);
+    expect(rowOf(state, planner.threadId).plan_simplify_wave).toBeNull();
+  });
+
+  test("a chain of 2 and a chain of 1 store one pass on the chain of 2", async () => {
+    const { list, state, planner } = await stored(waves(3, (n) => (n === 3 ? { dependsOn: [] } : {})));
+    expect(list).toHaveLength(4);
+    expect(list[3]!.dependsOn).toEqual([2]);
+    expect(rowOf(state, planner.threadId).plan_simplify_wave).toBe(4);
   });
 
   test("when the highest tip is not the last chain written, the wave still depends on the highest tip", async () => {
@@ -233,28 +250,28 @@ describe("plan intake: plan_review", () => {
   });
 });
 
-// Contract (plan-chains.md Simplify pass wave): a plan of wave 1 plus two heads stacked on it, stored through real intake, gains a Simplify
-// pass that continues one head; that wave is not an integrate wave, so the review gate keeps wave order and wave 1 owns the pinned repair slot.
+// Contract (plan-chains.md Simplify pass wave): a plan of a two-wave chain 1-2 plus two heads stacked on wave 1, stored through real intake, gains a Simplify
+// pass on wave 2; that wave is not an integrate wave, so the review gate keeps wave order and does not pin the fix run to the pass worker.
 // Regression: intake stops appending the wave, or the gate counts it as the integrate continuation and pins the fix run to a block branch.
 describe("plan intake to review gate: two stacked heads", () => {
-  test("wave 1 owns the repair slot after the appended Simplify pass replaces its parent", async () => {
+  test("the appended Simplify pass on the contract chain does not lead the gate's targets", async () => {
     execFileMock.mockResolvedValue({ stdout: ghHead("feature/w1"), stderr: "" });
     const state = await setup();
     const chief = await start(state);
     const planner = await newPlanner(state, chief.threadId);
-    await report(state, planner.threadId, { state: "ready", result: "Planned.", plan: waves(3, (n) => (n > 1 ? { dependsOn: [], stackOn: 1 } : {})) });
-    expect(JSON.parse(rowOf(state, planner.threadId).plan_waves)[3]).toMatchObject({ dependsOn: [3] });
+    await report(state, planner.threadId, { state: "ready", result: "Planned.", plan: waves(4, (n) => (n > 2 ? { dependsOn: [], stackOn: 1 } : {})) });
+    expect(JSON.parse(rowOf(state, planner.threadId).plan_waves)[4]).toMatchObject({ dependsOn: [2] });
     const ids: Record<number, string> = {};
-    for (const [n, branch, pr, replaces] of [[1, "w1", 1], [2, "w2", 2], [3, "w3", 3], [4, "w3", 3, 3]] as [number, string, number, number?][]) {
+    for (const [n, branch, pr, replaces] of [[1, "w1", 1], [2, "w1", 1, 1], [3, "w3", 3], [4, "w4", 4], [5, "w1", 1, 2]] as [number, string, number, number?][]) {
       const opts = ["delegate", "--title", `Wave ${n}`, "--mission", "Do it", "--plan-thread", planner.threadId, "--wave", String(n), "--branch", `feature/${branch}`, "--pr-url", `https://github.com/o/r/pull/${pr}`, ...(replaces ? ["--replaces", ids[replaces]!] : []), "--json"];
       const out = await state.harness.behavior.runCli(opts, CTX(chief.threadId));
       expect(out.exitCode, out.stderr).toBe(0);
       ids[n] = (JSON.parse(out.stdout!) as { threadId: string }).threadId;
       await report(state, ids[n]!, { state: "ready", result: `Wave ${n} done.\n\n## Deviations from plan\nNone` });
     }
-    await chiefReview(state, chief.threadId, { workerThreadId: ids[4] });
+    await chiefReview(state, chief.threadId, { workerThreadId: ids[5] });
     const gate = state.db.prepare("SELECT targets FROM review_gates").get() as { targets: string };
-    expect((JSON.parse(gate.targets) as { threadId: string }[])[0]!.threadId).toBe(ids[1]);
+    expect((JSON.parse(gate.targets) as { threadId: string }[]).map((target) => target.threadId)).toEqual([ids[3], ids[4], ids[5]]);
   });
 });
 

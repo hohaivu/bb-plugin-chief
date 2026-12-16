@@ -93,7 +93,7 @@ export const CHAIN_B_PR = "https://github.com/o/r/pull/8";
 /** The `## Docs needed` text each row reports (undefined: the row reports none). */
 export type DocsNotes = Partial<Record<"w1" | "w2" | "w3" | "w4" | "w5" | "w6", string>>;
 /** One plan, two chains whose Spec deltas name the same docs path. Chain A: wave 1 (spec), wave 2 (plain), wave 3 (spec), wave 4 (plain).
- * Chain B: wave 5 (spec), wave 6 (plain). Every implementation row reports ready and idle, then the plan's one Spec Writer s5 runs on wave 5
+ * Chain B: wave 5 (spec), wave 6 (plain). Each chain's Simplify pass (waves 7 and 8) follows it. Every implementation row reports ready and idle, then the plan's one Spec Writer s5 runs on wave 5
  * (the last spec wave, chain B) and owns every wave. s5 reports ready and idle, then blocked last when `blockB` is set (a string is its blocker text). */
 export async function docsChains(state: State, notes: DocsNotes = {}, blockB: boolean | string = false) {
   const waves = [specImpl(1), { body: wave(2) + NOT_DOING, dependsOn: [1] }, specImpl(3), { body: wave(4) + NOT_DOING, dependsOn: [3] }, specImpl(5, { dependsOn: [] }), { body: wave(6) + NOT_DOING, dependsOn: [5] }];
@@ -102,9 +102,10 @@ export async function docsChains(state: State, notes: DocsNotes = {}, blockB: bo
   const done = (id: string, note?: string) => readyIdle(state, id, note === undefined ? READY : `${READY}\n\n## Docs needed\n${note}`);
   const chainB = { branch: CHAIN_B, prUrl: CHAIN_B_PR };
   const ids: string[] = [];
-  // Wave 7 is intake's Simplify pass on the highest tip (wave 6).
-  for (let n = 1; n <= 7; n++) {
-    await delegateWave(state, chief.threadId, P, n, n === 1 ? { branch: CHAIN, prUrl: CHAIN_PR } : n === 5 ? chainB : { replaces: ids[n - 2] });
+  // Waves 7 and 8 are intake's Simplify passes on the tips of chain A (wave 4) and chain B (wave 6).
+  const replaced: Record<number, number> = { 7: 4, 8: 6 };
+  for (let n = 1; n <= 8; n++) {
+    await delegateWave(state, chief.threadId, P, n, n === 1 ? { branch: CHAIN, prUrl: CHAIN_PR } : n === 5 ? chainB : { replaces: ids[(replaced[n] ?? n - 1) - 1] });
     ids.push(ownerOn(state, P, n).thread_id as string);
     await done(ids[n - 1]!, notes[`w${n}` as keyof DocsNotes]);
   }
@@ -112,8 +113,8 @@ export async function docsChains(state: State, notes: DocsNotes = {}, blockB: bo
   const firstWriterPrompt = state.spawned.at(-1).prompt as string;
   await done(s5);
   if (blockB) await report(state, s5, { state: "blocked", result: "Cannot write the delta", blocker: typeof blockB === "string" ? blockB : "Delta names no domain", recommendation: "Re-plan" });
-  const [w1, w2, w3, w4, w5, w6] = ids as [string, string, string, string, string, string];
-  return { chief, planner, P, s5, w1, w2, w3, w4, w5, w6, firstWriterPrompt };
+  const [w1, w2, w3, w4, w5, w6, w7, w8] = ids as [string, string, string, string, string, string, string, string];
+  return { chief, planner, P, s5, w1, w2, w3, w4, w5, w6, w7, w8, firstWriterPrompt };
 }
 /** The prompt of the thread the last chief_delegate spawned. */
 export const lastPrompt = (state: State) => state.spawned.at(-1).prompt as string;
