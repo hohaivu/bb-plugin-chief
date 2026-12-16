@@ -228,12 +228,16 @@ Each contract has an identifier. Tests and reviews cite it.
 - The alert precedes every early return.
 - With a `threadId`, the tool validates the target before sending the alert.
 - Without a `threadId`, the tool posts nothing on the forge. It returns the chat-only line.
+- The tool records an open escalation row in `chief_escalations`. See `work-list.md`, `## Open escalations`. A repeat call with the same `(caller, threadId, request)` reuses the open row.
+- The reply ends with a notice. The notice names the escalation `#id`. It says the owner must answer explicitly before the Chief acts on `Recommend`. It names the `chief_roster` call that resolves the escalation.
+- The notice has the same format for plain and child Chiefs. A repeat call returns the same string while the escalation stays open. A call after the escalation resolves opens a new escalation with a higher `#id`.
+- A child Chief's indented Pending block in the Children roster shows its open escalations across turns. `needYouAt` and `COORD-8` stay unchanged.
 - The dedupe key is `<child>:coordinator-need-you:<sha1(request)[:12]>:<child.active_cycle>`. Reason: a repeated question in a new turn delivers a new alert after the owner answers.
 - Rows written before this format (`<child>:coordinator-need-you:<sha12>`) remain deliverable while the child stays linked to that live Coordinator.
 - The alert message names the child, its project, and the request clipped to 600 characters. It appends `PR: <url>` when the concerned thread has a URL. It states that the owner answers in the child thread or in the Coordinator thread.
 - The message names the relay command, `bb thread tell <child>` with the marker. Reason: the Coordinator acts on the alert in that place.
 - A Coordinator alert never deletes another pending outbox row, except older undelivered done rows of the same child. Reason: the key is a once-only receipt.
-- The result of `chief_escalate` equals the base result for the same input. An alert failure never fails the call.
+- The result of `chief_escalate` equals the base result plus the open-escalation notice for the same input. An alert failure never fails the call.
 
 ### COORD-7 Done alert
 
