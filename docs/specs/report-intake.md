@@ -103,7 +103,7 @@ The transaction runs these steps in order:
 | Reviewer | `findings` JSON, with each finding's optional `source`. Every reviewer report replaces it. A report without findings clears it. |
 | Ready with `regression` true and verdict `request_changes` | `regression` is 1. |
 
-The `chief_report` input has no `testsPassed` field, and no rule reads one. The column `tests_passed` stays in the database as a legacy column that nothing writes. Reason: the gate passes on the fix run's ready report, so no test field decides. A chat fix completes on a ready report plus a clean docs inspection (`src/runtime/completion.ts`). Reason: the report is the worker's evidence.
+The `chief_report` input has no `testsPassed` field, and no rule reads one. The column `tests_passed` stays in the database as a legacy column that nothing writes. Reason: the gate passes on the ready reports of its fix runs, so no test field decides. A chat fix completes on a ready report plus a clean docs inspection (`src/runtime/completion.ts`). Reason: the report is the worker's evidence.
 
 ### Alert and file rules
 
