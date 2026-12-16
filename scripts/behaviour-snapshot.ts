@@ -918,7 +918,7 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
         ["missing NOT-doing heading", { state: "ready", summary: "Snapshot plan", result: "Snapshot plan result", plan: [{ body: contract(1) }, { body: contract(2) }] }],
       ],
       worker: [["ready with deviations", workerReport(true)], ["ready without deviations", workerReport(false)]],
-      advisor: [["ready with lesson", { state: "ready", summary: "Snapshot advice", result: "Snapshot advice result", lesson: "Snapshot lesson: pin the clock in time tests." }]],
+      advisor: [["ready", { state: "ready", summary: "Snapshot advice", result: "Snapshot advice result" }]],
     };
     for (const row of rows().filter((item) => isLive(item) && item.role !== "chief")) {
       for (const [label, params] of [...(reports[row.role] ?? []), ["blocked without recommendation", { state: "blocked", blocker: "Snapshot blocker" }] as [string, unknown]]) {
@@ -1275,7 +1275,6 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
     await step("chief_failure_events", async () => (database.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_failure_events'`).get()
       ? (database.prepare(`SELECT * FROM chief_failure_events ORDER BY source_thread_id, active_cycle, kind`).all() as object[]).map(stable).join("\n") : "(no table)"));
     await step("chief_todos", dump("chief_todos", "id"));
-    await step("chief_lessons", dump("chief_lessons", "id"));
     await step("plan_log", dump("plan_log", "id"));
     await step("chief_models", dump("chief_models", "host_id, role"));
     await step("plugin_meta", dump("plugin_meta", "key"));

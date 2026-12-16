@@ -11,7 +11,7 @@ import type { Ctx } from "./context";
 /** What a Coordinator is given: it supervises child Chiefs and runs no managed thread. */
 const COORDINATOR_TOOLS = ["chief_roster", "chief_spawn", "chief_attach"];
 
-/** Sent to Chief on every turn, in the order identity, tool line, roster, wait, planner, research, core rules, Chief procedure, project rules (chief.md or BUILT_IN_RULES), lessons, so an override cannot push them past the SDK's 32768-char cut (PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS). The single statement of each rule; other prompts point here. */
+/** Sent to Chief on every turn, in the order identity, tool line, roster, wait, planner, research, core rules, Chief procedure, project rules (chief.md or BUILT_IN_RULES), so an override cannot push them past the SDK's 32768-char cut (PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS). The single statement of each rule; other prompts point here. */
 /** Chief prompt files, read once per plugin load from the host's commands: a static block or fragment with prompt() so a stray placeholder fails, a template filled at call time with template(). */
 export function chiefInstructions(cmd: HostCommands) {
   const offered = commandValues(cmd);
@@ -54,7 +54,7 @@ export function chiefInstructions(cmd: HostCommands) {
 }
 
 export function registerHost(ctx: Ctx) {
-  const { bb, db, store } = ctx;
+  const { bb, store } = ctx;
   const {
     CORE_RULES, PLANNER_CHIEF_INSTRUCTIONS, RESEARCH_LINE, RESEARCH_CHIEF_INSTRUCTIONS, ROSTER_CHIEF_INSTRUCTIONS, WAIT_CHIEF_INSTRUCTIONS, COORDINATOR_INSTRUCTIONS, identity, coordinatorSupervises, managedHeader, toolSchemaLine,
     roleRules, CHIEF_PROCEDURE,
@@ -78,10 +78,7 @@ export function registerHost(ctx: Ctx) {
     if (!role) return { tools: [], skills: [] };
     const rules = ctx.state.rulesCache.get(context.project.id) ?? BUILT_IN_RULES;
     const claudeCode = context.provider.id === "claude-code";
-    // The newest 10 accepted lessons, shown oldest first; proposed and retired ones reach no prompt. better-sqlite3 is synchronous, so configure stays so.
-    const newestLessons = (roleClause: string) => (db.prepare(`SELECT text FROM chief_lessons WHERE project_id=? AND status='accepted' AND ${roleClause} ORDER BY at DESC, id DESC LIMIT 10`).all(context.project.id) as { text: string }[]).reverse();
     if (role === "chief") {
-      const chiefLessons = newestLessons(`role='chief'`);
       const coordinator = ctx.isCoordinator(row);
       const child = ctx.isLinkedChild(row);
       const liveCoordinator = ctx.liveCoordinatorId(row);
@@ -100,7 +97,7 @@ export function registerHost(ctx: Ctx) {
           ...(claudeCode ? [toolSchemaLine(tools)] : []),
           ...(liveCoordinator ? [coordinatorSupervises(liveCoordinator)] : []),
           "",
-          // The SDK cuts instructions at 32768 chars, so the order is identity, tool line, roster, wait, planner, research, core rules, Chief procedure, then the variable project rules and lessons last. The built-in rules tell a Chief to continue and complete managed work, so a Coordinator gets only a project chief.md.
+          // The SDK cuts instructions at 32768 chars, so the order is identity, tool line, roster, wait, planner, research, core rules, Chief procedure, then the variable project rules last. The built-in rules tell a Chief to continue and complete managed work, so a Coordinator gets only a project chief.md.
           ...(coordinator ? [COORDINATOR_INSTRUCTIONS, ...(rules === BUILT_IN_RULES ? [] : ["", rules])] : [
             ROSTER_CHIEF_INSTRUCTIONS,
             WAIT_CHIEF_INSTRUCTIONS,
@@ -115,16 +112,11 @@ export function registerHost(ctx: Ctx) {
             CHIEF_PROCEDURE,
             "",
             rules,
-            // After the rules: the SDK's cut then drops lessons before rules.
-            ...(chiefLessons.length ? ["", clip(["## Chief lessons (communication)", ...chiefLessons.map((lesson) => `- ${lesson.text}`)].join("\n"), 2_000)] : []),
           ]),
         ].join("\n"),
       };
     }
     const chiefThreadId = row?.chief_thread_id ?? (seeded?.success ? seeded.data.chiefThreadId ?? null : null);
-    // The newest 10 lessons, shown oldest first and clipped; better-sqlite3 is synchronous, so configure stays so.
-    const lessons = newestLessons(`(role IS NULL OR role='advisor')`);
-    const reviewLessons = role === "reviewer" ? newestLessons(`role='reviewer'`) : [];
     // BUILT_IN_RULES are Chief's own (continue, complete, chief_review), so a managed thread
     // gets only a project's chief.md; its role rules and its brief cover the rest.
     const tools = ["chief_report", ...(role === "worker" && (row?.plan_thread_id ?? (seeded?.success ? seeded.data.planThreadId : undefined)) ? ["chief_log"] : [])];
@@ -133,15 +125,13 @@ export function registerHost(ctx: Ctx) {
     return {
       tools,
       skills: [],
-      // Order for the SDK's 32768-char cut: header, role rules, then the variable chief.md and lessons last.
+      // Order for the SDK's 32768-char cut: header, role rules, then the variable chief.md last.
       instructions: [
         managedHeader(role, String(chiefThreadId)),
         ...(claudeCode ? [toolSchemaLine(tools)] : []),
         "",
         roleRules(role, kind, tools.includes("chief_log")),
         ...(rules === BUILT_IN_RULES ? [] : ["", rules]),
-        ...(lessons.length ? ["", clip(["## Lessons from earlier review rounds", ...lessons.map((lesson) => `- ${lesson.text}`)].join("\n"), 3_000)] : []),
-        ...(reviewLessons.length ? ["", clip(["## Review lessons (known false positives and checks)", ...reviewLessons.map((lesson) => `- ${lesson.text}`)].join("\n"), 3_000)] : []),
       ].join("\n"),
     };
   });

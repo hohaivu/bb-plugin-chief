@@ -33,7 +33,7 @@ test("the researcher migration renames architect rows, moves architect_mode to p
     research_thread_id: row.role === "planner" && row.research_thread_id === null ? "" : row.research_thread_id,
   }));
 
-  bb.storage.migrate(db, MIGRATIONS);
+  bb.storage.migrate(db, MIGRATIONS.slice(0, MIGRATIONS.findIndex((statement) => statement.includes("DROP TABLE IF EXISTS chief_lessons"))));
 
   expect([...columnsOf()].sort()).toEqual(oldColumns.map((name) => name === "architect_mode" ? "plan_mode" : name).sort());
   expect((db.prepare(`SELECT * FROM managed_threads ORDER BY thread_id`).all() as Record<string, unknown>[]).map(({ rev: _rev, ...row }) => row)).toEqual(before);

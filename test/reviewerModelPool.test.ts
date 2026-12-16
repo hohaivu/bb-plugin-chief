@@ -146,7 +146,7 @@ describe("reviewer pool migration", () => {
   test("weight column defaults existing pool rows to 1 and keeps picked and position", async () => {
     const { bb, harness } = createFakePluginHost({ pluginId: "chief-pool-weight-migration", agentSkillIds: AGENT_SKILL_IDS });
     const db = bb.storage.database();
-    bb.storage.migrate(db, MIGRATIONS.slice(0, -1));
+    bb.storage.migrate(db, MIGRATIONS.slice(0, MIGRATIONS.findIndex((statement) => statement.includes("ADD COLUMN weight"))));
     db.prepare(`INSERT INTO chief_model_pool (host_id, role, provider_id, model, reasoning_level, picked, position, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
       .run("host_1", "reviewer", "codex", "gpt-6-astra", "high", 1, 2, 5);
     bb.storage.migrate(db, MIGRATIONS);

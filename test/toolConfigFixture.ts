@@ -17,9 +17,6 @@ export const toolConfigFixture = async () => {
     const state = await setup({ rules });
     roots.push(state.storageRoot);
     const chief = await start(state);
-    const lesson = state.db.prepare("INSERT INTO chief_lessons (project_id, text, source_thread_id, at, role) VALUES ('proj_1', ?, ?, ?, ?)");
-    lesson.run("Lesson for every role.", chief.threadId, 1, null);
-    lesson.run("Lesson for reviewers.", chief.threadId, 2, "reviewer");
     const seeded = (role: string, extra: object = {}) => ({ role, chiefThreadId: chief.threadId, ...extra });
     const roles: [string, string, object | undefined][] = [
       ["chief", chief.threadId, undefined],

@@ -77,17 +77,12 @@ Optional: you may check drafts with the bb-global `asd-ste100` skill when availa
 - The Spec delta is your source of content. Read code only to check a name, path or detail that the delta states, never to find behaviour the delta leaves out. A missing or unclear detail goes under `## Open questions`, not into the docs.
 - For a baseline, read the code paths that the plan's baseline heading names (the Baseline steps in your brief).
 
-### 7. Lessons
-
-- Change an injected lesson into a decision file only when the lesson records a lasting code trade-off in a domain that this plan touches.
-- Reviewer lessons never become decisions.
-
-### 8. Report
+### 7. Report
 
 - List each changed docs file by path. When the docs already show a delta item, say so: it needs no commit.
 - Adopted docs commits: list each sha under `## Adopted docs commits`, or write `None`.
 - List `## Open questions`, or `None`. Name the open-question count in `summary`.
 
-### 9. Bounded output
+### 8. Bounded output
 
 {{boundedOutput}}

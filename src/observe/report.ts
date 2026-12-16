@@ -9,7 +9,7 @@ const DAY_MS = 86_400_000;
 const TRIAGE = "Triage: read the report, then plan any fix as normal work (chief_plan).";
 
 interface Block { title: string; lines: string[]; cut: number }
-export interface DailyCounts { patterns: number; blocked: number; stalls: number; reviewRounds: number; proposedLessons: number }
+export interface DailyCounts { patterns: number; blocked: number; stalls: number; reviewRounds: number }
 
 const pad = (value: number) => String(value).padStart(2, "0");
 /** The server-local date, the one the 08:00 schedule runs on. */
@@ -72,18 +72,6 @@ export async function buildDailyReport(ctx: Ctx, since: number, until: number, a
     return `- ${threadId}${row ? ` ${row.role} “${clip(row.title, 80)}”` : ""}: ${[...kindsOf].map(([kind, n]) => `${kind}×${n}`).join(", ")}`;
   }));
 
-  interface LessonRow { id: number; status: string; surface: string | null; text: string; plan_thread_id: string | null; at: number; decided_at: number | null }
-  const lessons = db.prepare(`SELECT id, status, surface, text, plan_thread_id, at, decided_at FROM chief_lessons WHERE surface IS NOT NULL OR status != 'accepted'`).all() as LessonRow[];
-  const proposed = lessons.filter((lesson) => lesson.status === "proposed");
-  const recurringSurface = new Set([...new Set(proposed.map((lesson) => lesson.surface ?? "other"))].filter((surface) => new Set(proposed.filter((lesson) => (lesson.surface ?? "other") === surface && lesson.at >= until - 14 * DAY_MS && lesson.plan_thread_id).map((lesson) => lesson.plan_thread_id)).size >= 2));
-  block("Lessons", [
-    `${proposed.length} proposed awaiting a decision (${ctx.host.commands.chief("lessons", "--status", "proposed")}; accept or retire with a reason); ${lessons.filter((lesson) => lesson.status === "accepted").length} accepted, ${lessons.filter((lesson) => lesson.status === "retired").length} retired (gated lessons).`,
-    ...[...new Set(proposed.map((lesson) => lesson.surface ?? "other"))].sort((a, b) => Number(recurringSurface.has(b)) - Number(recurringSurface.has(a)) || a.localeCompare(b)).flatMap((surface) => [
-      `### ${surface}${recurringSurface.has(surface) ? " (recurring: 2+ plans in 14 days)" : ""}`,
-      ...proposed.filter((lesson) => (lesson.surface ?? "other") === surface).map((lesson) => `- #${lesson.id}: ${clip(lesson.text.replace(/\s+/g, " "), 200)}`)]),
-  ]);
-  const proposedCount = proposed.length;
-
   block("Logs", itemsOf("bbLogs").map(line));
 
   const render = () => [
@@ -101,7 +89,7 @@ export async function buildDailyReport(ctx: Ctx, since: number, until: number, a
   }
   if (markdown.length > REPORT_MAX_CHARS) markdown = markdown.slice(0, REPORT_MAX_CHARS); // unreachable unless the fixed parts alone are too long
 
-  return { markdown, sections, counts: { patterns: recurring.length, blocked, stalls, reviewRounds: twice(rejectionsNow), proposedLessons: proposedCount } };
+  return { markdown, sections, counts: { patterns: recurring.length, blocked, stalls, reviewRounds: twice(rejectionsNow) } };
 }
 
 /** The 08:00 job. Never throws: a failure is logged and the next day runs again. Idempotent per date: one file path, one alert row (daily:<date>). */
@@ -123,7 +111,7 @@ export async function runDailyReport(ctx: Ctx, now = Date.now()): Promise<string
     const { markdown, counts } = await buildDailyReport(ctx, now - DAY_MS, now);
     const path = await ctx.writeStorageFile(chief.thread_id, `reports/daily-${date}.md`, markdown);
     await ctx.alertSelf(chief.thread_id, `daily:${date}`,
-      `Daily Chief report: ${path}\n${counts.patterns} recurring patterns, ${counts.blocked} blocked, ${counts.stalls} stalls, ${counts.reviewRounds} review rounds≥2, ${counts.proposedLessons} proposed lessons awaiting decision.\nTriage it: read the report, then plan any fix as normal work (chief_plan).`);
+      `Daily Chief report: ${path}\n${counts.patterns} recurring patterns, ${counts.blocked} blocked, ${counts.stalls} stalls, ${counts.reviewRounds} review rounds≥2.\nTriage it: read the report, then plan any fix as normal work (chief_plan).`);
     return path;
   } catch (error) {
     bb.log.warn(`Daily report failed: ${String(error)}`);

@@ -708,4 +708,9 @@ export const MIGRATIONS = [
     `UPDATE managed_threads SET research_thread_id='' WHERE role='planner' AND research_thread_id IS NULL`,
     // Weighted Reviewer pool: an entry with weight N gets N picks per round.
     `ALTER TABLE chief_model_pool ADD COLUMN weight INTEGER NOT NULL DEFAULT 1`,
+    // Lessons and the retired retro judge are removed; rules live in AGENTS.md instead of the database.
+    `DROP TABLE IF EXISTS chief_lessons`,
+    `DROP TABLE IF EXISTS chief_retros`,
+    `DROP TABLE IF EXISTS chief_scores`,
+    `DELETE FROM plugin_meta WHERE key='retros_since'`,
 ];

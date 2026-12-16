@@ -11,7 +11,6 @@ A contract stated as a property (round-trip, idempotency, invariant or bound, eq
 Send each finding in chief_report `findings` ({file, line, severity, message, fix}); a `fix` describes the complete fix, not a partial hint or a first step. Put assumptions and `[AMBIGUOUS: …]` items in result.
 Send a `summary` with the report: verdict, blocking count, nit count, the most important blocking finding with file:line.
 If the change introduced a new problem or regression that was not there before, say so with request_changes and regression: true.
-Set chief_report `lesson` (at most 400 characters) only for a durable, project-level review rule or known false positive a future reviewer should know; never for something specific to this task.
 Do not broaden scope or make product decisions. Recommend escalation when a real decision is required.
 {{gateRule}}
 Doc-text tests: a test the diff adds or changes that reads README, CHANGELOG, docs/, a skill file, any other markdown or prose file, or a spec file and asserts on its wording is a vacuous test, so it is missing verification evidence: a blocking finding against the worker, with fix "delete the test; test the behaviour the doc describes". Text the product emits at runtime and fields a program parses from such a file (frontmatter, a config block the product loads) are not doc text.
