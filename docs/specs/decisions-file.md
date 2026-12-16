@@ -136,9 +136,13 @@ Reason: each write needs one known trigger.
 - Every `chief_roster` output has the line `Decisions: $BB_THREAD_STORAGE/decisions.md` as its first line, for a Chief and for a Coordinator.
 - The output stays within 6,000 characters. The path line, a failed-write note and the caller's own Pending block are fitted first. The Children block (Coordinator) or the rest of the roster (Chief) fills what is left. Reason: the Pending block is the work list, and the path line is how the agent finds the file after a compaction.
 - The path line needs no file read. It shows whether or not the file exists.
-- A `decision` input has `text`, an optional `why`, an optional `threadId`, and an optional `todoId`. The call accepts up to 4,000 characters of `text`. The entry keeps at most 600.
+- A `decision` input has `text`, an optional `why`, an optional `threadId`, an optional `todoId` and an optional `escalationId`. The call accepts up to 4,000 characters of `text`. The entry keeps at most 600.
 - A `todoId` that is not in the caller's project fails with an error. The call writes nothing.
-- A failed write adds one note line to the output. The note says the decisions file was not updated.
+- An `escalationId` that is not an open escalation of the caller fails the call. The call writes nothing.
+- A `decision` with an `escalationId` marks that escalation `resolved`. Its answer is the `text`, at most 2,000 characters.
+- When `threadId` is omitted, the entry takes the linked thread of the escalation.
+- A `decision` without `escalationId` resolves no escalation. Reason: a sequencing agreement or an unrelated decision must not close an open Need you.
+- A failed write adds one note line to the output. The note says the decisions file was not updated. A failed write does not undo the escalation resolution. The note behaviour follows DEC-1.
 - The Chief and Coordinator instructions name the `decision` field. Reason: the server cannot see chat answers or relays.
 
 ### DEC-9 Hand-over copy
