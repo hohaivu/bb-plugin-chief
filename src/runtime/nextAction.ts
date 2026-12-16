@@ -1,5 +1,5 @@
-import { gateDecision, type GateDecision } from "../plan/planProgress";
-import { displayTarget, repairTarget, type ReviewGate } from "../db/threadStore";
+import { fixChains, gateDecision, type GateDecision } from "../plan/planProgress";
+import { displayTarget, repairTarget, type GateTarget, type ReviewGate } from "../db/threadStore";
 import { createReviewStart } from "../review/reviewStart";
 import { terminal, type ManagedRow } from "../types";
 import { clip } from "../core/text";
@@ -144,19 +144,22 @@ export function createNextAction(ctx: Ctx) {
 
   /** A row's review gate and its decision, or null when no gate names the row. An unplanned row that no gate names yet
    * belongs to its chain's open gate: a chat fix or Spec Writer that replaced a gate target. */
-  function gateOf(row: ManagedRow): { gate: ReviewGate; decision: GateDecision<ManagedRow> } | null {
+  function gateOf(row: ManagedRow): { gate: ReviewGate; decision: GateDecision<ManagedRow>; chains: GateTarget[] } | null {
     const chain = chainGate(row.thread_id);
     const gate = store.gateFor(row.thread_id) ?? (chain && !chain.plan_thread_id && gateIsOpen(chain) ? chain : undefined);
     if (!gate) return null;
     const ids = gate.targets.map((target) => target.threadId);
-    const chainIds = new Set([...ids, ...(gate.fixer_thread_id ? [gate.fixer_thread_id] : [])].flatMap((id) => ledger.taskChain(id)));
+    const chainIds = new Set([...ids, ...Object.values(gate.fixers)].flatMap((id) => ledger.taskChain(id)));
     const writers = store.all().filter((other) => isWriter(other.kind) && other.role === "worker"
       && (gate.plan_thread_id ? other.plan_thread_id === gate.plan_thread_id : inGate(gate, chainIds, other.thread_id)));
+    // Only a plan whose chains are all unstacked has independent branches, each with its own fix run.
+    const independent = !!gate.plan_thread_id && !planWavesFor(gate.plan_thread_id).some((wave) => wave.stackOn !== undefined);
+    const chains = fixChains(gate, store.get, independent);
     const settledReviewer = ledger.newestVerdictReviewer(ids);
     const decision = gateDecision<ManagedRow>({
-      gate, row: store.get, startRefusal: null, verdictAt: ledger.newestVerdictAt(ids)?.at ?? null, settledReviewer: settledReviewer ? store.get(settledReviewer) : undefined, writers, terminal,
+      gate, row: store.get, startRefusal: null, verdictAt: ledger.newestVerdictAt(ids)?.at ?? null, settledReviewer: settledReviewer ? store.get(settledReviewer) : undefined, writers, chains, terminal,
     });
-    return { gate, decision };
+    return { gate, decision, chains };
   }
 
   /** The one line every gate surface renders (next actions, alerts, roster, inspect, chief_complete refusals). */
@@ -174,9 +177,11 @@ export function createNextAction(ctx: Ctx) {
       }
       case "wait": return `The review gate is waiting on ${decision.who.map((side) => `${side.role === "reviewer" ? "reviewer" : side.kind ?? "worker"} ${side.thread_id} (${side.state})`).join(", ")}. Wait for their reports.`;
       case "fix": {
-        // A fix decision with a fix run set means that run never reported: it is replaced, not the first target.
-        const replaced = gate.fixer_thread_id ?? first;
-        return `The review gate needs a fix: ${verdictRef} has ${decision.codeFindings} blocking code finding${decision.codeFindings > 1 ? "s" : ""}. Delegate the gate's one fix run: chief_delegate (replaces: ${replaced}, kind: worker); its brief carries the verdict and the findings. Its ready run passes the gate.`;
+        // A listed chain with a replaces other than its target is a fix run that never reported: it is replaced, not the target.
+        const calls = decision.chains.map((chain) => `chief_delegate (replaces: ${chain.replaces}, kind: worker)`);
+        const count = `${decision.codeFindings} blocking code finding${decision.codeFindings > 1 ? "s" : ""}`;
+        if (decision.chains.length === 1) return `The review gate needs a fix: ${verdictRef} has ${count}. Delegate the gate's fix run: ${calls[0]}; its brief carries the verdict and the findings. Its ready run passes the gate.`;
+        return `The review gate needs fixes: ${verdictRef} has ${count}. Delegate one fix run per branch, all in this turn: ${decision.chains.map((chain, index) => `${calls[index]} for branch ${chain.branch} (${chain.findings} finding${chain.findings > 1 ? "s" : ""})`).join("; ")}. Each brief carries the verdict and only its branch's findings. The gate passes once every fix run is ready.`;
       }
       case "docsRepair":
         return `The review gate's code passed, but ${verdictRef} has docs findings: chief_delegate (replaces: ${decision.replaces.thread_id}, kind: spec-writer) with them as its mission, then wait for its ready report.`;
@@ -188,10 +193,12 @@ export function createNextAction(ctx: Ctx) {
         const completes = [...ids.filter((id) => store.get(id)?.state !== "complete"), ...writers].map((id) => `chief_complete (threadId: ${id})`).join("; ");
         // The advisory re-review asked for changes: they do not reopen the passed gate. Advisory means the reviewer launched after the fix run
         // (a replacement initial reviewer predates it and keeps the plain line). The chat-fix call needs the fix run's open PR; a branch-only gate has none.
-        const fixer = store.get(gate.fixer_thread_id ?? "");
-        if (fixer && reviewer?.verdict === "request_changes" && reviewer.created_at > fixer.created_at) {
-          const chat = fixer.pr_url ? ` Optional, after completing, only while its pull request is open and unmerged: chief_delegate (replaces: ${fixer.thread_id}, kind: worker) with the findings${ids.length > 1 ? "; for another target's findings use replaces: that target, one of the ids above" : ""}.` : "";
-          return `The review gate passed on fix run ${fixer.thread_id}. ${verdictRef}, the advisory re-review, requested changes: advisory, they reopen nothing. Next: ${completes}.${chat}`;
+        const fixers = Object.values(gate.fixers).flatMap((id) => store.get(id) ?? []);
+        const newest = fixers.reduce<ManagedRow | undefined>((best, other) => (!best || other.created_at > best.created_at ? other : best), undefined);
+        if (newest && reviewer?.verdict === "request_changes" && reviewer.created_at > newest.created_at) {
+          const open = fixers.filter((fixer) => fixer.pr_url);
+          const chat = open.length ? ` Optional, after completing, only while its pull request is open and unmerged: ${open.map((fixer) => `chief_delegate (replaces: ${fixer.thread_id}, kind: worker)`).join(" or ")} with the findings${ids.length > 1 ? "; for another target's findings use replaces: that target, one of the ids above" : ""}.` : "";
+          return `The review gate passed on fix run${fixers.length > 1 ? "s" : ""} ${fixers.map((fixer) => fixer.thread_id).join(", ")}. ${verdictRef}, the advisory re-review, requested changes: advisory, they reopen nothing. Next: ${completes}.${chat}`;
         }
         return `The review gate passed. Complete ${ids.length > 1 ? "each target" : "it"}: ${completes}; each marks its pull request ready.`;
       }

@@ -242,15 +242,15 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const down = (id: string | null) => { const actor = id ? store.get(id) : undefined; return !actor || ["failed", "blocked", "archived", "deleted"].includes(actor.state); };
       let gate = store.gate(gateKey);
       const existing = !!gate;
-      // After the fix run, the reviewer side is advisory: one re-review when the review asked for changes, the gate's fix run is ready
+      // After the fix run, the reviewer side is advisory: one re-review when the review asked for changes, every fix run of the gate is ready
       // and only one reviewer has a verdict since the gate opened. A failed no-verdict advisory attempt uses no budget and is retried with the prior verdict.
       const ids = gate ? gate.targets.map((target) => target.threadId) : [];
       const settled = gate ? store.get(ledger.newestVerdictReviewer(ids) ?? "") : undefined;
-      const lastFix = gate ? store.get(gate.fixer_thread_id ?? "") : undefined;
-      const afterFix = !!gate?.fixer_thread_id;
+      const fixers = gate ? Object.values(gate.fixers).map((id) => store.get(id)) : [];
+      const afterFix = fixers.length > 0;
       const advisoryRunning = afterFix && !down(gate!.reviewer_thread_id) && gate!.reviewer_thread_id !== settled?.thread_id;
       const rereview = afterFix && !advisoryRunning && (gate!.reviewer_thread_id === settled?.thread_id || down(gate!.reviewer_thread_id))
-        && settled?.verdict === "request_changes" && !!lastFix && (isReady(lastFix) || lastFix.state === "complete")
+        && settled?.verdict === "request_changes" && fixers.every((fixer) => !!fixer && (isReady(fixer) || fixer.state === "complete"))
         && ledger.reviewersWithVerdict(ids, gate!.created_at) === 1;
       const startReviewer = !gate || (afterFix ? rereview : down(gate.reviewer_thread_id));
       if (gate && !startReviewer) {

@@ -1,5 +1,5 @@
 import { chainOf, heads, isReady, isSettled, isWriter, successorOf, tips, type PlanWave } from "./waveSchedule";
-import type { ReviewGate } from "../db/threadStore";
+import type { GateTarget, ReviewGate } from "../db/threadStore";
 import type { ReportFinding } from "../types";
 import type { createWaveSchedule } from "./waveSchedule";
 import type { createReviewLedger } from "../review/reviewLedger";
@@ -29,13 +29,36 @@ export interface ProgressRow {
 /** A fix run that stopped before its first report: it no longer holds its gate slot. Never a live (starting/active/stopping) row. */
 export const neverReported = (row: Pick<ProgressRow, "last_report_state" | "state">) => row.last_report_state === null && ["idle", "blocked", "failed"].includes(row.state);
 
+/** The gate's fix chains: one pinned target per branch that can carry a fix run. Without `independent` (unplanned, stacked or horizontal gates)
+ * it is the first target alone; otherwise the first target of each distinct branch, in target order, that is not a Spec Writer. */
+export function fixChains(gate: Pick<ReviewGate, "targets">, row: (threadId: string) => Pick<ProgressRow, "kind"> | undefined, independent: boolean): GateTarget[] {
+  if (!independent) return [gate.targets[0]!];
+  const seen = new Set<string>();
+  return gate.targets.filter((target, index) => {
+    if (seen.has(target.branch) || (index > 0 && isWriter(row(target.threadId)?.kind))) return false;
+    seen.add(target.branch);
+    return true;
+  });
+}
+
+/** Splits blocking code findings by chain branch. A finding whose message starts with `[<branch>] ` naming a chain goes to it; every other one goes to the first chain. Only branches with findings are keys. */
+export function routeFindings(findings: ReportFinding[], chains: GateTarget[]): Map<string, ReportFinding[]> {
+  const routed = new Map<string, ReportFinding[]>();
+  for (const finding of findings) {
+    const tag = /^\[([^\]\s]+)\] /.exec(finding.message)?.[1];
+    const branch = chains.find((chain) => chain.branch === tag)?.branch ?? chains[0]!.branch;
+    routed.set(branch, [...(routed.get(branch) ?? []), finding]);
+  }
+  return routed;
+}
+
 /** What the review gate asks for next. First match wins (gateDecision). */
 export type GateDecision<Row> =
   | { kind: "start" }
   | { kind: "block"; refusal: string }
   | { kind: "restart"; sides: "reviewer"[]; blocked: Row[] }
   | { kind: "wait"; who: Row[] }
-  | { kind: "fix"; codeFindings: number }
+  | { kind: "fix"; codeFindings: number; chains: { branch: string; replaces: string; findings: number }[] }
   | { kind: "docsRepair"; replaces: Row }
   | { kind: "escalate"; why: string }
   | { kind: "pass" };
@@ -50,6 +73,8 @@ export function gateDecision<Row extends ProgressRow>(input: {
   /** The reviewer of the newest recorded verdict on the gate's targets. */
   settledReviewer?: Row;
   writers: Row[];
+  /** The gate's fix chains (fixChains): the first one is the gate's repair target. */
+  chains: GateTarget[];
   terminal: (state: string) => boolean;
 }): GateDecision<Row> {
   const { gate, row } = input;
@@ -59,7 +84,7 @@ export function gateDecision<Row extends ProgressRow>(input: {
   const actor = (id: string | null) => (id ? row(id) : undefined);
   // After the fix run, a pending or failed advisory re-review never holds the gate: the last settled verdict stands.
   const named = actor(gate.reviewer_thread_id);
-  const advisoryOpen = !!gate.fixer_thread_id && !!input.settledReviewer && named?.thread_id !== input.settledReviewer.thread_id;
+  const advisoryOpen = Object.keys(gate.fixers).length > 0 && !!input.settledReviewer && named?.thread_id !== input.settledReviewer.thread_id;
   const reviewer = advisoryOpen ? input.settledReviewer : named;
   // Legacy tester_thread_id and corrector_thread_id are never read: the reviewer alone holds the gate.
   if (!reviewer || ["failed", "blocked", "archived", "deleted"].includes(reviewer.state)) return { kind: "restart", sides: ["reviewer"], blocked: reviewer?.state === "blocked" ? [reviewer] : [] };
@@ -80,15 +105,19 @@ export function gateDecision<Row extends ProgressRow>(input: {
   const docsWait = !!docsFindings.length && !!repair && !isSettled(repair) && !input.terminal(repair.state);
   const done = (fixRow: Row) => isReady(fixRow) || fixRow.state === "complete";
   // A fix run that stopped before it reported is absent: the gate asks for its fix run again.
-  const fixer = [actor(gate.fixer_thread_id)].find((row) => row && !neverReported(row));
-  if (fixer) {
-    if (fixer.state === "blocked") return { kind: "escalate", why: `fix run ${fixer.thread_id} is blocked: answer its blocker with chief_continue (threadId: ${fixer.thread_id}), or escalate` };
-    if (fixer.state === "failed") return { kind: "escalate", why: `fix worker ${fixer.thread_id} failed: chief_continue (threadId: ${fixer.thread_id}) it, or escalate` };
-    if (!done(fixer)) return { kind: "wait", who: [fixer] };
-    if (docsSettled) return { kind: "pass" };
-  }
+  const fixerOf = (branch: string) => { const fixRow = actor(gate.fixers[branch]); return fixRow && !neverReported(fixRow) ? fixRow : undefined; };
   const codeFindings = findings.length - docsFindings.length;
-  if (!fixer && codeFindings) return { kind: "fix", codeFindings };
+  const routed = routeFindings(findings.filter((entry) => !entry.file.startsWith("docs/")), input.chains);
+  // Chain branches first, then any other branch holding a fix run.
+  const liveFixers = [...new Set([...input.chains.map((chain) => chain.branch), ...Object.keys(gate.fixers)])].flatMap((branch) => fixerOf(branch) ?? []);
+  const blockedFixer = liveFixers.find((fixRow) => fixRow.state === "blocked");
+  if (blockedFixer) return { kind: "escalate", why: `fix run ${blockedFixer.thread_id} is blocked: answer its blocker with chief_continue (threadId: ${blockedFixer.thread_id}), or escalate` };
+  const failedFixer = liveFixers.find((fixRow) => fixRow.state === "failed");
+  if (failedFixer) return { kind: "escalate", why: `fix worker ${failedFixer.thread_id} failed: chief_continue (threadId: ${failedFixer.thread_id}) it, or escalate` };
+  const unfixed = input.chains.filter((chain) => routed.has(chain.branch) && !fixerOf(chain.branch));
+  if (unfixed.length) return { kind: "fix", codeFindings, chains: unfixed.map((chain) => ({ branch: chain.branch, replaces: gate.fixers[chain.branch] ?? chain.threadId, findings: routed.get(chain.branch)!.length })) };
+  const unfinished = liveFixers.filter((fixRow) => !done(fixRow));
+  if (unfinished.length) return { kind: "wait", who: unfinished };
   if (docsSettled) return { kind: "pass" };
   // A blocked repair already reported: waiting on it would wait for a report it sent. Its blocker is answered in place, or escalated.
   if (!!docsFindings.length && repair?.state === "blocked") return { kind: "escalate", why: `docs repair ${repair.thread_id} is blocked (${(repair.blocker ?? "no blocker given").slice(0, 200)}): answer its blocker with chief_continue (threadId: ${repair.thread_id}), or escalate` };
@@ -101,6 +130,7 @@ export function gateDecision<Row extends ProgressRow>(input: {
   const tip = input.writers.filter((writer) => !targetIds.has(writer.thread_id) && !input.terminal(writer.state) && !input.writers.some((other) => other.replaces_thread_id === writer.thread_id))
     .reduce<Row | undefined>((newest, writer) => (!newest || writer.created_at > newest.created_at ? writer : newest), undefined);
   if (gate.plan_thread_id) { const replaces = gateWriters[0]; return replaces ? { kind: "docsRepair", replaces } : { kind: "escalate", why: `the review found docs findings and no side-lane Spec Writer of this gate can repair them` }; }
+  const fixer = fixerOf(input.chains[0]!.branch);
   if (!tip && fixer?.state === "complete") return { kind: "escalate", why: `the review found docs findings, fix run ${fixer.thread_id} is complete and no live docs repair of this gate holds the branch` };
   const replaces = tip ?? (fixer ? fixer : gateWriters[0] ?? row(gate.targets[0]!.threadId));
   return replaces ? { kind: "docsRepair", replaces } : { kind: "escalate", why: `the review found docs findings and no side-lane Spec Writer of this gate can repair them` };

@@ -106,7 +106,7 @@ export function createCompletion(ctx: Ctx) {
       if (busy) refuse(`review ${busy.thread_id} is still running; wait for its verdict.`);
       const gate = store.gateFor(threadId);
       // tester_thread_id and corrector_thread_id are legacy columns, read only for old gates.
-      const busyActor = gate && [gate.reviewer_thread_id, gate.tester_thread_id, gate.fixer_thread_id, gate.corrector_thread_id]
+      const busyActor = gate && [gate.reviewer_thread_id, gate.tester_thread_id, ...Object.values(gate.fixers), gate.corrector_thread_id]
         .map((id) => (id ? store.get(id) : undefined)).find((actor) => actor && BUSY_STATUSES.has(actor.state));
       if (busyActor) refuse(`review gate ${gate!.gate_key} is still running ${busyActor.thread_id}; wait for its report.`);
       docsNote = await docsGate(row, refuse, reads);
@@ -132,7 +132,7 @@ export function createCompletion(ctx: Ctx) {
     // The gate's last target completed: its idle actors (legacy tester and corrector included) complete with it, approved for cleanup like the targets.
     const gate = store.gateFor(threadId);
     if (gate && approved && gate.targets.every((target) => store.get(target.threadId)?.state === "complete")) {
-      for (const id of [gate.reviewer_thread_id, gate.tester_thread_id, gate.fixer_thread_id, gate.corrector_thread_id]) {
+      for (const id of [gate.reviewer_thread_id, gate.tester_thread_id, ...Object.values(gate.fixers), gate.corrector_thread_id]) {
         const actor = id ? store.get(id) : undefined;
         if (!actor || terminal(actor.state) || BUSY_STATUSES.has(actor.state)) continue;
         store.markComplete({ status: actor.status ?? actor.state, result: null, note: null, now, threadId: actor.thread_id, cleanupApprovedAt: ctx.state.cleanupActive ? now : null, reviewSkipped: null });

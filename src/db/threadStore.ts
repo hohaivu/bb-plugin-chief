@@ -73,17 +73,23 @@ export interface GateTarget { threadId: string; reportSeq: number; branch: strin
 /** A review_gates row with its targets decoded. */
 export interface ReviewGate {
   gate_key: string; project_id: string; chief_thread_id: string; plan_thread_id: string | null; targets: GateTarget[];
-  reviewer_thread_id: string | null; tester_thread_id: string | null; fixer_thread_id: string | null; corrector_thread_id: string | null; created_at: number;
+  reviewer_thread_id: string | null; tester_thread_id: string | null; corrector_thread_id: string | null; created_at: number;
+  /** Branch → the gate's fix run on it. */
+  fixers: Record<string, string>;
 }
-/** The target that owns the gate's one fix run: the reviewer checks out its branch, gate advice names it, and fix admission accepts only it.
+/** The gate's first target: the reviewer checks out its branch, and it is the first fix chain (fixChains adds one per other independent branch).
  * reviewTargetsFor stores it first (the integrate worker of a horizontal plan, else the earliest wave). */
 export function repairTarget(gate: Pick<ReviewGate, "targets">): GateTarget { return gate.targets[0]!; }
 /** The target that shows the gate's one line in Chief's Pending block: the first target not complete yet, in target order. */
 export const displayTarget = (gate: Pick<ReviewGate, "targets">, stateOf: (threadId: string) => string | undefined) =>
   gate.targets.find((target) => stateOf(target.threadId) !== "complete")?.threadId;
 // tester_thread_id and corrector_thread_id are legacy: nothing writes them; read only for old gates.
-export type GateActor = "reviewer_thread_id" | "tester_thread_id" | "fixer_thread_id" | "corrector_thread_id";
-const GATE_ACTORS: GateActor[] = ["reviewer_thread_id", "tester_thread_id", "fixer_thread_id", "corrector_thread_id"];
+export type GateActor = "reviewer_thread_id" | "tester_thread_id" | "corrector_thread_id";
+const GATE_ACTORS: GateActor[] = ["reviewer_thread_id", "tester_thread_id", "corrector_thread_id"];
+type GateRow = Omit<ReviewGate, "targets" | "fixers"> & { targets: string; fixers: string | null; fixer_thread_id: string | null };
+/** A gate row's fix runs by branch. A legacy row holds only fixer_thread_id: it belongs to the first target's branch. */
+const decodeFixers = (row: Pick<GateRow, "fixers" | "fixer_thread_id" | "targets">): Record<string, string> =>
+  row.fixers ? JSON.parse(row.fixers) : row.fixer_thread_id ? { [(JSON.parse(row.targets) as GateTarget[])[0]!.branch]: row.fixer_thread_id } : {};
 
 export interface ThreadStoreHooks {
   /** Runs after every reload (not after refresh); the server gates its sweep and Pending publish on it. */
@@ -139,7 +145,8 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
     if (resort) rows = new Map([...rows].sort(([a], [b]) => (before(keys.get(a)!, keys.get(b)!) ? -1 : 1)));
   };
   const allGates = db.prepare(`SELECT * FROM review_gates ORDER BY created_at ASC, rowid ASC`);
-  const loadGates = () => (allGates.all() as (Omit<ReviewGate, "targets"> & { targets: string })[]).map((gate) => ({ ...gate, targets: JSON.parse(gate.targets) as GateTarget[] }));
+  const loadGates = (): ReviewGate[] => (allGates.all() as GateRow[]).map(({ fixer_thread_id: _legacy, ...gate }) => ({ ...gate, targets: JSON.parse(gate.targets) as GateTarget[], fixers: decodeFixers({ ...gate, fixer_thread_id: _legacy }) }));
+  const gateRow = db.prepare(`SELECT targets, fixers, fixer_thread_id FROM review_gates WHERE gate_key=?`);
   let rows = load();
   let gates = loadGates();
   let batching = 0;
@@ -217,9 +224,9 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
     /** The review gate under this key, or undefined. */
     gate: (gateKey: string) => gates.find((gate) => gate.gate_key === gateKey),
     /** The newest gate whose targets or actor columns hold this thread, or undefined. */
-    gateFor: (threadId: string) => [...gates].reverse().find((gate) => gate.targets.some((target) => target.threadId === threadId) || GATE_ACTORS.some((column) => gate[column] === threadId)),
-    /** The thread is a gate's reviewer or fixer (or a legacy tester or corrector). */
-    isGateActor: (threadId: string) => gates.some((gate) => GATE_ACTORS.some((column) => gate[column] === threadId)),
+    gateFor: (threadId: string) => [...gates].reverse().find((gate) => gate.targets.some((target) => target.threadId === threadId) || GATE_ACTORS.some((column) => gate[column] === threadId) || Object.values(gate.fixers).includes(threadId)),
+    /** The thread is a gate's reviewer or one of its fix runs (or a legacy tester or corrector). */
+    isGateActor: (threadId: string) => gates.some((gate) => GATE_ACTORS.some((column) => gate[column] === threadId) || Object.values(gate.fixers).includes(threadId)),
     /** Opens a gate with its pinned targets. Batch only: the caller writes the actor ids in the same transaction. */
     openGate(gate: { gateKey: string; projectId: string; chiefThreadId: string; planThreadId: string | null; targets: GateTarget[]; now: number }) {
       inBatch();
@@ -235,6 +242,12 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
     setGateActor(gateKey: string, column: GateActor, threadId: string) {
       inBatch();
       db.prepare(`UPDATE review_gates SET ${column}=? WHERE gate_key=?`).run(threadId, gateKey);
+    },
+    /** Names a gate's fix run on a branch. Batch only: it merges into the row's current map, so two runs started in one turn both stay. */
+    setGateFixer(gateKey: string, branch: string, threadId: string) {
+      inBatch();
+      const current = decodeFixers(gateRow.get(gateKey) as Pick<GateRow, "fixers" | "fixer_thread_id" | "targets">);
+      db.prepare(`UPDATE review_gates SET fixers=? WHERE gate_key=?`).run(JSON.stringify({ ...current, [branch]: threadId }), gateKey);
     },
     /** Records a fix run's origin. Batch only. */
     setFixRun(threadId: string, run: "gate" | "chat") {

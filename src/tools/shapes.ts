@@ -31,7 +31,7 @@ const delegateShape = z.object({
   ),
   issueUrl: z.string().trim().min(1).max(500).optional().describe("Tracking issue URL Chief opened, when the forge has issues."),
   prUrl: z.string().trim().min(1).max(500).optional().describe("Draft pull request URL Chief opened from the task branch."),
-  replaces: z.string().trim().min(1).optional().describe("Finished worker's thread id to hand off from: the new worker starts in its worktree and branch; the old worker is marked complete. A gate fix run gets the gate's verdict file and findings; a chat fix gets none."),
+  replaces: z.string().trim().min(1).optional().describe("Finished worker's thread id to hand off from: the new worker starts in its worktree and branch; the old worker is marked complete. A gate fix run gets the gate's verdict file and its branch's findings; a chat fix gets none."),
   planThreadId: z.string().trim().min(1).optional().describe("Planner that reported a wave schedule; with wave, its plan file is used."),
   // Intake's Simplify passes follow the planner's waves, up to MAX_STORED_WAVES.
   wave: z.number().int().min(1).max(MAX_STORED_WAVES).optional().describe("1-based index into planThreadId's wave schedule."),

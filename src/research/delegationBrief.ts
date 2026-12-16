@@ -144,6 +144,9 @@ export type FixRunInput =
   | { run: "chat"; branch: string | null }
   | {
     run: "gate";
+    /** This run's branch, and how many fix chains the gate has: with more than one, the run works on its branch alone. */
+    branch: string;
+    chainCount: number;
     targets: { threadId: string; branch: string; prUrl: string | null; headSha: string }[];
     reviewer: { threadId: string; verdict: string | null; verdictPath: string | null; findings: Finding[] } | null;
   };
@@ -167,10 +170,14 @@ function fixRunLines(fix: FixRunInput, heavy: string): string[] {
   ] : [];
   return [
     "", "## Fix run",
-    "You are the review gate's one fix run. There is no second fix. The gate passes on your ready report; any re-review is advisory.",
+    ...(fix.chainCount > 1
+      ? [`You are the review gate's fix run for branch ${fix.branch}. Other branches have their own fix runs: change only ${fix.branch}. There is no second fix. The gate passes once every fix run is ready; any re-review is advisory.`]
+      : ["You are the review gate's one fix run. There is no second fix. The gate passes on your ready report; any re-review is advisory."]),
     "### Gate targets", ...targets, ...evidence,
     "- Verify each code finding against the code and the plan; fix every blocking one that holds. List a finding that does not hold under `## Disputed findings` with evidence.",
-    `- Per branch: \`git fetch origin && git checkout --detach origin/<branch>\`, commit, \`git push origin HEAD:<branch>\` (stacked targets: the tip branch only).`,
+    fix.chainCount > 1
+      ? `- Checkout: \`git fetch origin && git checkout --detach origin/${fix.branch}\`, commit, \`git push origin HEAD:${fix.branch}\`.`
+      : `- Per branch: \`git fetch origin && git checkout --detach origin/<branch>\`, commit, \`git push origin HEAD:<branch>\` (stacked targets: the tip branch only).`,
     `- Run the tests of the files you touched${heavy} until each exits 0, then lint, build and the Verify command.`,
     `- ${report}`,
   ];
