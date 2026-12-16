@@ -571,7 +571,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         threadId, state: params.state, result: params.result ?? null, summary: params.summary ?? null,
         blocker: params.state === "blocked" ? params.blocker ?? null : null,
         recommendation: params.recommendation ?? null, verdict,
-        planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, simplifyWave: firstSimplify, regression: regressionFlag ? 1 : 0, fails,
+        planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, firstSimplifyWave: firstSimplify, regression: regressionFlag ? 1 : 0, fails,
         findings: row.role === "reviewer" && findingList ? JSON.stringify(findingList) : null,
         waitingOnUser: params.waitingOnUser ? 1 : 0, now,
       });

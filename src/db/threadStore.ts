@@ -47,7 +47,7 @@ export interface ReportReservation {
   /** The JSON schedule a planner-ready report persisted, or null to keep the stored one. */
   planWaves: string | null;
   /** The appended Simplify pass wave number; written with planWaves (null clears it), ignored when planWaves is null. */
-  simplifyWave: number | null;
+  firstSimplifyWave: number | null;
   regression: 0 | 1;
   /** The merged fails JSON, or null to keep the stored one. */
   fails: string | null;
@@ -376,7 +376,7 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
         active_since = CASE WHEN ?='active' THEN active_since ELSE NULL END, updated_at=? WHERE thread_id=? AND state NOT IN (?, ?, ?) RETURNING report_seq, result_rev`).get(
         report.state, report.result, report.summary, report.blocker,
         report.recommendation, report.verdict,
-        report.planWaves, report.planWaves, report.simplifyWave, report.regression, report.fails, report.findings, report.waitingOnUser,
+        report.planWaves, report.planWaves, report.firstSimplifyWave, report.regression, report.fails, report.findings, report.waitingOnUser,
         report.state, report.state, report.state, report.now, report.threadId, ...TERMINAL_STATES,
       ) as { report_seq: number; result_rev: number } | undefined; // undefined: the thread reached a terminal state first
       wrote();
