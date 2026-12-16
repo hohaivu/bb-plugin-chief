@@ -542,10 +542,10 @@ Guard behavior:
 Providers:
 
 - claude-code enforces the guard through a `PreToolUse` hook in `~/.claude/settings.json`. The hook matcher is `Bash|Write|Edit|MultiEdit|NotebookEdit`.
-- pi and acp-omp enforce the guard through `~/.pi/agent/extensions/chief-guard.ts`, which runs `guard.sh` on each Bash call and on each `write` and `edit` call. For `write` and `edit`, the target is `input.path`.
+- pi and acp-omp enforce the guard through `~/.pi/agent/extensions/chief-guard.ts`, which runs `guard.sh` on each Bash call and on each `write` and `edit` call. For `write` and `edit`, the target is the destination that Pi resolves from `input.path`, with Pi's own path rules.
 - acp-agy has no known provider hook. The brief rules are its only enforcement. On this host the Researcher and research-helper pick is acp-agy, so those stay prompt-only.
 - The owner runs `install.sh` once per host. Reason: Chief does not edit the owner's global agent settings.
-- `install.sh` adds one `PreToolUse` entry unless a guard entry exists. When an older guard entry has another matcher, such as `Bash`, it sets the matcher in place. The owner reruns it once after the read-only change. It keeps every other key and hook. Reason: the owner's own hooks stay intact.
+- `install.sh` adds one `PreToolUse` entry unless a guard entry exists. When an older guard entry has another matcher, such as `Bash`, it sets that matcher in place. When the entry also holds other hooks, those hooks keep their original matcher, and only the guard command moves to the new one. The owner reruns it once after the read-only change. It keeps every other key and hook. Reason: the owner's own hooks stay intact.
 - When the settings file exists, `install.sh` saves it as `settings.json.chief-guard.bak` before its first change. Reason: the owner can restore the original.
 - `install.sh` writes nothing when the settings file is not valid JSON. Reason: a parse failure must not drop the owner's hooks.
 - Running `install.sh` again changes nothing. Reason: the script is idempotent.

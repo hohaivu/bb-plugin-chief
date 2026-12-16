@@ -17,3 +17,4 @@ The single pass on the highest-numbered tip could simplify a 1-wave chain while 
 - Trade-off: plans with several multi-wave chains cost more. Plans of 1-wave chains cost less.
 - Rejected: one pass on the longest chain, which leaves other chains unsimplified. Counting stacked heads, which breaks the horizontal shape.
 - It supersedes the one-pass-per-chain cost rejection in [Auto Simplify pass wave](2026-12-03-auto-simplify-wave.md).
+- These docs ship with PR #350 and need #350 merged first.
