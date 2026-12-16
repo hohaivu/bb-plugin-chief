@@ -8,8 +8,10 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 
 - **Target**: one worker that a review covers. A target is pinned when the gate reads its head commit: the pull request head, else the branch head on origin. Otherwise it is not pinned.
 - **Target line**: one line of a plan review subject. It covers one pull request (pinned targets) or one branch (unpinned targets), and names every worker of that group.
-- **Review gate**: the one review of a plan (or of an unplanned task). It holds one reviewer, and its targets stay pinned. Its fix run joins it when needed. See Review Gate.
-- **Fix run**: the one fresh worker that a gate admits after a `fix` decision. It replaces the first target of the gate and fixes the findings. It is the last repair of the gate.
+- **Review gate**: the one review of a plan (or of an unplanned task). It holds one reviewer, and its targets stay pinned. Its fix runs join it when needed. See Review Gate.
+- **Fix run**: a fresh worker that a gate admits after a `fix` decision. One fix run exists for each fix chain with routed findings. It replaces its chain target, fixes that branch's findings and is the last repair of its chain.
+- **Fix chain**: one target per distinct branch that can carry a fix run. A gate is independent when its plan has no `stackOn` wave. An independent gate has one chain for each branch, the first non-writer target of that branch. Any other gate has one chain, its first target. An unplanned gate is never independent. See Fix Run.
+- **Finding routing**: the rule that gives each blocking code finding to one fix chain. A finding whose message starts with `[<branch>] ` goes to the chain of that branch. Any other finding goes to the first chain. See Fix Run.
 - **Chain gate**: the newest gate that a row on a worker's `replaces:` chain belongs to, planned or unplanned. It is open while some target is not complete, and closed when every target is complete.
 - **Completed worker**: an unplanned worker that belongs to a closed gate. It gets no second review. See Chain gate.
 - **Docs repair**: a Spec Writer that replaces a row to fix the docs findings of a gate. See Docs Repair.
@@ -35,12 +37,14 @@ The review engine decides how a Chief-managed worker reviewer forms its verdict 
 | `computeImpactSlice` | `src/review/impactSlice.ts` | Returns the impact slice, the changed paths (`changed`) and the docs history (`docsHistory`). |
 | `reviewParams` | `src/tools/review.ts` | Defines the `chief_review` inputs, `focus` and `acceptedGaps` included. |
 | `startReview` | `src/review/reviewStart.ts` | Opens or joins the review gate, pins its targets, re-pins them on each later launch, and launches the missing side or the re-review. On the gate's first reviewer launch it writes the lens helper files and appends the lens section. |
-| `gateDecision(gate)` | `src/plan/planProgress.ts` | Returns the gate decision from the gate row, its rows and the reviewer verdict. It is pure. |
+| `gateDecision(gate)` | `src/plan/planProgress.ts` | Returns the gate decision from the gate row, its rows, its fix chains and the reviewer verdict. It is pure. |
+| `fixChains(gate, row, independent)`, `routeFindings(findings, chains)` | `src/plan/planProgress.ts` | `fixChains` returns the fix chains of a gate. `routeFindings` maps each blocking code finding to one chain, by its branch tag. Both are pure. |
 | `chainGate(threadId)` | `src/runtime/nextAction.ts` | Returns the newest gate on the row's `replaces:` chain, planned or unplanned. It only reads. |
-| `gateOf(row)`, `gateLine(gate, decision)` | `src/runtime/nextAction.ts` | `gateOf` returns the gate and its decision for a row: its own gate, else the open unplanned chain gate. `gateLine` renders the gate's next call. |
-| `fixAdmission`, `docsRepairGate` | `src/runtime/delegation.ts` | `fixAdmission` admits the fix run and the docs repair of a gate, and refuses every other second repair. `docsRepairGate` names the unplanned gate whose docs repair a row is. |
+| `gateOf(row)`, `gateLine(gate, decision)` | `src/runtime/nextAction.ts` | `gateOf` returns the gate, its decision and its fix chains for a row: its own gate, else the open unplanned chain gate. `gateLine` renders the gate's next call, one `chief_delegate` for each fix run that is due. |
+| `fixAdmission`, `docsRepairGate` | `src/runtime/delegation.ts` | `fixAdmission` admits one fix run for each fix chain and the docs repair of a gate, and refuses every other second repair. `docsRepairGate` names the unplanned gate whose docs repair a row is. |
 | `completionRefusal` | `src/runtime/completion.ts` | Refuses `chief_complete` unless the row's gate decision is `pass`. |
-| `review_gates` | `src/db/migrations.ts` | Stores one row for each gate: its key, its pinned targets and its reviewer and fix ids. The tester and corrector columns are legacy. |
+| `review_gates` | `src/db/migrations.ts` | Stores one row for each gate: its key, its pinned targets, its reviewer id and its `fixers` map from branch to fix run id. `fixer_thread_id` is legacy. The tester and corrector columns are legacy. |
+| `setGateFixer(gateKey, branch, threadId)` | `src/db/threadStore.ts` | Adds one branch's fix run to `fixers` inside a batch. It keeps the other branches' entries. |
 
 `startBranchReview`, a replacement reviewer and the advisory re-review write no helper file and use no helpers.
 
@@ -288,11 +292,13 @@ Reason: each problem has one owner, so two lenses do not report the same problem
 
 ## Review Gate
 
-The review gate is the one review of a plan. It gives one verdict for every target of the plan. For unplanned work, the gate covers one task. The gate holds one reviewer and at most one fix run. Reason: one gate gives one answer for each plan, and no review waits on a stale checkout.
+The review gate is the one review of a plan. It gives one verdict for every target of the plan. For unplanned work, the gate covers one task. The gate holds one reviewer and one fix run for each fix chain. Reason: one gate gives one answer for each plan, and no review waits on a stale checkout.
 
 ### Gate identity
 
 - A gate has the key `plan:<planner id>`, or `task:<id>` for unplanned work. The id is the first id of the task chain, or the worker id as Chain gate describes. Reason: the key names the owner of the gate without a wave.
+- The gate row stores its fix runs in `fixers`, a map from branch to fix run id. `setGateFixer` adds one branch's entry inside a batch, so two runs started in one turn both stay in the map. Reason: each fix chain has its own fix run.
+- `fixer_thread_id` is the legacy single fix run column. `loadGates` reads a gate with no `fixers` value as `fixers` = `{<first target's branch>: fixer_thread_id}`. The migration only adds the `fixers` column and copies no data. Reason: old gates keep their fix run without a data copy.
 - A gate row stores its targets: thread id, report number, branch, pull request URL and pinned head. It also stores the ids of its reviewer and fix rows. The columns `tester_thread_id` and `corrector_thread_id` are legacy. Only `gateFor` and the completion cascade read them, for old gates. Nothing writes them.
 - The gate pins its targets when it opens. Each later `chief_review` that launches a reviewer (restart, re-review) re-reads every target head and rewrites only the head sha. The report number stays. Reason: a relaunched reviewer must work on the branch's current head, and the report number still detects a changed target.
 - A re-pin reads the pull request head, else the origin branch tip. It runs no builder check. A pin error refuses the call before any launch.
@@ -347,7 +353,7 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 ### Re-review
 
 - Chief starts the advisory re-review only when it decides one is needed. No rule or alert prompts it. Reason: the ready fix run already passes the gate, and automatic re-reviews were the main source of repeated reviews per task.
-- A re-review is one advisory reviewer run. `chief_review` starts it when all of these hold: the gate reviewer's verdict is `request_changes`; the gate's fix run is ready or complete; and exactly one distinct reviewer has a verdict on the gate's targets since the gate opened. Reason: a re-review checks a finished fix, and the gate allows one.
+- A re-review is one advisory reviewer run. It covers all targets of the gate. `chief_review` starts it when all of these hold: the gate reviewer's verdict is `request_changes`; every fix run of the gate is ready or complete; and exactly one distinct reviewer has a verdict on the gate's targets since the gate opened. Reason: a re-review checks the finished fixes, and the gate allows one.
 - The re-reviewer runs on the targets' fresh pins. Its brief has `## The previous review (<old reviewer>)` and an instruction to check each previous finding. Reason: the fix must be checked against the findings it claims to fix.
 - A re-review verdict never starts a fix run and never blocks `pass` on code findings. A docs finding routes as in the gate decision table. Reason: the fix run's ready report already passes the gate, so the re-review cannot reopen it.
 - A pending or failed re-review never holds a passing gate. Reason: the re-review is advisory.
@@ -355,8 +361,8 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 
 ### Delegation while the gate is open
 
-- A gate target cannot be replaced with `replaces:` while the gate is open, except by the gate's fix run or by a docs repair. The refusal names the first target as `replaces: <first target>`. Reason: fixes go through the gate, so a second row must not take over the pinned target.
-- A gate fix run keeps the first target live. Reason: the target completes with the gate.
+- A gate target cannot be replaced with `replaces:` while the gate is open, except by the gate's fix run or by a docs repair. The refusal names the fix chain's target as `replaces: <chain target>`. Reason: fixes go through the gate, so a second row must not take over the pinned target.
+- A gate fix run keeps its chain target live. Reason: the target completes with the gate.
 - A docs repair that replaces a gate target keeps that target live too. Reason: the target completes only through its gate.
 
 ### Completion
@@ -377,13 +383,13 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 | --- | --- | --- | --- |
 | 1 | No gate exists. | `start` | `chief_review (workerThreadId: W)`, when the readiness rules pass. Otherwise the existing block. |
 | 2 | The reviewer is missing, failed, blocked, archived or deleted. | `restart` | `chief_review (workerThreadId: W)` again starts the reviewer. |
-| 3 | The reviewer or the fix run is busy. | `wait` | Names the busy side. |
-| 4 | The reviewer reported, no fix run exists, and a blocking code finding exists. Or the fix run never reported and is idle, blocked or failed. | `fix` | `chief_delegate (replaces: <first target>, kind: worker)`, once. When the fix run never reported, `replaces: <fix run>`. |
+| 3 | The reviewer or a fix run is busy. | `wait` | Names the busy side. |
+| 4 | The reviewer reported, and a blocking code finding routes to a fix chain with no live fix run. Or a fix run never reported and is idle, blocked or failed. | `fix` | `chief_delegate (replaces: <chain target>, kind: worker)` for each listed branch, all in one turn. When a fix run never reported, `replaces: <fix run>`. |
 | 5 | Docs findings exist, and the current docs repair is blocked. | `escalate` | Names the repair and its blocker. `chief_continue (threadId: <repair>)` answers the blocker in place, or escalate. The repair already reported, so waiting would stall. |
 | 6 | Docs findings exist, and the current docs repair is still working. | `wait` | Names the repair. |
 | 7 | Docs findings exist, and the gate has two or more Spec Writers. | `escalate` | Names each writer and `chief_delegate (replaces: <that writer>, kind: spec-writer)`. Chief checks every repair, then completes with `override`. |
 | 8 | Docs findings exist, and no Spec Writer repair was created after the verdict and is ready. | `docsRepair` | `chief_delegate (replaces: <repair row>, kind: spec-writer)`. On a planned gate the repair row is its first Spec Writer target, else `escalate`. On an unplanned gate it is the repair tip, else the ready fix run, else the first Spec Writer target, else the first target. An unplanned gate with a complete fix run and no repair tip gives `escalate`. |
-| 9 | The fix run is blocked or failed. | `escalate` | Names the blocker. A blocked run may get `chief_continue` first. |
+| 9 | A fix run on any fix chain is blocked or failed. | `escalate` | Names the blocker. A blocked run may get `chief_continue` first. |
 | 10 | Otherwise. | `pass` | Completion is allowed. |
 
 Rules:
@@ -394,22 +400,26 @@ Rules:
 - A `docsRepair` is refused while the fix run is busy. Reason: one writable owner holds the gate at a time.
 - An unplanned gate with docs findings and no Spec Writer gives `docsRepair`, not `escalate`. Reason: docs findings need a repair route, and an unplanned gate has no side-lane writer.
 - A `pass` needs docs settled. Docs are settled when no docs finding exists. With one Spec Writer, docs are also settled when a repair was created after the verdict and every current repair is settled. With two or more Spec Writers, a repair never settles the docs: Chief completes the gate with `override`. A current repair is one that no later repair replaces. An approve, or a `request_changes` whose only blocking findings are docs, can pass when those docs are settled. Reason: the decision reads the reviewer verdict and the docs state together. The plugin cannot assign findings to writers when two or more exist.
-- A fix run that is ready or complete, with docs settled, gives `pass`. No test field decides. Reason: the fix run ran the tests on the fixed code, so the old findings no longer decide.
+- With fix chains, rows 3, 4 and 9 apply to each chain in this order. A blocked or failed fix run gives `escalate`. A chain with routed findings and no live fix run gives `fix`, and lists each such branch. An unfinished fix run gives `wait`. Reason: a finding of one branch must not wait on another branch's fix run.
+- When every fix run of the gate is ready or complete, with docs settled, the gate gives `pass`. No test field decides. Reason: each fix run ran the tests on its fixed code, so the old findings no longer decide.
 - A fix run that fails gives `escalate`. A fix run that never reported gives `fix` again. Reason: a failed run keeps its evidence, and a fresh row would lose it.
 
 ### Fix Run
 
-A `fix` decision admits one fix run for code findings. The gate has no second fix run and no rejection ladder. The only other repair route is the docs repair (see Docs Repair). Reason: the fix run is the last word of the gate, and a loop of fixes would never end.
+A `fix` decision admits one fix run for code findings on each fix chain. A chain has no second fix run, and the gate has no rejection ladder. The only other repair route is the docs repair (see Docs Repair). Reason: each fix run is the last word of its chain, and a loop of fixes would never end.
 
-- The fix run is a fresh `kind: worker`. It replaces the first target of the gate: `chief_delegate (replaces: <first target>, kind: worker)`. `chief_delegate` admits it only when `gateDecision` is `fix`, and only once, unless it replaces a fix run that never reported. The admission requires the explicit `kind`, and `replaces:` without `kind` is refused. Reason: the kind decides the lane, and an implicit kind can start the wrong row.
-- The fix run reuses the first target's environment, branch and pull request. Reason: the fix commit goes on the branch that the gate reviewed.
-- The first target is not superseded. It stays live and completes with the gate. Reason: the open-gate guard, the gate line and the chat fix order read the target row.
+- A fix chain is one target per distinct branch that can carry a fix run. An independent gate has one chain for each branch: its first non-writer target, in target order. Any other gate has one chain, its first target. Reason: a fix on a lower stacked branch does not reach the branches above it, so stacked and horizontal plans keep one run.
+- A blocking code finding routes to the chain whose branch its `[<branch>] ` message tag names. Any other code finding routes to the first chain. Reason: the reviewer tags each finding with its branch, and an untagged finding keeps the one-run route of an unplanned gate.
+- The fix run is a fresh `kind: worker`. It replaces its chain target: `chief_delegate (replaces: <chain target>, kind: worker)`. `chief_delegate` admits it only when `gateDecision` lists its branch, and only once per branch, unless it replaces a fix run that never reported. The admission requires the explicit `kind`, and `replaces:` without `kind` is refused. Reason: the kind decides the lane, and an implicit kind can start the wrong row.
+- The fix run reuses its chain target's environment, branch and pull request. Reason: the fix commit goes on the branch that the gate reviewed.
+- The chain target is not superseded. It stays live and completes with the gate. Reason: the open-gate guard, the gate line and the chat fix order read the target row.
+- The gate passes only when every fix run that it admitted is ready or complete. Reason: a fix run on another branch can still hold a finding.
 - A fix run that never reported does not hold its slot. Its replacement takes the slot with `kind: worker`. The stopped run completes as superseded. A run that reported keeps its slot. Reason: a stopped run that held the one slot stranded the gate.
-- A second fix run is refused, except as the replacement of a fix run that never reported, or as a docs repair. Its text reads: `The gate already had its fix run (F): escalate to the user.`
-- The fix run brief names the gate's reviewer verdict file and findings, even when the reviewer row is complete. Reason: the fix run needs the same evidence as the gate.
+- A second fix run on a branch is refused, except as the replacement of a fix run that never reported, or as a docs repair. Its text reads: `The gate already had its fix run (F): escalate to the user.`
+- The fix run brief names the gate's reviewer verdict file and the findings routed to its branch, even when the reviewer row is complete. It names no finding of another branch. Reason: the fix run needs the same evidence as the gate, for its own branch only.
 - The fix run never changes `docs/`. Reason: only a Spec Writer changes docs.
 - The fix run writes and runs the tests that its fix needs. It reports ready only when every test command, lint, build and the Verify command exited 0, each listed with its exit status. Reason: the gate passes on this report, and no other role runs the tests.
-- A blocked fix run gives `escalate`, for any blocker. The next action tells Chief to answer the blocker with `chief_continue`, or to escalate. A failed fix run gives `escalate`. Reason: the gate has one fix run, so no second repair row exists.
+- A blocked fix run gives `escalate`, for any blocker. The next action tells Chief to answer the blocker with `chief_continue`, or to escalate. A failed fix run gives `escalate`. Reason: a chain has one fix run, so no second repair row exists for it.
 
 ### Docs Repair
 
@@ -466,13 +476,15 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 | `changed` equals the set of `git diff --name-only -z --no-renames <merge-base> <sha>`. A failed lookup gives `null`, never `[]`. | The conditional blocks need a complete path list, binary and mode-only paths included. |
 | `docsHistory` is true when some non-merge commit in `<merge-base>..<sha>` touches docs/, a reverted change included. A failed lookup gives `null`, never `false`. | The ownership rule is per commit. |
 | Unknown paths or unknown docs history keep `## Docs ownership`. | A failed lookup never removes a rule. |
-| One writable owner holds a gate at a time: the first target, then the fix run. A docs repair runs only while the fix run is not busy. | Two writers on one checkout can overwrite each other's commits. |
+| One writable owner holds each fix chain at a time: its chain target, then its fix run. A docs repair runs only while the fix run is not busy. | Two writers on one checkout can overwrite each other's commits. |
+| A fix run's brief names only findings routed to its branch. A fix run never names a finding of another branch. | Each branch's run fixes its own findings. |
+| `fix` lists a branch only when it has routed findings and no live fix run. | Each branch has at most one live fix run. |
 | For an unplanned worker, `chief_review` and `chief_complete` resolve the same gate. A row never gets "has no review gate" while `chief_review` claims a gate for it. | One gate answers each row, so Chief gets one next call. |
 | `chief_review` never says that a reviewer runs when that reviewer is not busy. It returns the gate's next call. | A reply with no next step stalls the review. |
 | `chief_review` starts at most one reviewer for the same state. | A repeated call never starts a second reviewer. |
 | A closed gate is never reused by a later worker of its chain. A new gate with key `task:<worker id>` opens instead. | The closed gate keeps its targets and verdicts. |
 | Planned gates keep the key `plan:<planner id>`, and their docs findings with no side-lane Spec Writer give `escalate`. | Only unplanned gates get the new routes. |
-| `kind: worker`, or no kind, replacing a ready fix run is refused. Only a `kind: spec-writer` docs repair on an unplanned gate is admitted. | One fix run per gate, and docs writers only for the second route. |
+| `kind: worker`, or no kind, replacing a ready fix run is refused. Only a `kind: spec-writer` docs repair on an unplanned gate is admitted. | One fix run per fix chain, and docs writers only for the second route. |
 | A docs repair never completes a gate target. | The target completes only with its gate. |
 | A completed worker of a closed gate gets a refusal, and no re-pin or launch runs. | The closed gate keeps its verdicts. |
 | A chat fix that joined an open chain gate completes only when that gate passes. | The chat fix must not bypass the gate. |
@@ -488,5 +500,6 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 - [Refund pool picks with credit](../decisions/2026-12-08-pool-refund-with-credit.md)
 - [Evidence lens picks and lens-only helpers](../decisions/2026-12-03-evidence-lens-picks-lens-only-helpers.md)
 - [Review lens helpers replace pr-agent](../decisions/2026-12-02-review-lens-helpers.md)
-- [One fix run per gate](../decisions/2026-11-18-single-review-gate.md)
+- [One fix run per gate](../decisions/2026-11-18-single-review-gate.md) (amended by [one fix run per chain](../decisions/2026-12-16-one-fix-run-per-chain.md))
+- [One fix run per independent chain branch](../decisions/2026-12-16-one-fix-run-per-chain.md)
 - [Spec Writer may repair docs on an unplanned gate](../decisions/2026-11-25-spec-writer-docs-repair-exception.md)
