@@ -73,8 +73,9 @@ export function createDelegation(ctx: Ctx) {
       revision, branch, ...(epicRules !== undefined ? { epic: { rules: epicRules, maxResultLength: MAX_RESULT_LENGTH } } : {}), commands: ctx.host.commands, helperExecution, helperPermissionMode,
     });
     const warning = branch ? null : await ctx.freshenChiefCheckout(chief);
+    const environment = await readerEnvironment(projectId, branch);
     const thread = await ctx.managedSpawn.launch(prepared,
-      { projectId, environment: await readerEnvironment(projectId, branch), title, prompt, extra: permissionMode ? { permissionMode } : {} },
+      { projectId, environment, title, prompt, extra: permissionMode ? { permissionMode } : {} },
       { role: "planner", chiefThreadId: chief.thread_id, replacesThreadId: params.revises ?? null, researchThreadId: revised?.research_thread_id ?? null, researchReportSeq, planMode: params.mode ?? null, ...(branch ? { branch } : {}) },
       // Earlier revision attempts that failed or stopped are superseded atomically with the new one.
       params.revises ? (newId) => {
@@ -83,6 +84,7 @@ export function createDelegation(ctx: Ctx) {
           if (earlier.thread_id !== newId && !BUSY_STATUSES.has(earlier.state) && !terminal(earlier.state)) store.completeSuperseded(earlier.thread_id, now);
         }
       } : undefined);
+    if (hostId) await ctx.guardReadOnly(hostId, thread, environment);
     return { threadId: thread.id, title, projectId, ...(warning ? { warning } : {}) };
   }
 

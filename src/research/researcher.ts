@@ -2,7 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { worktreeEnvironment, type ManagedSpawn } from "./managedSpawn";
 import { isLiteralBranchName } from "../forge/checkoutSync";
-import type { ChiefHost, HostCommands, HostSpawnEnvironment, PermissionMode } from "../host/port";
+import type { ChiefHost, HostCommands, HostSpawnEnvironment, HostThread, PermissionMode } from "../host/port";
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
@@ -81,6 +81,8 @@ export interface ResearchDeps {
   projectHostId: (projectId: string) => Promise<string | null | undefined>;
   /** Prepares `chief-research/<base>` on `hostId` at a freshly fetched `origin/<base>`, or returns a warning on fallback. Never throws. */
   researchBase: (projectId: string, base: string, hostId: string) => Promise<{ name: string; sha: string; warning?: string } | { warning: string }>;
+  /** Publishes the command guard and marks the Researcher thread read-only (src/runtime/artifacts.ts guardReadOnly). Never throws. */
+  guardReadOnly: (hostId: string, thread: HostThread, spawned: HostSpawnEnvironment) => Promise<void>;
   clip: (value: string, limit?: number) => string;
   maxResultLength: number;
 }
@@ -89,7 +91,7 @@ export interface ResearchDeps {
 export function createResearcher(deps: ResearchDeps) {
   const {
     db, log, host, managedRow, terminal, isActiveChief, environmentHostId, discover, managedSpawn, launchModes,
-    researchBase, projectHost, projectHostId, clip, maxResultLength,
+    researchBase, guardReadOnly, projectHost, projectHostId, clip, maxResultLength,
   } = deps;
 
   /** What a chief_research call ended as, mutated by research()'s paths and written once to chief_research_calls. */
@@ -200,6 +202,7 @@ export function createResearcher(deps: ResearchDeps) {
       extra: permissionMode ? { permissionMode } : {},
       onSpawnError: (error) => new Error(`chief_research did not start: BB could not run a Researcher thread in a fresh worktree on ${base ?? "the default base"} (${clip(error instanceof Error ? error.message : String(error), 200)}).`),
     }, { role: "researcher", chiefThreadId: chief.thread_id, brief: prompt, ...(rowBranch ? { branch: rowBranch } : {}) });
+    if (hostId) await guardReadOnly(hostId, thread, environment);
     return { threadId: thread.id, title, warning, base, sha };
   }
 

@@ -168,6 +168,7 @@ The Researcher reports ready with the Answer: the fact report, the answer and a 
 
 - A Researcher spawns at most 6 helper threads (`RESEARCH_MAX_HELPERS`). Reason: a fixed bound keeps quota use safe. The bound is in the prompt only, and no server code enforces it.
 - A helper shares the Researcher's environment. It starts with `--parent-self` and `--lifecycle-owner-thread` set to the Researcher. Reason: the helper reads the same fresh worktree and reports to its Researcher.
+- `startResearcher` marks the Researcher thread read-only for the command guard. The Researcher's own worktree is marked too, so a helper is covered when its provider has a hook (claude-code or pi). Reason: helpers share the environment under their own thread ids.
 - A helper gets `--provider` and `--model` from its helper execution: the research-helper pick when stored, else the Researcher's execution. Reason: not stated in the code.
 - Each helper prompt states the read-only rule and the facts-only rule. Helpers do not spawn threads.
 - A helper has no managed row and no `chief_*` tools. Reason: not stated in the code.

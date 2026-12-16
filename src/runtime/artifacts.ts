@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { guardScript, guardShim, installScript, piExtension } from "../research/commandGuard";
 import { heavyScript } from "../research/heavySlots";
+import type { HostSpawnEnvironment } from "../host/port";
 import type { Ctx } from "./context";
 
   export type ThreadInput = ThreadInsert<ManagedRow["role"], ManagedRow["state"]>;
@@ -160,6 +161,27 @@ export function createArtifacts(ctx: Ctx) {
     return atomicWrite(hostId, join(dataDir, "chief", "guard", "threads", threadId), `${threadId}\n`);
   }
 
+  /** After a planner or Researcher launch: publishes the guard and marks the thread read-only (`read-only/threads/<thread id>` beside guard.sh).
+   * The environment is marked too (`read-only/envs/<environment id>`, helpers share it under their own thread ids) only when this launch
+   * created it as a worktree (never a `reuse` spawn, Chief's environment or a shared checkout). Never throws: each failed step only warns. */
+  async function guardReadOnly(hostId: string, thread: { id: string; environmentId: string | null }, spawned: HostSpawnEnvironment) {
+    const warn = (error: unknown) => ctx.bb.log.warn(`Could not mark ${thread.id} read-only for the command guard: ${String(error)}`);
+    let base: string;
+    try {
+      base = join(await publishGuard(hostId), "read-only");
+      await atomicWrite(hostId, join(base, "threads", thread.id), `${thread.id}\n`);
+    } catch (error) {
+      return warn(error);
+    }
+    try {
+      if (spawned.type !== "reuse" && thread.environmentId && (await ctx.host.environments.get(thread.environmentId)).isWorktree) {
+        await atomicWrite(hostId, join(base, "envs", thread.environmentId), `${thread.environmentId}\n`);
+      }
+    } catch (error) {
+      warn(error);
+    }
+  }
+
   /** The artifact's path and text, or null only when the file is missing; any other read failure throws. */
   async function readArtifactIfPresent(threadId: string, projectId: string, name: string) {
     const { hostId, dir } = await artifactDir(threadId, projectId);
@@ -234,6 +256,6 @@ export function createArtifacts(ctx: Ctx) {
     }
     for (const row of rows) void persistBrief(row.thread_id, row.project_id, row.prompt);
   }
-  return { persistBrief, resumeBriefs, readArtifact, readArtifactIfPresent, writeArtifact, writePlan, writeStorageFile, readStorageFile, readStorageFileIfPresent, retryWhileProvisioning, publishHeavy, publishGuard, markGuarded };
+  return { persistBrief, resumeBriefs, readArtifact, readArtifactIfPresent, writeArtifact, writePlan, writeStorageFile, readStorageFile, readStorageFileIfPresent, retryWhileProvisioning, publishHeavy, publishGuard, markGuarded, guardReadOnly };
 }
 

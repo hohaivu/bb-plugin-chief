@@ -1,6 +1,6 @@
 # Auto Simplify pass wave on multi-wave plans
 
-Status: active.
+Status: active. Partly superseded by [Simplify pass per multi-wave chain, cap of 3 independent heads](2026-12-16-simplify-pass-per-chain.md).
 
 ## Context
 
