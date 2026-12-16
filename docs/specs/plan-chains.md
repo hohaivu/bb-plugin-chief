@@ -18,7 +18,7 @@ The plan chains domain manages execution topology, branch allocation, pull reque
 - **Contract wave**: wave 1 of a horizontal plan. It states the shared types, API, schema or CLI shape.
 - **Block wave**: a chain head of a horizontal plan with `dependsOn: []` and `stackOn: 1`. It owns files that no other block owns.
 - **Integrate wave**: the last planner-written wave of a horizontal plan. Its `dependsOn` names one block wave. It merges the other block branches and runs the system tests. The Simplify pass wave may continue its chain.
-- **Simplify pass wave**: the wave that intake appends to a plan with 2 or more implementation waves. It is the last wave of the plan. It depends on the highest-numbered chain tip. It changes no behaviour. See [Simplify Pass Wave](#simplify-pass-wave).
+- **Simplify pass wave**: a wave that intake appends after the planner's waves, one for each chain with 2 or more implementation waves. The passes are the last waves of the stored plan. Each pass depends on the tip of its chain. It changes no behaviour. See [Simplify Pass Wave](#simplify-pass-wave).
 - **Stacked chain**: a chain whose head has the optional `stackOn: k` field. Its task branch and pull request build on the task branch of wave `k`'s chain.
 - **Plan base**: the base branch that a stacked or branch-based chain is fixed to. The server derives it, and `null` means the project default.
 - **Task branch**: the Git branch created for a plan chain.
@@ -49,7 +49,7 @@ The plan chains domain manages execution topology, branch allocation, pull reque
 
 Seven modules own the plan chains domain:
 
-1. `src/plan/waveSchedule.ts` owns graph traversal, wave relationships, wave absence, the lane predicate `sideLane`, `writerPending`, the plan base of a chain head (`planBase`), and the Simplify pass wave (`simplifyWave`).
+1. `src/plan/waveSchedule.ts` owns graph traversal, wave relationships, wave absence, the lane predicate `sideLane`, `writerPending`, the plan base of a chain head (`planBase`), and the Simplify pass waves (`simplifyWaves`).
 2. `src/plan/planLifecycle.ts` owns delegation admission, role progression, and waivers.
 3. `src/runtime/delegation.ts` owns `startWorker`, which launches workers and Spec Writers. It also owns `boundFacts`, which returns the path of a planner's fact snapshot for its stored report sequence. `src/tools/forgeInit.ts` owns forge initialization. `src/runtime/cleanup.ts` owns cleanup steps and the merge cache. `src/forge/cleanup.ts` owns `cleanupIndex` and `taskPullRequests`.
 4. `src/plan/planProgress.ts` owns progress checks, review readiness, legacy restack rules, and `gateDecision`.
@@ -64,7 +64,7 @@ Callers interact with these entry points:
 - `successorOf(waves, n)`: returns the successor wave number of wave `n`, or null for a chain tip.
 - `heads(waves)`: returns every chain head in the plan.
 - `tips(waves)`: returns every chain tip in the plan.
-- `simplifyWave(waves, base)`: returns the Simplify pass wave of a plan with 2 or more implementation waves, or null. The result holds its prompt body, its `contracts`, its `dependsOn` and its `feature` and `reshape` flags.
+- `simplifyWaves(waves, base)`: returns one Simplify pass wave for each chain with 2 or more implementation waves, in ascending chain-tip order, or an empty array. Each result holds its prompt body, its `contracts`, its `dependsOn` and its `feature` and `reshape` flags.
 - `admitDelegation(request)`: admits or rejects a delegation request for a wave. The admission names the lane, `side` or `implementation`.
 - `sideLane(row)`: returns true for a side-lane Spec Writer. It is the only lane predicate.
 - `chainOwner(planThreadId, chain)`: returns the latest implementation-lane row of a chain. It never returns a side-lane Spec Writer.
@@ -124,6 +124,8 @@ Independent chains run in parallel:
 3. Each chain head receives an independent branch, pull request, and worker environment.
 4. Each chain proceeds through its waves independently.
 
+`checkPlan` (src/report/reportIntake.ts) refuses a plan with more than `MAX_CHAIN_HEADS` (3) independent chain heads: waves with dependsOn [] and no stackOn. A stacked head does not count. Reason: the owner splits only substantial parts that own separate modules, are worth their own PR and review, and use none of another part's new code. Chief delegates every head in one turn.
+
 A fresh planner researches and binds its own facts before its first wave:
 
 1. Chief calls `chief_plan` with a title and a mission.
@@ -157,11 +159,11 @@ A horizontal plan runs in this order:
 
 The plugin adds no code guard against an early integrate wave. It may start before the other block waves are ready and then reports blocked.
 
-A plan with 2 or more implementation waves ends with a Simplify pass wave:
+Each chain with 2 or more implementation waves ends with its own Simplify pass wave:
 
-1. Intake appends the Simplify pass wave after the planner's waves.
-2. Chief delegates it as an ordinary wave, as the ready alert of its parent names.
-3. The gate and the plan Spec Writer wait for its ready report.
+1. Intake appends the passes after the planner's waves, in chain-tip order.
+2. Chief delegates each as an ordinary wave when the ready alert of its parent names it.
+3. The gate and the plan Spec Writer wait for the ready report of every pass.
 
 Reviewers never reuse a worktree. Each gate review gets a fresh managed worktree on the pinned commit. See [review-engine.md](review-engine.md) under Reviewer.
 
@@ -242,7 +244,7 @@ Shared worktree cleanup coordinates action ownership:
 - `reviewTargetsFor` treats a plan as horizontal when two or more chain heads have the same `stackOn` target, at least one continuation wave exists, and every continuation wave lies on one chain. Reason: that is the block shape, where one chain merges the blocks.
 - A continuation wave is a wave with a parent wave whose chain head has `stackOn`. It continues a stacked block chain. A wave on an unstacked chain, such as the contract chain, is not a continuation. Reason: only a stacked block chain needs a merge wave.
 - `reviewTargetsFor` reads the horizontal shape from the planner's waves only. The Simplify pass wave never makes a plan horizontal. It reads the waves before the pass, found by `plan_simplify_wave` (see Simplify Pass Wave). Reason: the pass always depends on a chain tip, so counting it would make a plan with no integrate wave horizontal.
-- The integrate chain is the chain of the planner's continuation waves. The Simplify pass wave joins it when it depends on that chain's tip, and the lead rule then counts it as a continuation. Reason: the gate must still lead on the integrate chain after the pass extends it.
+- The integrate chain is the chain of the planner's continuation waves. The integrate chain's Simplify pass joins that chain, and the lead rule then counts it as a continuation. A pass on another chain is a continuation of its own chain and never leads. Reason: the gate must still lead on the integrate chain after the pass extends it.
 - In a horizontal plan, `reviewTargetsFor` puts first the latest worker of the highest-numbered integrate-chain continuation whose latest worker is not complete. Otherwise `reviewTargetsFor` keeps wave order. Reason: the first target owns the gate's one fix run, and the tip of the integrate chain must own the wiring fix.
 - A continuation whose latest worker is complete does not lead, unless that worker opened the gate. Reason: a replaced worker is complete, and its successor on the same branch carries its code.
 - The tip worker of the integrate chain is the one owner of the gate's first target in a horizontal plan. It is the latest worker of the continuation wave that the rule above picks. It stays a target while its wave is not complete or when it opened the gate. Reason: the tip head carries the code of its parent block.
@@ -303,18 +305,18 @@ Shared worktree cleanup coordinates action ownership:
 
 ### Simplify Pass Wave
 
-- Intake appends one Simplify pass wave to an array plan with 2 or more implementation waves. An implementation wave has no `design: true`. Reason: a planner does not reliably plan a cleanup pass, and a prompt rule cannot guarantee one.
-- The Simplify pass wave is wave `k+1`, where `k` is the number of planner waves. Reason: the pass follows the planner waves in the stored list.
-- The Simplify pass wave depends on the highest-numbered chain tip. Reason: the pass builds on the code of one chain, and one pass per plan keeps its cost low.
+- Intake appends one Simplify pass wave for each chain with 2 or more implementation waves in an array plan. An implementation wave has no `design: true`. Reason: a planner does not reliably plan a cleanup pass, and a prompt rule cannot guarantee one. The earlier single pass on the highest-numbered tip could simplify a 1-wave chain while a multi-wave chain got none (thr_rvvrajthky).
+- The passes are waves `k+1` to `k+m`, where `k` is the number of planner waves and `m` is the number of passes. Reason: the passes follow the planner waves in the stored list.
+- Each pass depends on the tip of the chain it simplifies. Reason: the pass builds on the code of that chain only.
 - The Simplify pass wave has `feature: false` and `reshape: false`. It has no `spec`, `design` or `stackOn` key. Reason: the pass changes no behaviour, so the feature and reshape routes do not apply.
 - The body names the diff base. The base is `origin/<planner branch>` when the planner has a branch, and `origin/HEAD` otherwise. Reason: the pass reviews the whole plan diff against the base of the plan.
 - The body's `## Contracts to verify` holds the contracts of each non-design wave on the tip's chain. Reason: the pass changes code on the tip chain only.
 - The body adds three fixed contracts: behaviour is unchanged, no file under `docs/` changes, and the pass makes at most one `refactor` commit. Reason: only a Spec Writer changes docs, and one commit keeps the pass small.
 - The worker reads other chains' diffs through `chief_log` for reuse. It edits only its own branch. Reason: another chain's branch belongs to its own worker.
 - The worker runs `/simplify` when the skill is listed. Otherwise it follows the restated steps in the body. Reason: the built-in skill may not be listed on every managed thread.
-- `chief_delegate` accepts `wave` up to `MAX_WAVES + 1`. `checkPlan` still caps planner waves at `MAX_WAVES`. Reason: the Simplify pass wave is the last stored wave of a full plan.
+- `chief_delegate` accepts `wave` up to `MAX_STORED_WAVES` (`MAX_WAVES + MAX_WAVES / 2`, which is 12). `checkPlan` still caps planner waves at `MAX_WAVES`. Reason: `checkPlan` refuses two waves that build on the same parent, so each pass needs its own chain of 2 or more implementation waves.
 - The Simplify pass wave does not make a plan horizontal. Its effect on the review lead is in [Horizontal Shape](#horizontal-shape). Reason: the horizontal test reads the planner's waves only.
-- Intake records the Simplify pass wave number in the planner row column `plan_simplify_wave`. Intake writes this column with `plan_waves`. A plan with an appended pass stores its wave number. A plan with no appended pass stores NULL. A report with no plan keeps the stored value. Reason: the review gate needs the pass identity without reading any title.
+- Intake records the Simplify pass wave number in the planner row column `plan_simplify_wave`. Intake writes this column with `plan_waves`. A plan with an appended pass stores the first pass's wave number. A plan with no appended pass stores NULL. A report with no plan keeps the stored value. Reason: the review gate needs the pass identity without reading any title.
 - The review gate reads `plan_simplify_wave`, not the wave title, to separate the planner's waves from the pass. It treats the waves before that wave number as authored. Reason: a planner may title its own wave `Simplify pass`.
 - A stored plan with no `plan_simplify_wave` value counts all of its waves as authored. Reason: a plan stored before the column, or with no pass, has no pass to separate.
   - Known limit: a plan stored before the column keeps its appended pass as authored, and no backfill changes it. Reason: a backfill would rewrite stored plans.
@@ -504,43 +506,46 @@ Known limits:
 
 ### Command Guard
 
-The command guard refuses some shell commands that a Chief worker runs. It keeps worker progress visible in the owner's thread. Reason: the owner watches the thread, and piped or background output hides progress.
+The command guard refuses some shell commands that a Chief worker runs, and some file writes by a planner, a Researcher or a helper. It keeps worker progress visible in the owner's thread. Reason: the owner watches the thread, and piped or background output hides progress.
 
 Terms used in this section:
 
-- **Marker**: a file named after a thread ID, under `<BB data dir>/chief/guard/threads/`. Its content is that ID. It marks a Chief worker.
-- **Provider hook**: a hook that an agent provider runs before each Bash call.
+- **Worker marker**: a file named after a thread ID, under `<BB data dir>/chief/guard/threads/`. Its content is that ID. It marks a Chief worker.
+- **Read-only marker**: a file under `<BB data dir>/chief/guard/read-only/`. `threads/<threadId>` marks a planner or Researcher thread. `envs/<environmentId>` marks an environment that a planner or Researcher launch created as a worktree. Its content is that ID.
+- **Provider hook**: a hook that an agent provider runs before each Bash, Write, Edit, MultiEdit or NotebookEdit call.
 
 Publishing and marking:
 
-- `startWorker` (`src/runtime/delegation.ts`) publishes the guard files to `<BB data dir>/chief/guard/`: `guard.sh`, `guard.mjs`, `pi-extension.ts` and `install.sh`. Reason: the provider hooks need the files on disk.
+- `startWorker` (`src/runtime/delegation.ts`), `startPlan` (`src/runtime/delegation.ts`) and `startResearcher` (`src/research/researcher.ts`) publish the guard files to `<BB data dir>/chief/guard/`: `guard.sh`, `guard.mjs`, `pi-extension.ts` and `install.sh`. Reason: the provider hooks need the files on disk.
 - `publishGuard` rewrites a file only when its content differs. Reason: the file names stay stable, so the hook commands stay valid.
-- After the spawn, `startWorker` writes the marker `threads/<threadId>` for every worker, designer and spec-writer. Reason: the guard acts only for Chief workers.
-- No other spawn path writes a marker. Reason: planner, reviewer, advisor, Researcher and Chief sessions run without the guard.
-- A failed publish or marker write logs one warning and does not stop the delegation. Reason: the guard adds enforcement on top of the brief rules.
+- After the spawn, `startWorker` writes the worker marker `threads/<threadId>` for every worker, designer and spec-writer. Reason: the guard acts only for Chief workers.
+- After the launch, `guardReadOnly` (`src/runtime/artifacts.ts`) writes the read-only thread marker for `startPlan` and `startResearcher`. It writes the environment marker only when the spawn is not `reuse` and the environment is a worktree. Reason: helpers share that environment under their own thread ids, and a shared checkout or Chief's environment must never be marked.
+- No other spawn path writes a marker. Reason: reviewer, advisor and Chief sessions run without the guard.
+- A failed publish or marker write logs one warning and does not stop the delegation or the planner or Researcher launch. Reason: the guard adds enforcement on top of the brief rules.
 
 Guard behavior:
 
-- `guard.sh` exits 0 at once when `BB_THREAD_ID` is unset or has no marker. Reason: the owner's own threads never start Node.
-- `guard.mjs` refuses a Bash call with exit 2 when it finds one of these forms:
+- `guard.sh` picks worker mode when a worker marker matches `BB_THREAD_ID`. Otherwise it picks read-only mode (`CHIEF_GUARD_MODE=read-only`) when a read-only marker matches `BB_THREAD_ID` or `BB_ENVIRONMENT_ID`. Otherwise it exits 0 at once. Reason: the owner's own threads never start Node. A worker marker wins over a read-only marker.
+- In worker mode, `guard.mjs` refuses a Bash call with exit 2 when it finds one of these forms:
   - `run_in_background` is `true`.
   - A pipe into `tail` or `head`. Only `|` and `|&` count, not `||`. An absolute path such as `/usr/bin/tail` also counts.
   - A `&` job separator. `&&`, `&>`, `>&`, `<&` and `2>&1` do not count.
   - `nohup`, `disown` or `setsid` as a whole word.
 
   Reason: each form runs a command outside the foreground or hides its output.
+- In read-only mode, `guard.mjs` checks only `Write`, `Edit`, `MultiEdit` and `NotebookEdit`. It refuses a target that resolves outside `BB_THREAD_STORAGE`, and every target when that variable is unset. Bash and other tools pass. Reason: planners, Researchers and helpers stay read-only, and their notes go to their own storage.
 - A refusal writes one line to stderr that starts with `[chief-guard]`. The line names the reason and tells the worker how to rerun. Reason: the worker needs a next step.
 - `guard.mjs` ignores text in quotes, heredoc bodies and comments. Reason: commit messages and grep patterns contain `|` and `&` as plain text.
 - The guard reads only the command text. Reason: the heavy wrapper runs its own `tail` and `head` inside its script.
-- The guard fails open: unreadable input, a non-Bash tool, a missing Node or a missing script lets the command run. Reason: a guard failure must not stop worker progress.
+- The guard fails open: unreadable input, a non-Bash tool in worker mode, a missing Node or a missing script lets the command run. Reason: a guard failure must not stop worker progress.
 
 Providers:
 
-- claude-code enforces the guard through a `PreToolUse` Bash hook in `~/.claude/settings.json`.
-- pi and acp-omp enforce the guard through `~/.pi/agent/extensions/chief-guard.ts`, which runs `guard.sh` on each Bash call.
-- acp-agy has no known provider hook. The brief rules are its only enforcement.
+- claude-code enforces the guard through a `PreToolUse` hook in `~/.claude/settings.json`. The hook matcher is `Bash|Write|Edit|MultiEdit|NotebookEdit`.
+- pi and acp-omp enforce the guard through `~/.pi/agent/extensions/chief-guard.ts`, which runs `guard.sh` on each Bash call and on each `write` and `edit` call. For `write` and `edit`, the target is `input.path`.
+- acp-agy has no known provider hook. The brief rules are its only enforcement. On this host the Researcher and research-helper pick is acp-agy, so those stay prompt-only.
 - The owner runs `install.sh` once per host. Reason: Chief does not edit the owner's global agent settings.
-- `install.sh` adds one `PreToolUse` entry unless a guard entry exists. It keeps every other key and hook. Reason: the owner's own hooks stay intact.
+- `install.sh` adds one `PreToolUse` entry unless a guard entry exists. When an older guard entry has another matcher, such as `Bash`, it sets the matcher in place. The owner reruns it once after the read-only change. It keeps every other key and hook. Reason: the owner's own hooks stay intact.
 - When the settings file exists, `install.sh` saves it as `settings.json.chief-guard.bak` before its first change. Reason: the owner can restore the original.
 - `install.sh` writes nothing when the settings file is not valid JSON. Reason: a parse failure must not drop the owner's hooks.
 - Running `install.sh` again changes nothing. Reason: the script is idempotent.
@@ -552,8 +557,13 @@ Known limits:
 - A bare `&` in arithmetic, such as `$(( a & b ))`, is refused. Reason: the check cannot tell arithmetic from a job separator. The worker rewrites the expression.
 - A worker that needs a background server is refused. It reports blocked, and Chief decides.
 - The pi and acp-omp hooks are not checked in a live BB session. Reason: the owner's manual check after merge covers them.
+- Bash writes by read-only threads are not refused. Reason: the enforced set stays small, with file-write tools only.
+- A symlink inside storage that points outside is not resolved.
+- Read-only markers are never removed. Environment ids are unique.
+- A Researcher that reuses Chief's environment marks only its own thread. Its helpers stay uncovered until it runs in its own worktree.
 
 Decision on the provider hooks: [Command guard runs in provider hooks](../decisions/2026-11-25-command-guard-provider-hooks.md).
+Decision on read-only mode: [Read-only guard for planners, Researchers and helpers](../decisions/2026-12-16-read-only-guard-for-planners.md).
 
 ### Planner Research Binding
 
@@ -603,7 +613,7 @@ Decision on the provider hooks: [Command guard runs in provider hooks](../decisi
 - The task branch and pull request of a stacked or branch-based chain are based on its plan base. They never start from `origin/HEAD`, `main`, or `master`. Reason: the pull request must show only the changes of its own chain.
 - A plan with no `stackOn` and a planner with no branch behaves as before. Reason: existing plans must not change.
 - A row with a pull request is archived, and its branch deleted, only after merge proof for each such pull request. Missing or failed forge evidence keeps the row. Reason: until merge the task stays live, so a chat-requested fix can continue it.
-- The Simplify pass wave always states `dependsOn: [tip]`, where `tip` is the highest-numbered chain tip. Reason: the pass depends on that tip, not on the previous wave number.
+- Each Simplify pass wave states `dependsOn: [tip]`, where `tip` is the tip of the chain it simplifies. Reason: the pass depends on that tip, not on the previous wave number.
 - The planner's reshape wave states `dependsOn: [k]`, where `k` is the last feature wave of its chain. Reason: the reshape wave continues the chain that holds the feature.
 
 - Chief has no tool to skip the Simplify pass wave. A worker with nothing to change reports ready with no commit. The gate and the Spec Writer wait for it as an ordinary pending wave. Reason: the pass runs on every plan that qualifies, and the review must see its result.
@@ -620,3 +630,5 @@ Decision on the provider hooks: [Command guard runs in provider hooks](../decisi
 - [Workers write and run their tests, no tester](../decisions/2026-11-19-workers-write-tests.md)
 - [Horizontal block waves may waive tests](../decisions/2026-11-24-horizontal-block-test-waiver.md)
 - [Auto Simplify pass wave on multi-wave plans](../decisions/2026-12-03-auto-simplify-wave.md)
+- [Simplify pass per multi-wave chain, cap of 3 independent heads](../decisions/2026-12-16-simplify-pass-per-chain.md)
+- [Read-only guard for planners, Researchers and helpers](../decisions/2026-12-16-read-only-guard-for-planners.md)
