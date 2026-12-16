@@ -41,7 +41,7 @@ export interface ManagedSpawn<Input extends InsertBase> {
   launch(
     prepared: Prepared,
     spawn: {
-      projectId: string; environment: HostSpawnEnvironment; title: string; prompt: string;
+      projectId: string; environment: HostSpawnEnvironment; baseSynced?: boolean; title: string; prompt: string;
       extra?: Pick<HostSpawnInput, "permissionMode">;
       onSpawnError?: (error: unknown) => Error;
     },
@@ -77,13 +77,13 @@ export function createManagedSpawn<Input extends InsertBase>(deps: {
 
   async function launch(
     prepared: Prepared,
-    { projectId, environment, title, prompt, extra, onSpawnError }: Parameters<ManagedSpawn<Input>["launch"]>[1],
+    { projectId, environment, baseSynced, title, prompt, extra, onSpawnError }: Parameters<ManagedSpawn<Input>["launch"]>[1],
     row: Parameters<ManagedSpawn<Input>["launch"]>[2],
     inTransaction?: (threadId: string) => void,
   ) {
     const chiefThreadId = row.chiefThreadId ?? null;
     // BB cuts a named-branch worktree from the local ref, which only Chief moves.
-    if (environment?.type === "host" && environment.workspace?.type === "managed-worktree" && environment.workspace.baseBranch.kind === "named") {
+    if (!baseSynced && environment?.type === "host" && environment.workspace?.type === "managed-worktree" && environment.workspace.baseBranch.kind === "named") {
       await syncBranch(projectId, environment.workspace.baseBranch.name);
     }
     const spawnThread = async () => host.threads.spawn({

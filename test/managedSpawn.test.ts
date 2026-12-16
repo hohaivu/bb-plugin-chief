@@ -15,9 +15,9 @@ function setup(syncBranch: (projectId: string, branch: string) => Promise<void>,
     persistBrief: async () => undefined,
     syncBranch: async (...args) => { order.push(`sync:${args.join(":")}`); await syncBranch(...args); },
   });
-  const run = (environment: unknown) => launch(
+  const run = (environment: unknown, opts?: { baseSynced?: boolean }) => launch(
     { execution: {}, sectionId: sectionId ?? undefined },
-    { projectId: "proj", environment: environment as never, title: "t", prompt: "p" },
+    { projectId: "proj", environment: environment as never, ...opts, title: "t", prompt: "p" },
     { role: "worker", chiefThreadId: "thr_chief" },
   );
   return { order, inputs, run };
@@ -39,6 +39,13 @@ describe("managedSpawn launch branch sync", () => {
     release();
     await launched;
     expect(order).toEqual(["sync:proj:feat", "spawn"]);
+  });
+
+  test("baseSynced: true skips syncBranch for a named-branch managed worktree and is not passed to the host", async () => {
+    const { order, inputs, run } = setup(async () => undefined);
+    await run(worktreeEnvironment("h", "chief-research/main"), { baseSynced: true });
+    expect(order).toEqual(["spawn"]);
+    expect(Object.hasOwn(inputs[0]!, "baseSynced")).toBe(false);
   });
 
   test.each([

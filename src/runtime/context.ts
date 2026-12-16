@@ -166,6 +166,7 @@ export interface Ctx {
   checkoutHostSkip: ReturnType<typeof createCheckout>["checkoutHostSkip"];
   freshenChiefCheckout: ReturnType<typeof createCheckout>["freshenChiefCheckout"];
   reportStamp: ReturnType<typeof createCheckout>["reportStamp"];
+  researchBase: ReturnType<typeof createCheckout>["researchBase"];
   syncChiefCheckout: ReturnType<typeof createCheckout>["syncChiefCheckout"];
   syncTaskBranch: ReturnType<typeof createCheckout>["syncTaskBranch"];
   CLEANUP_READ_MS: ReturnType<typeof createCleanup>["CLEANUP_READ_MS"];
