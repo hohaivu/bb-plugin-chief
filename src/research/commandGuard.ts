@@ -2,31 +2,52 @@
 // install.sh (run once by the owner) registers them in the owner's Claude Code settings and pi extensions.
 // No `${` in the String.raw texts below except the interpolations: it would clash with the template.
 
-/** `guard.sh`: the hook entry point. Exits 0 at once unless BB_THREAD_ID has a marker file in `threads/` beside the script, so the
- * owner's own threads never start node. Every failure (no node, no guard.mjs) lets the command run. */
+/** `guard.sh`: the hook entry point. Exits 0 at once unless BB_THREAD_ID has a worker marker in `threads/` beside the script, or a
+ * read-only marker (`read-only/threads/<thread id>`, or `read-only/envs/<BB_ENVIRONMENT_ID>` for helpers sharing a planner's environment),
+ * so the owner's own threads never start node. A worker marker wins. Every failure (no node, no guard.mjs) lets the command run. */
 export function guardShim(): string {
   return String.raw`#!/bin/sh
-# Chief command guard: acts only for threads Chief marked in threads/<thread id> beside this script.
+# Chief command guard: acts only for threads Chief marked beside this script (threads/<thread id>, read-only/threads/<thread id>, read-only/envs/<environment id>).
 D=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || exit 0
-[ -n "$BB_THREAD_ID" ] && [ -e "$D/threads/$BB_THREAD_ID" ] || exit 0
+if [ -n "$BB_THREAD_ID" ] && [ -e "$D/threads/$BB_THREAD_ID" ]; then
+  MODE=
+elif { [ -n "$BB_THREAD_ID" ] && [ -e "$D/read-only/threads/$BB_THREAD_ID" ]; } || { [ -n "$BB_ENVIRONMENT_ID" ] && [ -e "$D/read-only/envs/$BB_ENVIRONMENT_ID" ]; }; then
+  MODE=read-only
+else
+  exit 0
+fi
 command -v node >/dev/null 2>&1 || exit 0
 [ -f "$D/guard.mjs" ] || exit 0
-exec node "$D/guard.mjs"
+CHIEF_GUARD_MODE="$MODE" exec node "$D/guard.mjs"
 `;
 }
 
 /** `guard.mjs`: reads one Claude Code PreToolUse payload on stdin; exit 2 plus a `[chief-guard]` reason on stderr refuses a Bash call
- * that pipes into tail/head or runs in the background. Anything it cannot parse passes (exit 0).
+ * that pipes into tail/head or runs in the background. With CHIEF_GUARD_MODE=read-only (planners, Researchers, helpers) it checks only
+ * Write/Edit/MultiEdit/NotebookEdit and refuses a target outside BB_THREAD_STORAGE. Anything it cannot parse passes (exit 0).
  * shortcut: quoted text is skipped, so `bash -c "x | tail"` passes; add a recursive parse if workers start doing that. */
 export function guardScript(): string {
   return String.raw`import { readFileSync, writeSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 
 let input;
 try { input = JSON.parse(readFileSync(0, "utf8")); } catch { process.exit(0); }
-const args = input && input.tool_name === "Bash" && input.tool_input && typeof input.tool_input === "object" ? input.tool_input : null;
+const refuse = (reason) => { writeSync(2, "[chief-guard] " + reason + "\n"); process.exit(2); };
+const tool = input && input.tool_input && typeof input.tool_input === "object" ? input.tool_input : null;
+if (!tool) process.exit(0);
+
+if (process.env.CHIEF_GUARD_MODE === "read-only") {
+  const target = tool.file_path ?? tool.notebook_path;
+  if (!["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(input.tool_name) || typeof target !== "string") process.exit(0);
+  const storage = process.env.BB_THREAD_STORAGE ? resolve(process.env.BB_THREAD_STORAGE) : null;
+  const inside = storage !== null && (rel => rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)))(relative(storage, resolve(target)));
+  if (!inside) refuse("This thread is read-only: file writes are allowed only under " + (storage ?? "$BB_THREAD_STORAGE (unset)") + ". Write notes there and report the plan through chief_report.");
+  process.exit(0);
+}
+
+const args = input.tool_name === "Bash" ? tool : null;
 if (!args) process.exit(0);
 
-const refuse = (reason) => { writeSync(2, "[chief-guard] " + reason + "\n"); process.exit(2); };
 const BACKGROUND = "Background run refused: Chief workers run every command in the foreground so the owner sees progress in the thread. Rerun it in the foreground with a timeout, or through the heavy wrapper for builds and tests.";
 const PIPE = "Pipe into tail or head refused: it hides progress from the owner watching the thread. Rerun without the pipe; for long output use the heavy wrapper (it already prints the last 40 lines and the log path), or redirect to a file under $BB_THREAD_STORAGE and grep it.";
 
@@ -112,9 +133,9 @@ if (refusal) refuse(refusal);
 `;
 }
 
-/** `chief-guard.ts` for ~/.pi/agent/extensions/ (pi and OMP load it): runs guard.sh on every bash tool call and blocks only on exit 2 with a [chief-guard] reason. Fails open. */
+/** `chief-guard.ts` for ~/.pi/agent/extensions/ (pi and OMP load it): runs guard.sh on every bash, write and edit tool call and blocks only on exit 2 with a [chief-guard] reason. Fails open. */
 export function piExtension(guardShPath: string): string {
-  return `// Chief command guard: refuses piped tail/head and background commands in Chief worker threads. Written by Chief's install.sh.
+  return `// Chief command guard: refuses piped tail/head and background commands in Chief worker threads, and file writes outside the thread storage in read-only threads. Written by Chief's install.sh.
 import { spawnSync } from "node:child_process"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
@@ -122,12 +143,14 @@ const GUARD = ${JSON.stringify(guardShPath)}
 
 export default function (pi: ExtensionAPI) {
   pi.on("tool_call", async (event) => {
-    if (event.toolName !== "bash") return
-    const command = (event.input as { command?: unknown }).command
-    if (typeof command !== "string") return
+    const input = event.input as { command?: unknown; path?: unknown }
+    const bash = event.toolName === "bash"
+    if (!bash && event.toolName !== "write" && event.toolName !== "edit") return
+    const value = bash ? input.command : input.path
+    if (typeof value !== "string") return
     try {
       const run = spawnSync("/bin/sh", [GUARD], {
-        input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+        input: JSON.stringify(bash ? { tool_name: "Bash", tool_input: { command: value } } : { tool_name: "Write", tool_input: { file_path: value } }),
         env: process.env,
         encoding: "utf8",
         timeout: 5000,
@@ -142,7 +165,7 @@ export default function (pi: ExtensionAPI) {
 `;
 }
 
-/** `install.sh`: the owner runs it once per host. Merges one PreToolUse Bash hook into ~/.claude/settings.json (every other key and hook
+/** `install.sh`: the owner runs it once per host. Merges one PreToolUse hook (matcher Bash|Write|Edit|MultiEdit|NotebookEdit; an older Bash-only entry is upgraded in place) into ~/.claude/settings.json (every other key and hook
  * kept, original saved to settings.json.chief-guard.bak, a file that is not valid JSON is never written) and copies the pi extension. Idempotent. */
 export function installScript(guardDir: string): string {
   const dir = guardDir.replace(/'/g, `'\\''`);
@@ -176,11 +199,15 @@ if (data.hooks.PreToolUse === undefined) data.hooks.PreToolUse = [];
 if (!Array.isArray(data.hooks.PreToolUse)) stop("has a hooks.PreToolUse value that is not a list");
 const quote = (value) => "'" + value.replace(/'/g, "'\\''") + "'";
 const command = "/bin/sh -c '[ -f \"$0\" ] || exit 0; exec /bin/sh \"$0\"' " + quote(guardSh);
-const present = (entry) => entry && entry.matcher === "Bash" && Array.isArray(entry.hooks) && entry.hooks.some((hook) => hook && hook.type === "command" && hook.command === command);
-if (data.hooks.PreToolUse.some(present)) {
+const MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit";
+const ours = (entry) => entry && Array.isArray(entry.hooks) && entry.hooks.some((hook) => hook && hook.type === "command" && hook.command === command);
+const mine = data.hooks.PreToolUse.filter(ours);
+const stale = mine.filter((entry) => entry.matcher !== MATCHER);
+if (mine.length > 0 && stale.length === 0) {
   console.log("settings.json: guard hook already present");
 } else {
-  data.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command, timeout: 5 }] });
+  for (const entry of stale) entry.matcher = MATCHER;
+  if (mine.length === 0) data.hooks.PreToolUse.push({ matcher: MATCHER, hooks: [{ type: "command", command, timeout: 5 }] });
   // Write the resolved file beside itself, so a symlinked settings.json (dotfiles checkout) stays a link; keep its mode, new files are private.
   const target = text !== null ? fs.realpathSync(file) : file;
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -190,7 +217,7 @@ if (data.hooks.PreToolUse.some(present)) {
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode });
   fs.chmodSync(tmp, mode);
   fs.renameSync(tmp, target);
-  console.log("settings.json: added the guard hook to " + file);
+  console.log("settings.json: " + (mine.length === 0 ? "added" : "upgraded") + " the guard hook in " + file);
 }
 JS
 

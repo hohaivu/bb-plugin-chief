@@ -43,8 +43,8 @@ async function world(moveFails: (call: number) => Error | undefined = () => unde
     machines: { dataDir: async (hostId: string) => { const r = (await hosts.get({ hostId })).threadStorageRootPath; return r ? dirname(r) : null; } },
     threads: { storageDir: async () => { storageCalls.push("storageLocation"); return { hostId: "host_1", path: extra.storage ?? root }; } },
   };
-  const { writeStorageFile, publishHeavy, publishGuard, markGuarded, writeArtifact } = createArtifacts({ bb, host, db: extra.db ?? {}, state: { dataDirs: new Map() } } as never);
-  return { root, calls, warnings, storageCalls, publishHeavy, publishGuard, markGuarded, writeArtifact, write: (content: string) => writeStorageFile("thr_1", "out/file.md", content), path: join(root, "out/file.md") };
+  const { writeStorageFile, publishHeavy, publishGuard, markGuarded, markReadOnly, writeArtifact } = createArtifacts({ bb, host, db: extra.db ?? {}, state: { dataDirs: new Map() } } as never);
+  return { root, calls, warnings, storageCalls, publishHeavy, publishGuard, markGuarded, markReadOnly, writeArtifact, write: (content: string) => writeStorageFile("thr_1", "out/file.md", content), path: join(root, "out/file.md") };
 }
 
 describe("atomicWrite", () => {
@@ -190,10 +190,23 @@ describe("publishGuard and markGuarded", () => {
     await expect(w.markGuarded("host_1", "thr_9")).resolves.toBe(marker);
   });
 
-  test("an unknown data dir throws for both and writes nothing", async () => {
+  test("markReadOnly writes read-only/threads/<thread id>, and read-only/envs/<environment id> only when an environment is given; neither is a worker marker", async () => {
+    const w = await world();
+    const base = join(guardOf(w.root), "read-only");
+    await w.markReadOnly("host_1", "thr_9", null);
+    expect(await readdir(join(base, "threads"))).toEqual(["thr_9"]);
+    expect(await readdir(base)).toEqual(["threads"]);
+    await w.markReadOnly("host_1", "thr_9", "env_3");
+    expect(await readFile(join(base, "threads", "thr_9"), "utf8")).toBe("thr_9\n");
+    expect(await readFile(join(base, "envs", "env_3"), "utf8")).toBe("env_3\n");
+    expect(await readdir(guardOf(w.root))).toEqual(["read-only"]);
+  });
+
+  test("an unknown data dir throws for all three and writes nothing", async () => {
     const w = await world(undefined, false);
     await expect(w.publishGuard("host_1")).rejects.toThrow(/data dir is unavailable/);
     await expect(w.markGuarded("host_1", "thr_9")).rejects.toThrow(/data dir is unavailable/);
+    await expect(w.markReadOnly("host_1", "thr_9", "env_3")).rejects.toThrow(/data dir is unavailable/);
     expect(w.calls).toEqual([]);
   });
 });

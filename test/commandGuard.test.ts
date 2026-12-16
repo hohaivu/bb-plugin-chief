@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, symlinkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -25,12 +25,13 @@ function guardDir() {
   return dir;
 }
 
-function run(dir: string, payload: unknown, threadId: string | null = "thr_x", env: Record<string, string> = {}) {
+function run(dir: string, payload: unknown, threadId: string | null = "thr_x", env: Record<string, string> = {}, cwd?: string) {
   const input = typeof payload === "string" ? payload : JSON.stringify(payload);
   const { BB_THREAD_ID: _ignored, ...base } = process.env;
-  const result = spawnSync("/bin/sh", [join(dir, "guard.sh")], { input, encoding: "utf8", env: { ...base, ...(threadId ? { BB_THREAD_ID: threadId } : {}), ...env } });
+  const result = spawnSync("/bin/sh", [join(dir, "guard.sh")], { input, cwd, encoding: "utf8", env: { ...base, ...(threadId ? { BB_THREAD_ID: threadId } : {}), ...env } });
   return { status: result.status, stderr: result.stderr };
 }
+const MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit";
 const bash = (command: string, extra: object = {}) => ({ tool_name: "Bash", tool_input: { command, ...extra } });
 
 const REFUSED = [
@@ -97,6 +98,88 @@ describe("guard.sh with a marked thread", () => {
   });
 });
 
+/** A guard folder whose only marker is read-only: for thread thr_ro, or for environment env_ro, per `marker`. */
+function readOnlyDir(marker: "thread" | "env" | "both" = "thread") {
+  const dir = guardDir();
+  rmSync(join(dir, "threads"), { recursive: true });
+  mkdirSync(join(dir, "read-only", "threads"), { recursive: true });
+  mkdirSync(join(dir, "read-only", "envs"), { recursive: true });
+  if (marker !== "env") writeFileSync(join(dir, "read-only", "threads", "thr_ro"), "thr_ro\n");
+  if (marker !== "thread") writeFileSync(join(dir, "read-only", "envs", "env_ro"), "env_ro\n");
+  return dir;
+}
+const STORAGE = "/tmp/chief-ro-storage/thr_ro";
+const write = (file: string, tool = "Write") => ({ tool_name: tool, tool_input: tool === "NotebookEdit" ? { notebook_path: file } : { file_path: file } });
+/** Runs as thread `thr_ro` (or `threadId`) in environment env_ro with its own storage. */
+const runRo = (dir: string, payload: unknown, env: Record<string, string> = {}, threadId: string | null = "thr_ro", cwd?: string) =>
+  run(dir, payload, threadId, { BB_ENVIRONMENT_ID: "env_ro", BB_THREAD_STORAGE: STORAGE, ...env }, cwd);
+
+describe("guard.sh in read-only mode", () => {
+  const TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+  const REFUSED_PATHS = [`${STORAGE}/../x`, `${STORAGE}-other/f`, "/repo/src/a.ts", STORAGE.replace("/thr_ro", ""), "/etc/passwd"];
+  const ALLOWED_PATHS = [`${STORAGE}/notes.md`, `${STORAGE}/a/b/c.md`, STORAGE, `${STORAGE}/a/../b.md`];
+
+  describe.each([["thread marker", "thread"], ["environment marker", "env"], ["both markers", "both"]] as const)("with the %s", (_name, marker) => {
+    const asEnvOnly = marker === "env" ? "thr_helper" : "thr_ro";
+    test.each(TOOLS.flatMap((tool) => REFUSED_PATHS.map((file) => [tool, file])))("%s to %s exits 2 with one [chief-guard] line naming the storage", (tool, file) => {
+      const { status, stderr } = runRo(readOnlyDir(marker), write(file, tool), {}, asEnvOnly);
+      expect(status).toBe(2);
+      expect(stderr.startsWith("[chief-guard]")).toBe(true);
+      expect(stderr.trim().split("\n")).toHaveLength(1);
+      expect(stderr).toContain(STORAGE);
+    });
+    test.each(TOOLS.flatMap((tool) => ALLOWED_PATHS.map((file) => [tool, file])))("%s to %s exits 0", (tool, file) => {
+      expect(runRo(readOnlyDir(marker), write(file, tool), {}, asEnvOnly).status).toBe(0);
+    });
+    test("a relative path resolves against the cwd, an unset or empty BB_THREAD_STORAGE refuses every write, other tools and Bash pass", () => {
+      const dir = readOnlyDir(marker);
+      const storage = realpathSync(temp("chief-ro-cwd-")); // cwd is the real path; the guard does not resolve symlinks
+      expect(runRo(dir, write("notes.md"), { BB_THREAD_STORAGE: storage }, asEnvOnly, storage).status).toBe(0);
+      expect(runRo(dir, write("notes.md"), { BB_THREAD_STORAGE: storage }, asEnvOnly, tmpdir()).status).toBe(2);
+      expect(runRo(dir, write("../notes.md"), { BB_THREAD_STORAGE: storage }, asEnvOnly, storage).status).toBe(2);
+      for (const unset of ["", undefined]) {
+        const { status, stderr } = runRo(dir, write(`${STORAGE}/n.md`), { BB_THREAD_STORAGE: unset as never }, asEnvOnly);
+        expect(status).toBe(2);
+        expect(stderr.startsWith("[chief-guard]")).toBe(true);
+      }
+      expect(runRo(dir, bash("npm test | tail"), {}, asEnvOnly).status).toBe(0);
+      expect(runRo(dir, bash("sleep 1 &"), {}, asEnvOnly).status).toBe(0);
+      expect(runRo(dir, { tool_name: "Read", tool_input: { file_path: "/repo/a.ts" } }, {}, asEnvOnly).status).toBe(0);
+      expect(runRo(dir, { tool_name: "Write", tool_input: {} }, {}, asEnvOnly).status).toBe(0);
+      expect(runRo(dir, "{not json", {}, asEnvOnly).status).toBe(0);
+    });
+  });
+
+  test("an environment marker does not cover a thread in another environment, and an id with no marker exits 0 without starting node", () => {
+    const dir = readOnlyDir("both");
+    const bin = temp("chief-fakebin-");
+    const sentinel = join(bin, "node-ran");
+    writeFileSync(join(bin, "node"), `#!/bin/sh\ntouch "${sentinel}"\nexit 2\n`, { mode: 0o755 });
+    const PATH = `${bin}:${process.env.PATH}`;
+    expect(runRo(dir, write("/repo/a.ts"), { BB_ENVIRONMENT_ID: "env_other", PATH }, "thr_other").status).toBe(0);
+    expect(runRo(dir, write("/repo/a.ts"), { BB_ENVIRONMENT_ID: "", PATH }, "thr_other").status).toBe(0);
+    expect(existsSync(sentinel)).toBe(false);
+    for (const tool of ["Write", "Edit", "MultiEdit", "NotebookEdit"]) expect(runRo(dir, write("/repo/a.ts", tool), { BB_ENVIRONMENT_ID: "env_other" }, "thr_other").status).toBe(0);
+  });
+
+  test("a worker marker wins over a read-only marker: worker rules apply, even with CHIEF_GUARD_MODE set in the caller's environment", () => {
+    const dir = readOnlyDir("both");
+    mkdirSync(join(dir, "threads"));
+    writeFileSync(join(dir, "threads", "thr_ro"), "thr_ro\n");
+    for (const env of [{}, { CHIEF_GUARD_MODE: "read-only" }]) {
+      expect(runRo(dir, write("/repo/a.ts"), env).status).toBe(0);
+      expect(runRo(dir, write("/repo/a.ts", "Edit"), env).status).toBe(0);
+      const refused = runRo(dir, bash("x | tail"), env);
+      expect(refused.status).toBe(2);
+      expect(refused.stderr.startsWith("[chief-guard]")).toBe(true);
+    }
+  });
+
+  test("a worker thread gets no read-only checks: Write outside any storage passes", () => {
+    expect(run(guardDir(), write("/repo/a.ts"), "thr_x", { BB_THREAD_STORAGE: STORAGE }).status).toBe(0);
+  });
+});
+
 describe("guard.sh scope", () => {
   test.each([["unset", null], ["an id with no marker", "thr_other"]])("exits 0 for a refused command and never starts node when BB_THREAD_ID is %s", (_name, threadId) => {
     const dir = guardDir();
@@ -118,7 +201,7 @@ describe("pi extension", () => {
       .replace(/^import type .*$/m, "")
       .replace(/^import \{ spawnSync \} from "node:child_process"$/m, 'const { spawnSync } = require("node:child_process")')
       .replace("export default function (pi: ExtensionAPI)", "exports.default = function (pi)")
-      .replace(" as { command?: unknown }", "");
+      .replace(" as { command?: unknown; path?: unknown }", "");
     const exported: { default?: (pi: unknown) => void } = {};
     new Function("require", "exports", code)(createRequire(import.meta.url), exported);
     const handlers: Record<string, (event: unknown) => Promise<unknown>> = {};
@@ -139,6 +222,30 @@ describe("pi extension", () => {
     expect(await handler(call(42))).toBeUndefined();
   });
 
+  test("in a read-only thread a write or edit outside the storage is blocked through the same guard, inside passes, bash is unchanged", async () => {
+    const dir = readOnlyDir("thread");
+    vi.stubEnv("BB_THREAD_ID", "thr_ro");
+    vi.stubEnv("BB_ENVIRONMENT_ID", "env_ro");
+    vi.stubEnv("BB_THREAD_STORAGE", STORAGE);
+    const handler = load(join(dir, "guard.sh"));
+    const file = (path: unknown, toolName: string) => ({ toolName, input: { path } });
+    for (const toolName of ["write", "edit"]) {
+      const blocked = await handler(file("/repo/a.ts", toolName)) as { block: boolean; reason: string };
+      expect(blocked.block).toBe(true);
+      expect(blocked.reason.startsWith("[chief-guard]")).toBe(true);
+      expect(await handler(file(`${STORAGE}/notes.md`, toolName))).toBeUndefined();
+      expect(await handler(file(42, toolName))).toBeUndefined();
+    }
+    expect(await handler(file("/repo/a.ts", "read"))).toBeUndefined();
+    expect(await handler(call("ls | head"))).toBeUndefined();
+  });
+
+  test("in a worker thread write and edit pass", async () => {
+    vi.stubEnv("BB_THREAD_ID", "thr_x");
+    const handler = load(join(guardDir(), "guard.sh"));
+    expect(await handler({ toolName: "write", input: { path: "/repo/a.ts" } })).toBeUndefined();
+  });
+
   test("fails open when guard.sh is missing, for a marked thread too", async () => {
     vi.stubEnv("BB_THREAD_ID", "thr_x");
     const handler = load(join(temp("chief-missing-"), "guard.sh"));
@@ -153,7 +260,7 @@ describe("pi extension", () => {
 });
 
 describe("install.sh", () => {
-  const hookOf = (command: string) => ({ matcher: "Bash", hooks: [{ type: "command", command, timeout: 5 }] });
+  const hookOf = (command: string, matcher = MATCHER) => ({ matcher, hooks: [{ type: "command", command, timeout: 5 }] });
   const unrelated = { matcher: "Bash", hooks: [{ type: "command", command: "rtk hook claude" }] };
 
   function install(dir: string, home: string) {
@@ -211,6 +318,35 @@ describe("install.sh", () => {
     const first = readFileSync(settingsPath(home), "utf8");
     expect(install(dir, home).status).toBe(0);
     expect(readFileSync(settingsPath(home), "utf8")).toBe(first);
+  });
+
+  const guardCommand = (dir: string) => `/bin/sh -c '[ -f "$0" ] || exit 0; exec /bin/sh "$0"' '${join(dir, "guard.sh")}'`;
+
+  test("an old Bash-only guard entry is upgraded in place: one guard entry, same position, other hooks and keys kept, backup of the old file, second run changes nothing", () => {
+    const dir = guardDir();
+    const old = hookOf(guardCommand(dir), "Bash");
+    const original = JSON.stringify({ model: "x", hooks: { PreToolUse: [unrelated, old, { matcher: "Read", hooks: [] }], Stop: [] } }, null, 2);
+    const home = homeWith(original);
+    expect(install(dir, home).stdout).toContain("upgraded");
+    const first = readFileSync(settingsPath(home), "utf8");
+    const settings = JSON.parse(first);
+    expect(settings.model).toBe("x");
+    expect(settings.hooks.Stop).toEqual([]);
+    expect(settings.hooks.PreToolUse).toEqual([unrelated, hookOf(guardCommand(dir)), { matcher: "Read", hooks: [] }]);
+    expect(readFileSync(`${settingsPath(home)}.chief-guard.bak`, "utf8")).toBe(original);
+    const again = install(dir, home);
+    expect(again.stdout).toContain("already present");
+    expect(readFileSync(settingsPath(home), "utf8")).toBe(first);
+    expect(readFileSync(`${settingsPath(home)}.chief-guard.bak`, "utf8")).toBe(original);
+  });
+
+  test("a guard entry that already has the new matcher is left byte-for-byte and writes no backup", () => {
+    const dir = guardDir();
+    const text = JSON.stringify({ hooks: { PreToolUse: [hookOf(guardCommand(dir))] } }, null, 2) + "\n";
+    const home = homeWith(text);
+    expect(install(dir, home).status).toBe(0);
+    expect(readFileSync(settingsPath(home), "utf8")).toBe(text);
+    expect(existsSync(`${settingsPath(home)}.chief-guard.bak`)).toBe(false);
   });
 
   test("a symlinked, private settings file stays a link and keeps its mode; a new settings file is private", () => {

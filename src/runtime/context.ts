@@ -205,6 +205,7 @@ export interface Ctx {
   publishHeavy: ReturnType<typeof createArtifacts>["publishHeavy"];
   publishGuard: ReturnType<typeof createArtifacts>["publishGuard"];
   markGuarded: ReturnType<typeof createArtifacts>["markGuarded"];
+  guardReadOnly: ReturnType<typeof createArtifacts>["guardReadOnly"];
   writeDecisions: ReturnType<typeof createDecisions>["writeDecisions"];
   recordDecision: ReturnType<typeof createDecisions>["recordDecision"];
   copyDecisions: ReturnType<typeof createDecisions>["copyDecisions"];

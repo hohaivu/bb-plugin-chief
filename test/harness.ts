@@ -191,7 +191,7 @@ export async function setup(options: { /** projects.get rejects these ids, as th
       },
       environments: {
         get: async ({ environmentId }: { environmentId: string }) => ({
-          id: environmentId, hostId: "host_1", path: `/repo/builder/${environmentId}`, workspaceProvisionType: environmentId.startsWith("env_worker") ? "managed-worktree" : null,
+          id: environmentId, hostId: "host_1", path: `/repo/builder/${environmentId}`, workspaceProvisionType: environmentId.startsWith("env_worker") ? "managed-worktree" : null, isWorktree: environmentId.startsWith("env_worker"),
         }),
         status: async ({ mergeBaseBranch }: { mergeBaseBranch?: string }) => envStatus(mergeBaseBranch),
         archiveThreads: async ({ environmentId }: { environmentId: string }) => {
