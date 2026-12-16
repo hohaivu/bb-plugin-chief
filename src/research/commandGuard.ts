@@ -40,8 +40,8 @@ if (process.env.CHIEF_GUARD_MODE === "read-only") {
   const target = tool.file_path ?? tool.notebook_path;
   if (!["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(input.tool_name) || typeof target !== "string") process.exit(0);
   const storage = process.env.BB_THREAD_STORAGE ? resolve(process.env.BB_THREAD_STORAGE) : null;
-  const inside = storage !== null && (rel => rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)))(relative(storage, resolve(target)));
-  if (!inside) refuse("This thread is read-only: file writes are allowed only under " + (storage ?? "$BB_THREAD_STORAGE (unset)") + ". Write notes there and report the plan through chief_report.");
+  const rel = storage === null ? null : relative(storage, resolve(target));
+  if (rel === null || rel.startsWith("..") || isAbsolute(rel)) refuse("This thread is read-only: file writes are allowed only under " + (storage ?? "$BB_THREAD_STORAGE (unset)") + ". Write notes there and report the plan through chief_report.");
   process.exit(0);
 }
 
