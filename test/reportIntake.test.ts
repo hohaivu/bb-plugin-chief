@@ -47,10 +47,9 @@ function world(over: Partial<ReportIntakeAdapters> = {}) {
   const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
   const rowOf = (id: string) => db.prepare(`SELECT * FROM managed_threads WHERE thread_id=?`).get(id) as Record<string, unknown>;
   /** What is readable at this moment: the report counter and the required rows. */
-  const committed = (id: string) => `seq=${rowOf(id)?.report_seq} lessons=${count("chief_lessons")} verdicts=${count("reviewer_verdicts")} comments=${count("fake_comments")} pending=${count("alert_outbox")}`;
+  const committed = (id: string) => `seq=${rowOf(id)?.report_seq} verdicts=${count("reviewer_verdicts")} comments=${count("fake_comments")} pending=${count("alert_outbox")}`;
   const stores = () => ({
     managed: db.prepare(`SELECT * FROM managed_threads ORDER BY thread_id`).all(),
-    lessons: db.prepare(`SELECT * FROM chief_lessons`).all(),
     verdicts: db.prepare(`SELECT * FROM reviewer_verdicts`).all(),
     alerts: db.prepare(`SELECT * FROM alert_outbox`).all(),
     comments: db.prepare(`SELECT * FROM fake_comments`).all(),
@@ -59,16 +58,16 @@ function world(over: Partial<ReportIntakeAdapters> = {}) {
 
   const pendingRows = new Map<string, ThreadInsert<ManagedRow["role"], ManagedRow["state"]>>();
   const adapters: ReportIntakeAdapters = {
-    commands: bbCommands, db,
+    commands: bbCommands,
     store: {
       ...store,
       batch: (fn) => { log.push("batch:start"); const result = store.batch(fn); log.push("batch:end"); return result; },
-      reserveReport: (report) => { log.push(`reserveReport lessons=${count("chief_lessons")}`); return store.reserveReport(report); },
+      reserveReport: (report) => { log.push(`reserveReport`); return store.reserveReport(report); },
       attachReportFiles: (...args) => { log.push("attachReportFiles"); attached.push(args); store.attachReportFiles(...args); },
     },
     ledger: {
       ...realLedger,
-      recordVerdict: (row, verdict, seq, now) => { log.push(`recordVerdict lessons=${count("chief_lessons")} verdicts=${count("reviewer_verdicts")}`); realLedger.recordVerdict(row, verdict, seq, now); },
+      recordVerdict: (row, verdict, seq, now) => { log.push(`recordVerdict verdicts=${count("reviewer_verdicts")}`); realLedger.recordVerdict(row, verdict, seq, now); },
     },
     planReview: createPlanReview<ManagedRow>(store.all, store.get, (status) => BUSY_STATUSES.has(status)),
     lookupRow: async (id) => { log.push("lookupRow"); const row = store.get(id); return row ? { row } : { pending: pendingRows.get(id) }; },
@@ -80,7 +79,7 @@ function world(over: Partial<ReportIntakeAdapters> = {}) {
     },
     alertChief: async (_row, key, message) => { log.push("alertChief"); delivered.push({ key, message }); return true; },
     enqueueVerdictComments: (row, seq, verdict) => {
-      log.push(`enqueueVerdictComments lessons=${count("chief_lessons")} verdicts=${count("reviewer_verdicts")}`);
+      log.push(`enqueueVerdictComments verdicts=${count("reviewer_verdicts")}`);
       db.prepare(`INSERT INTO fake_comments VALUES (?, ?, ?)`).run(row.thread_id, seq, verdict);
     },
     enqueueBlockedComment: () => { log.push("enqueueBlockedComment"); },
@@ -114,33 +113,31 @@ function world(over: Partial<ReportIntakeAdapters> = {}) {
 }
 
 const finding = { file: "a.ts", line: 3, severity: "blocking", message: "wrong" } as const;
-const REQUEST_CHANGES: ReportParams = { state: "ready", verdict: "request_changes", result: "Blocking problem in a.ts.", findings: [finding], lesson: "Check the lease before release." };
+const REQUEST_CHANGES: ReportParams = { state: "ready", verdict: "request_changes", result: "Blocking problem in a.ts.", findings: [finding] };
 const APPROVE: ReportParams = { state: "ready", verdict: "approve", result: "Ships.", findings: [] };
 
 describe("owner order: required state commits before any optional step", () => {
-  test("a reviewer request_changes report with a lesson runs lookup, one batch, then the optional steps in order", async () => {
+  test("a reviewer request_changes report runs lookup, one batch, then the optional steps in order", async () => {
     const w = world();
     w.seedReviewer();
 
     const received = await w.intake.report("r1", REQUEST_CHANGES, "proj");
 
     expect(received).toBe(true);
-    // Each write adapter logs what is already readable when it runs: the lesson follows reserveReport and precedes the ledger.
+    // Each write adapter logs what is already readable when it runs: reserveReport precedes the ledger.
     expect(w.log).toEqual([
       "lookupRow",
       "batch:start",
-      "reserveReport lessons=0",
-      "recordVerdict lessons=1 verdicts=0",
-      "enqueueVerdictComments lessons=1 verdicts=1",
+      "reserveReport",
+      "recordVerdict verdicts=0",
+      "enqueueVerdictComments verdicts=1",
       "writeAlert report:1:pending-1",
       "batch:end",
       "actionLine",
-      "writeArtifact verdict-1.md [seq=1 lessons=1 verdicts=1 comments=1 pending=1]",
+      "writeArtifact verdict-1.md [seq=1 verdicts=1 comments=1 pending=1]",
       "attachReportFiles",
       "alertChief",
     ]);
-    expect(w.db.prepare(`SELECT project_id, text, source_thread_id, worker_thread_id, role FROM chief_lessons`).all())
-      .toEqual([{ project_id: "proj", text: "Check the lease before release.", source_thread_id: "r1", worker_thread_id: "w1", role: "reviewer" }]);
     expect(w.rowOf("r1")).toMatchObject({ report_seq: 1, verdict: "request_changes", verdict_path: "/storage/r1/verdict-1.md", report_path: null });
     expect(w.attached).toEqual([["r1", 1, 0, "/storage/r1/verdict-1.md", null]]);
     expect(w.delivered).toHaveLength(1);
@@ -154,7 +151,6 @@ describe("owner order: required state commits before any optional step", () => {
     await expect(w.intake.report("r1", REQUEST_CHANGES, "proj")).resolves.toBe(true);
 
     expect(w.rowOf("r1")).toMatchObject({ report_seq: 1, state: "ready", verdict: "request_changes", verdict_path: null });
-    expect(w.count("chief_lessons")).toBe(1);
     expect(w.count("reviewer_verdicts")).toBe(1);
     expect(w.count("fake_comments")).toBe(1);
     expect(w.db.prepare(`SELECT dedupe_key FROM alert_outbox`).all()).toEqual([{ dedupe_key: "r1:report:1:pending-1" }]);
@@ -170,7 +166,7 @@ describe("owner order: required state commits before any optional step", () => {
       thread: "r1",
       params: REQUEST_CHANGES,
       over: { writeArtifact: never },
-      rows: { lessons: 1, verdicts: 1, comments: 1 },
+      rows: { verdicts: 1, comments: 1 },
     },
     {
       name: "the recorded commands",
@@ -178,7 +174,7 @@ describe("owner order: required state commits before any optional step", () => {
       thread: "w1",
       params: { state: "ready", result: "Done." } as ReportParams,
       over: { recordedCommands: never },
-      rows: { lessons: 0, verdicts: 0, comments: 0 },
+      rows: { verdicts: 0, comments: 0 },
     },
     {
       name: "the checkout stamp",
@@ -186,7 +182,7 @@ describe("owner order: required state commits before any optional step", () => {
       thread: "s1",
       params: { state: "ready", result: "Found it." } as ReportParams,
       over: { reportStamp: never },
-      rows: { lessons: 0, verdicts: 0, comments: 0 },
+      rows: { verdicts: 0, comments: 0 },
     },
     {
       name: "the report file",
@@ -194,7 +190,7 @@ describe("owner order: required state commits before any optional step", () => {
       thread: "w1",
       params: { state: "ready", result: "x".repeat(900) } as ReportParams,
       over: { writeArtifact: never },
-      rows: { lessons: 0, verdicts: 0, comments: 0 },
+      rows: { verdicts: 0, comments: 0 },
     },
   ])("while $name never settles, the report columns, rows and pending alert are already committed", async ({ seed, thread, params, over, rows }) => {
     const w = world(over);
@@ -206,7 +202,6 @@ describe("owner order: required state commits before any optional step", () => {
 
     expect(settled).not.toHaveBeenCalled();
     expect(w.rowOf(thread)).toMatchObject({ report_seq: 1, state: "ready", last_report_state: "ready" });
-    expect(w.count("chief_lessons")).toBe(rows.lessons);
     expect(w.count("reviewer_verdicts")).toBe(rows.verdicts);
     expect(w.count("fake_comments")).toBe(rows.comments);
     expect(w.db.prepare(`SELECT dedupe_key FROM alert_outbox`).all()).toEqual([{ dedupe_key: `${thread}:report:1:pending-1` }]);
@@ -216,7 +211,7 @@ describe("owner order: required state commits before any optional step", () => {
     expect(w.log.indexOf("batch:end")).toBeGreaterThan(-1);
   });
 
-  test("one transaction: a throw in a forge comment write rolls back the report, lesson, verdict rows and pending alert", async () => {
+  test("one transaction: a throw in a forge comment write rolls back the report, verdict rows and pending alert", async () => {
     const w = world({ enqueueVerdictComments: () => { throw new Error("comment write failed"); } });
     w.seedReviewer();
     const before = w.stores();
@@ -240,13 +235,13 @@ describe("await order by role", () => {
     expect(w.log).toEqual([
       "lookupRow",
       "batch:start",
-      "reserveReport lessons=0",
-      "recordVerdict lessons=0 verdicts=0",
+      "reserveReport",
+      "recordVerdict verdicts=0",
       "writeAlert report:1:pending-1",
       "batch:end",
       "actionLine",
       "recordedCommands",
-      "writeArtifact report-1.md [seq=1 lessons=0 verdicts=0 comments=0 pending=1]",
+      "writeArtifact report-1.md [seq=1 verdicts=0 comments=0 pending=1]",
       "attachReportFiles",
       "alertChief",
     ]);
@@ -336,10 +331,6 @@ describe("a refusal writes nothing", () => {
     { name: "approve with a blocking finding", role: "reviewer", params: { ...APPROVE, findings: [finding] }, message: 'verdict is approve but findings has 1 "blocking" entry' },
     { name: "a reviewer ready report without findings", role: "reviewer", params: { state: "ready", verdict: "approve", result: "ok" }, message: "findings is missing; send [] when there are none." },
     { name: "findings on a worker", role: "worker", params: { state: "ready", result: "ok", findings: [] }, message: "findings is only for a reviewer's ready report (role is worker); remove it." },
-    { name: "a lesson on a worker", role: "worker", params: { state: "ready", result: "ok", lesson: "rule" }, message: "lesson is only for an advisor or reviewer's ready report (role is worker); remove it." },
-    { name: "a lesson on a non-ready reviewer report", role: "reviewer", params: { state: "active", lesson: "rule" }, message: 'lesson is only allowed when state is ready (state is "active"); remove it.' },
-    { name: "approve with a blocking finding and a lesson", role: "reviewer", params: { ...APPROVE, findings: [finding], lesson: "Never recorded." }, message: 'verdict is approve but findings has 1 "blocking" entry' },
-    { name: "a lesson on a blocked reviewer report", role: "reviewer", params: { state: "blocked", result: "Stuck", blocker: "No access", recommendation: "Grant it", lesson: "Never recorded." }, message: 'lesson is only allowed when state is ready (state is "blocked"); remove it.' },
   ] as const)("validation: $name", async ({ role, params, message }) => {
     const w = world();
     w.seedReviewer();
@@ -483,19 +474,18 @@ describe("reviewer findings at the owner", () => {
 });
 
 describe("in-batch writes by role", () => {
-  test("an advisor's lesson is tagged advisor, and its first advice resolves its plan's review", async () => {
+  test("an advisor's first advice resolves its plan's review", async () => {
     const w = world();
     w.seed("p1", "planner", {}, { plan_review: "required" });
     w.seed("a1", "advisor", { workerThreadId: "w1", planThreadId: "p1" });
 
-    await w.intake.report("a1", { state: "ready", verdict: "approve", result: "Sound.", lesson: "Plan each wave's tests." }, "proj");
+    await w.intake.report("a1", { state: "ready", verdict: "approve", result: "Sound." }, "proj");
 
-    expect(w.db.prepare(`SELECT role, source_thread_id FROM chief_lessons`).all()).toEqual([{ role: "advisor", source_thread_id: "a1" }]);
     expect(w.rowOf("p1").plan_review).toBe("approved");
     expect(w.rowOf("a1").advised_at).not.toBeNull();
   });
 
-  test("an advisor's request_changes resolves the plan review to changes; its blocked report writes no lesson", async () => {
+  test("an advisor's blocked report resolves the plan review to changes", async () => {
     const w = world();
     w.seed("p1", "planner", {}, { plan_review: "required" });
     w.seed("a1", "advisor", { planThreadId: "p1" });
@@ -503,7 +493,6 @@ describe("in-batch writes by role", () => {
     await w.intake.report("a1", { state: "blocked", blocker: "Cannot read.", recommendation: "Retry." }, "proj");
 
     expect(w.rowOf("p1").plan_review).toBe("changes");
-    expect(w.count("chief_lessons")).toBe(0);
   });
 
   test("a plan worker's fails merge keeps the newest 12 and move a repeated entry to the newest end; the plan log is the last write of the batch", async () => {

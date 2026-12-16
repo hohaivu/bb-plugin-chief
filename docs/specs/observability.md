@@ -2,7 +2,7 @@
 
 Observability gives Chief one local ledger for failures, review outcomes and nudges. Chief makes no network call for observability.
 
-Observability also keeps durable completion evidence and writes a daily report of failures. Reviewers and advisors can propose lessons. Only a lesson that Chief accepts reaches a prompt.
+Observability also keeps durable completion evidence and writes a daily report of failures.
 
 ## Terms
 
@@ -11,7 +11,6 @@ Observability also keeps durable completion evidence and writes a daily report o
 | Ledger | The table `chief_events`. One row is one event. |
 | Source adapter | A read-only reader of one evidence source. It returns one section of the daily report. |
 | Completion snapshot | The row in `chief_completions` and the artifact `completion.diff`. Chief writes both when a worker completes. |
-| Lesson | A rule in `chief_lessons`. Its status is `proposed`, `accepted` or `retired`. |
 | Event | One row with a `kind`, the thread, role and project tags, and an optional short `detail`. |
 | Scrub | Replacing each credential-shaped pattern in a text with `[redacted]`. |
 
@@ -232,7 +231,6 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 | Completion evidence | The completions in the window whose `diff_state` is not `ok`, with their notes. |
 | Recurring patterns | Patterns that occur 2 or more times. The top 15. |
 | Threads with failures | The threads that have the most failure items. |
-| Lessons | The first line gives the count of proposed lessons, the count of accepted lessons that have a surface, and the count of retired lessons. Then the proposed lessons follow, grouped by surface. A surface is the lesson category. A proposal with no surface appears under `other`. A surface with proposed lessons from 2 or more distinct plans in 14 days is recurring and comes first. |
 | Logs | The items of the `bbLogs` adapter. |
 | Triage | A last line that tells Chief to plan any fix as normal work (`chief_plan`). |
 
@@ -245,62 +243,20 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 - Otherwise the run writes `reports/daily-<date>.md` in the storage of that Chief. It then sends one alert with the key `daily:<date>`.
 - A second run on the same date gives the same path and no second outbox row.
 - The alert text has the path, then the counts of recurring patterns, blocked workers, stalls and threads with 2 or more `request_changes` rows. It ends with the triage line.
-- The daily alert adds the count of proposed lessons that wait for a decision.
 - The run never throws. A failure logs a warning, and the next day runs again.
 - `alertSelf` in `src/runtime/alerts.ts` sends the alert. When the source of an alert equals its target, `deliverAlert` sends it without `senderThreadId`. When they differ, the alert still carries `senderThreadId = source_thread_id`.
   Reason: a thread cannot message itself as its own sender.
 
-## Lesson lifecycle
+## Dropped self-improvement tables
 
-`chief_lessons` is the one store of lessons. A reviewer or advisor report with a `lesson` writes to it.
-
-| Status | Meaning |
-| --- | --- |
-| `proposed` | A new lesson. No prompt contains it. |
-| `accepted` | Chief decided to use it. Prompts contain it. |
-| `retired` | Chief decided to stop using it, or rejected it while it was `proposed`. |
-
-- A lesson goes from `proposed` to `accepted`, and from `accepted` to `retired`. A lesson goes from `proposed` to `retired` when Chief rejects it. No other transition exists.
-- The migration adds `status` with the default `accepted`. Existing rows stay accepted, so they keep their injection.
-- The migration also adds `surface`, `plan_thread_id`, `evidence`, `rubric_version`, `proposal_key`, `decided_at` and `decided_reason`. A unique index covers `proposal_key`. A NULL key is not constrained. Only older retro rows hold values in `surface`, `plan_thread_id`, `evidence`, `rubric_version` and `proposal_key`.
-- The report intake (`src/report/reportIntake.ts`) inserts a lesson as `proposed`. Its report alert adds the line `Proposed lesson <id>: bb chief lesson accept <id> --reason "…" (or retire)`.
-- The report intake sets the `role` of each new lesson to the role of the reviewer or advisor that submitted the report. Accept and retire do not change an existing lesson role.
-
-### Injection (`newestLessons` in `src/runtime/host.ts`)
-
-- Both queries add `AND status='accepted'`.
-- The 10 newest lessons with `role IS NULL` or `role='advisor'` go to every managed role. The 10 newest with `role='reviewer'` go to reviewers.
-- The Chief branch adds the 10 newest accepted lessons with `role='chief'` as the section `## Chief lessons (communication)`. The section has at most 2,000 characters and comes after the rules.
-  Reason: the SDK cuts instructions at 32,768 characters, so a cut drops lessons before rules.
-
-### Decision commands (`src/runtime/cli.ts`)
-
-| Command | Effect |
-| --- | --- |
-| `bb chief lessons [--status proposed\|accepted\|retired] [--project <id>]` | Lists the id, status, role, surface, text and evidence. |
-| `bb chief lesson accept <id> --reason "…"` | Moves `proposed` to `accepted`. |
-| `bb chief lesson retire <id> --reason "…"` | Moves `proposed` or `accepted` to `retired`. |
-
-- The reason is required. It is not empty and has at most 400 characters.
-- Each command sets `decided_at` and `decided_reason`.
-- An invalid transition exits with a non-zero code and changes nothing.
-- The report alert and the daily report point to these commands.
-
-### Invariant: Chief never edits itself
-
-- The plugin never edits a prompt or code.
-- A lesson reaches a prompt only after a recorded Chief decision. Reason: a lesson from a reviewer or an advisor can be wrong. A durable fix still ships as a reviewed plan.
-
-## Retired retro data
-
-- `chief_retros`, `chief_scores` and the `retros_since` row of `plugin_meta` remain in the database from earlier versions. No operational retro or report code reads or writes them.
+- Earlier `MIGRATIONS` statements create and update `chief_lessons`, `chief_retros` and `chief_scores`. Those statements stay verbatim at their indexes. Reason: the host checks a hash for each index.
+- Four appended migrations drop `chief_lessons` with its indexes `chief_lessons_project` and `chief_lessons_proposal`. They drop `chief_retros` and `chief_scores`, and delete the `retros_since` row of `plugin_meta`.
+- No operational code reads or writes these tables. Reason: the lesson and retro features are removed.
 - The one-time role migration from #314 still runs on upgrade. `createCore` in `src/runtime/core.ts` runs it, and it changes the role `researcher` to `architect` in `chief_events`, `chief_scores`, `chief_lessons` and `chief_research_calls`.
-- Lessons that the retro filed (rows with `rubric_version` set) stay ordinary `chief_lessons` rows and follow the same lifecycle.
-- Reason: the owner allows no destructive migration. The #314 migration changes only the `role` value.
-- The current migrations `managed_threads_v6` and `chief_models_v12` change the role `architect` to `researcher`. They do the same in `chief_events`, `chief_scores`, `chief_lessons` and `chief_research_calls`. Role values that are not `architect` stay unchanged. Reason: old rows keep their meaning.
+- The migrations `managed_threads_v6` and `chief_models_v12` change the role `architect` to `researcher`. They do the same in `chief_events`, `chief_scores`, `chief_lessons` and `chief_research_calls`. Role values that are not `architect` stay unchanged. Reason: old rows keep their meaning.
 
 ## Related decisions
 
 - [Remove the Sentry integration](../decisions/2026-12-02-remove-sentry.md)
-- [One gated lesson store](../decisions/2026-11-13-lesson-lifecycle-gate.md)
+- [Remove lessons and self-improvement tables](../decisions/2026-12-16-remove-lessons.md)
 - [Remove the retro judge](../decisions/2026-11-26-remove-retro-judge.md)

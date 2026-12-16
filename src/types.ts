@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LESSON_MAX, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "./reportLimits";
+import { MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "./reportLimits";
 import { modelRoleSchema, roleSchema, type Role } from "./core/roles";
 
 /** reasoningLevel is a plain string like the SDK's own: providers may define levels beyond `reasoningSchema`, which only guards tool input. */
@@ -152,9 +152,6 @@ export const reportParams = z.object({
   ),
   verdict: verdictSchema.optional().describe(
     "Ready only. The reviewer workflow requires it with findings, and a plan advisor's ready report requires it: approve when the change can ship as it stands, request_changes iff at least one blocking finding. Workers leave unset.",
-  ),
-  lesson: z.string().trim().optional().describe(
-    `Ready only, advisor or reviewer, at most ${LESSON_MAX} characters. Advisor: one durable project-level rule for future workers. Reviewer: a durable review rule or known false positive, shown to future reviewers only. Omit when task-specific.`,
   ),
   regression: z.boolean().optional().describe(
     "Ready only, reviewer only, with request_changes: true when the change introduced a new problem. Workers leave unset.",

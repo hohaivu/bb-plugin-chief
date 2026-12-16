@@ -171,7 +171,7 @@ The Researcher reports ready with the Answer: the fact report, the answer and a 
 
 - Migration `managed_threads_v6` rebuilds `managed_threads`. Its role check accepts `researcher`. It rewrites role `architect` to `researcher`, and it moves `architect_mode` to `plan_mode`. Reason: the rebuild copies all columns.
 - Migration `chief_models_v12` rebuilds `chief_models` with role `researcher`. It rewrites role `architect` to `researcher`. Reason: the same rebuild pattern as v6.
-- The same migrations rewrite the role value in `chief_events`, `chief_scores`, `chief_lessons` and `chief_research_calls`. Reason: old rows keep their meaning.
+- The same migrations rewrite the role value in `chief_events`, `chief_scores`, `chief_lessons` and `chief_research_calls`. Later migrations drop `chief_scores` and `chief_lessons`. Reason: old rows keep their meaning.
 - Migrations `managed_threads_v5` and `chief_models_v11` are historical and run once.
 
 ## Related Decisions

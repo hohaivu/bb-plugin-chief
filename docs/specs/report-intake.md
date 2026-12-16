@@ -6,7 +6,7 @@ The report intake accepts every `chief_report` call from a managed thread and pu
 
 ## Domain Terms
 
-- **Report**: one `chief_report` call. It has a state (`ready`, `blocked`, `active`, `idle`, or `failed`) and optional fields such as `result`, `verdict`, `findings`, `fails`, `lesson`, and `plan`.
+- **Report**: one `chief_report` call. It has a state (`ready`, `blocked`, `active`, `idle`, or `failed`) and optional fields such as `result`, `verdict`, `findings`, `fails`, and `plan`.
 - **Row**: the `managed_threads` record of the reporting thread.
 - **Pending row**: a row built from spawn metadata when the thread has no stored row yet. It is a candidate until the report validates.
 - **Seq and rev**: `report_seq` counts reports of a row. `result_rev` counts replacements of the stored result.
@@ -38,8 +38,6 @@ The adapters are:
 - the alert outbox write and the alert delivery
 - the forge comment content and the plan log
 - the Next line, the recorded commands, and the checkout stamp
-
-The `chief_lessons` write belongs to the intake.
 
 Until the code move of this change, the same steps run in `report()` in `server.ts`. The Baseline section describes that code.
 
@@ -87,7 +85,7 @@ The transaction runs these steps in order:
 3. A planner ready report with a plan sets the plan review to null only when the review is unset or `required`. A `required` review is stale when no advisor runs for the plan. A decided review (`approved` or `changes`) is kept. Reason: owner decision. The advisor is an opt-in consult that Chief starts, not a gate, so the plugin never requires a review. When the planner replaces a planner with review `changes`, the replaced planner completes.
    - The intake refuses a planner ready report while an advisor for that plan is running. The advisor is running when its row has no advised report and its state is busy. The refusal says to wait for the advisor's report. Reason: a replacement plan must not drop the review gate of a running advisor. The intake checks again at the state write, because an advisor can launch while the plan files are written.
    - An epic planner's ready report is gated by its advisor review. See the epic contracts below.
-4. An advisor or reviewer ready report with a `lesson` inserts one `chief_lessons` row. The row holds the project, the text, the reporting thread, the reviewed worker, the time, and the role. The row has the status `proposed`, so no prompt contains it until Chief accepts it. `observability.md` describes the lesson lifecycle.
+4. An advisor or reviewer ready report with a `lesson` inserts one `chief_lessons` row. The row holds the project, the text, the reporting thread, the reviewed worker, the time, and the role. The row has the status `proposed`, so no prompt contains it until Chief accepts it. `observability.md` describes the lesson lifecycle. The Target section removes this step.
 5. `ledger.recordVerdict` no longer changes `reject_streak`. A reviewer report with a verdict also inserts one `reviewer_verdicts` row for each covered target. A reviewer without targets inserts one row from the row's own worker and head. The plugin reads and writes no test field.
 6. A reviewer ready report with a verdict enqueues forge comments (one for each covered pull request). A worker blocked report enqueues one blocked comment. `forge-comments.md` describes them.
 7. When the row has a Chief, the code writes the pending alert. It has the title, the state, and the report number. It adds up to 300 characters of `summary` or `result`. The last line is `The full alert could not be built; run chief_inspect <id>.`
@@ -174,8 +172,7 @@ Each contract carries its reason.
 - One transaction holds these writes. Reason: a crash before the full alert still leaves Chief a pointer.
   - The report columns with seq and rev.
   - The advisor and planner review marks.
-  - The advisor or reviewer lesson, tagged with its role, with the status `proposed`. The report alert adds the line `Proposed lesson <id>: bb chief lesson accept <id> --reason "…" (or retire)`.
-  - The verdict rows and the reject counter.
+    - The verdict rows and the reject counter.
   - The forge comment rows.
   - The pending alert.
 - After the commit, the intake runs these steps in order. Reason: the required result must not depend on optional work.
@@ -199,7 +196,6 @@ Each contract carries its reason.
 - Required state commits before the optional work after the transaction. Reason: the required result must not depend on optional work.
 - A missing verdict file never erases the stored verdict. Reason: the verdict rows commit first.
 - Review ledger writes run only inside the `store.batch` of the intake. Reason: the ledger refuses a write outside a batch.
-- The intake is the only writer of `chief_lessons` in a report. Reason: the thread store keeps only `managed_threads`.
 - A failed optional step changes only the alert text and the attached paths. It never removes a committed row. Reason: the required rows are already committed before optional work begins, so an optional failure cannot roll them back.
 
 ### Trade-offs
@@ -282,7 +278,6 @@ Contracts:
 
 - The alert layout budgets, except the content rules in Alert content. `checkout-freshness.md` covers the stamp line.
 - The forge comment content builders, the alert outbox, and the artifact writer. They stay in `server.ts` as adapters.
-- The `configure` lesson read.
 - The `chief_report` input schema.
 
 ## Related

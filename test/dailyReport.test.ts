@@ -134,17 +134,14 @@ describe("daily report: size", () => {
   });
 });
 
-describe("daily report: lessons", () => {
-  test("lists a proposed lesson, with no pass-rate line and none of the retired score sections", async () => {
+describe("daily report: retired sections", () => {
+  test("has no Lessons or retired retro section, and the daily alert counts no proposed lessons", async () => {
     const state = await setup();
     const world = await dailyWorld(state);
-    const lesson = (text: string, status: string, decidedAt: number | null) => state.db.prepare(`INSERT INTO chief_lessons (project_id, text, source_thread_id, at, status, decided_at) VALUES ('proj_1', ?, 'thr_x', ?, ?, ?)`).run(text, Date.now() - 2 * DAY, status, decidedAt).lastInsertRowid;
-    const proposed = lesson("Keep briefs short.", "proposed", null);
-    lesson("Name the verify command.", "accepted", Date.now() - DAY);
-    const report = await readFile((await world.run()).path!, "utf8");
-    const lessons = report.split(/^## /m).find((section) => section.startsWith("Lessons\n")); // up to the next level-two heading
-    expect(lessons).toContain(`- #${proposed}: Keep briefs short.`);
+    const { alerts, path } = await world.run();
+    const report = await readFile(path!, "utf8");
     expect(report).not.toContain("pass rate");
-    for (const title of ["Score trend", "Calibration", "Communication", "Failed threads"]) expect(report).not.toMatch(new RegExp(`^## ${title}`, "m"));
+    for (const title of ["Lessons", "Score trend", "Calibration", "Communication", "Failed threads"]) expect(report).not.toMatch(new RegExp(`^## ${title}`, "m"));
+    expect(alerts[0]!.message).not.toContain("proposed lessons");
   });
 });

@@ -51,9 +51,9 @@ describe("tool-call stability", () => {
     expect(worker.instructions).not.toContain(chiefLogRule);
   });
 
-  // Contract: line position. Managed roles: before research, project rules and lessons (third line). Chief: right after the
+  // Contract: line position. Managed roles: before research and project rules (third line). Chief: right after the
   // first line, before the roster instruction.
-  test("the preload line comes before research, project rules and lessons, and before Chief's roster instruction", async () => {
+  test("the preload line comes before research and project rules, and before Chief's roster instruction", async () => {
     const entries = claudeEntries(await head()).filter((entry) => entry.key.startsWith("short rules") && entry.tools.length);
     for (const entry of entries) {
       const lines = entry.instructions!.split("\n");
@@ -71,14 +71,12 @@ describe("tool-call stability", () => {
       }
       expect(at, entry.key).toBe(2);
       expect(after("# Project rules marker"), entry.key).toBeGreaterThan(at);
-      expect(after("## Lessons from earlier review rounds"), entry.key).toBeGreaterThan(at);
       // A planner and a researcher have no chief_research and no research line.
       if (entry.key.includes("| planner |") || entry.key.includes("| researcher |")) expect(entry.instructions, entry.key).not.toContain("chief_research");
     }
-    // The lines under test exist: Chief shows the cue check above, and a reviewer shows its review lessons.
+    // The lines under test exist: Chief shows the cue check above.
     expect(entries.filter((entry) => entry.key.includes("| chief | claude-code"))).toHaveLength(1);
     expect(entries.some((entry) => entry.key.includes("| planner | claude-code"))).toBe(true);
-    expect(entries.find((entry) => entry.key.includes("| reviewer |"))!.instructions).toContain("## Review lessons");
   });
 
   // Contract: never emitted for non-Claude providers.

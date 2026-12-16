@@ -80,7 +80,7 @@ describe("host commands", () => {
       clean("review", reviewBrief(input).prompt + reviewContext(input));
     }
     clean("branch review", branchReviewBrief({ branch: "b", pullRequestRef: null, chiefThreadId: "c", commands: x }));
-    for (const preview of [false, true]) clean("alert", reportAlert({ commands: x, role: "worker", title: "T", threadId: "t", params: { state: "ready", result: "r", lesson: "l" } as ReportParams,
-      action: "Next", recorded: undefined, failList: undefined, verdict: null, verdictPath: null, waveLines: [], inlinePlans: [], preview, lessonId: 1, stamp: null })(null).text);
+    for (const preview of [false, true]) clean("alert", reportAlert({ commands: x, role: "worker", title: "T", threadId: "t", params: { state: "ready", result: "r" } as ReportParams,
+      action: "Next", recorded: undefined, failList: undefined, verdict: null, verdictPath: null, waveLines: [], inlinePlans: [], preview, stamp: null })(null).text);
   });
 });

@@ -1,10 +1,9 @@
 import { isEpicPlan, parseEpic } from "../plan/epic";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { ReviewTarget, createReviewLedger } from "../review/reviewLedger";
 import { planAdmissions, type Role } from "../core/roles";
-import { ACTION_ROOM, FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, LESSON_MAX, MAX_CARRIED_FAILS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
+import { ACTION_ROOM, FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MAX_CARRIED_FAILS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
 import type { FailEntry, ManagedRow, ReportFinding, ReportParams } from "../types";
 import type { ThreadInsert, ThreadStore } from "../db/threadStore";
 import { ALERT_MARKER_ROOM, COMMAND_EXCERPT, MAX_ALERT_LENGTH, clip, failedCommand, fitLines, recordedLines, type RecordedCommand } from "../core/text";
@@ -13,13 +12,9 @@ import { simplifyWave, waveTitle } from "../plan/waveSchedule";
 import type { createPlanReview } from "../plan/planReview";
 import type { HostCommands } from "../host/port";
 
-type Database = ReturnType<BbPluginApi["storage"]["database"]>;
-
 /** What the report intake needs from the server; the server owns each adapter's implementation. */
 export interface ReportIntakeAdapters {
   commands: HostCommands;
-  /** chief_lessons is written only by the intake; the thread store keeps only managed_threads (threadStore.ts:66-67). */
-  db: Database;
   store: ThreadStore<ManagedRow>;
   ledger: Pick<ReturnType<typeof createReviewLedger<ManagedRow>>, "recordVerdict" | "targets">;
   planReview: Pick<ReturnType<typeof createPlanReview<ManagedRow>>, "reportGuard" | "reportRefusal" | "clearsReview" | "completesOriginal">;
@@ -50,7 +45,7 @@ export interface ReportIntakeAdapters {
   event?(kind: string, row: Partial<ManagedRow>, detail?: string | null): void;
 }
 
-export { LESSON_MAX, MAX_CARRIED_FAILS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
+export { MAX_CARRIED_FAILS, MAX_FINDINGS, MAX_PLAN_LENGTH, MAX_REPORT_FAILS, MAX_WAVES, REPORT_TEXT_MAX, SUMMARY_MAX } from "../reportLimits";
 
 /** contracts: set only on intake's Simplify pass, whose fenced literals the legacy section scan would cut. */
 type WaveInput = { body: string; contracts?: string; dependsOn?: number[]; stackOn?: number; design?: boolean; spec?: boolean; feature?: boolean; reshape?: boolean };
@@ -119,7 +114,6 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & {
   tooLong("recommendation", params.recommendation, REPORT_TEXT_MAX, "Shorten it and move detail into result.");
   if (ready && !params.result) errors.push("result is empty; a ready report needs a non-empty result.");
   onlyWhenReady("verdict", params.verdict);
-  onlyWhenReady("lesson", params.lesson);
   onlyWhenReady("regression", params.regression);
   onlyWhenReady("plan", params.plan);
   onlyWhenReady("findings", params.findings);
@@ -130,11 +124,6 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & {
     errors.push(`epicReview is only for an epic planner's active report (role ${row.role}, state "${params.state}"); remove it.`);
   }
   // Emptiness, length and role are independent of each other and of state: each failing one gets its own line.
-  if (params.lesson !== undefined) {
-    if (!params.lesson) errors.push("lesson is empty; send text or omit it.");
-    else tooLong("lesson", params.lesson, LESSON_MAX, "Shorten it to one durable rule.");
-    if (row.role !== "advisor" && row.role !== "reviewer") errors.push(`lesson is only for an advisor or reviewer's ready report (role is ${row.role}); remove it.`);
-  }
   if (row.role === "reviewer" && ready && !params.verdict) {
     errors.push('verdict is missing; a reviewer\'s ready report must carry "approve" when the change can ship as it stands, or "request_changes" when the worker must fix something.');
   }
@@ -333,8 +322,6 @@ export type ReportAlertInput = {
   waveLines: string[];
   inlinePlans: string[];
   preview: boolean;
-  /** The id of the proposed lesson this report stored, else null. */
-  lessonId: number | null;
   /** `Read at <sha>…` for a researcher or planner report, else null. */
   stamp: string | null;
 };
@@ -346,7 +333,7 @@ export type ReportAlertInput = {
   // report-<seq>.md, or for a reviewer's verdict its verdict-<seq>.md. Both names carry the report number,
   // so no file an earlier alert pointed at is ever overwritten.
 export function reportAlert(input: ReportAlertInput) {
-  const { commands: cmd, role, title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp, lessonId } = input;
+  const { commands: cmd, role, title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp } = input;
   const FIELD_ROOM = 600;
   const MIN_RESULT_ROOM = 200;
   const alertRoom = MAX_ALERT_LENGTH - "[Chief lifecycle alert]\n".length - ALERT_MARKER_ROOM;
@@ -378,8 +365,7 @@ export function reportAlert(input: ReportAlertInput) {
     const recordedHead = recorded === undefined ? [] : recordedLines(recorded, 0);
     const blocker = params.state === "blocked" ? params.blocker! : null;
     const fieldCount = (blocker === null ? 0 : 1) + (params.recommendation ? 1 : 0);
-    const lessonLines = params.state === "ready" && params.lesson ? [`Lesson proposed for future managed threads: ${clip(params.lesson, 300)}`, `Proposed lesson ${lessonId}: ${cmd.chief("lesson", "accept", String(lessonId), '--reason "…"')} (or retire)`] : [];
-    const fixedCost = cost([...top, ...planHead, ...verdictLines, actionLine, ...lessonLines, ...inspectLine, ...recordedHead]);
+    const fixedCost = cost([...top, ...planHead, ...verdictLines, actionLine, ...inspectLine, ...recordedHead]);
     const fieldRoom = Math.min(FIELD_ROOM, Math.max(100, Math.floor((alertRoom - fixedCost) / Math.max(fieldCount, 1)) - 20));
     const suffix = pointer?.name ? ` (clipped; full text in ${pointer.name})` : " (clipped)";
     const field = (name: string, value: string) => `${name}: ${value.length <= fieldRoom ? value : `${clip(value, fieldRoom - suffix.length)}${suffix}`}`;
@@ -398,7 +384,7 @@ export function reportAlert(input: ReportAlertInput) {
     // A file-bearing report (first pass long or clipped) labels its Result as clipped; only a short, unclipped one stays plain.
     const label = filed ? longLabel : summaryLine ? "Summary: " : "Result: ";
     const text = [
-      ...top, ...planHead, ...waveFit.lines, ...inlineBlock, ...verdictLines, actionLine, ...fields, ...lessonLines, ...inspectLine,
+      ...top, ...planHead, ...waveFit.lines, ...inlineBlock, ...verdictLines, actionLine, ...fields, ...inspectLine,
       ...recordedHead, ...commands,
       ...(resultText && resultRoom > 0 ? [`${label}${clip(resultText, resultRoom)}`] : []),
     ].join("\n");
@@ -468,7 +454,7 @@ export function reportFileBody(input: {
 
 /** The one owner of chief_report acceptance and publication: required state commits first, then the optional files and the alert. */
 export function createReportIntake(adapters: ReportIntakeAdapters): { report(threadId: string, params: ReportParams, callerProjectId: string): Promise<boolean> } {
-  const { db, store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, readEpic, readFacts, snapshot, warn, event } = adapters;
+  const { store, ledger, planReview, lookupRow, writePlan, writeArtifact, writeAlert, alertChief, enqueueVerdictComments, enqueueBlockedComment, appendPlanLog, actionLine, recordedCommands, reportStamp, readEpic, readFacts, snapshot, warn, event } = adapters;
   async function report(threadId: string, params: ReportParams, callerProjectId: string) {
     const found = await lookupRow(threadId, callerProjectId);
     // A row recovered from spawn metadata is only a candidate until the report validates: a rejection writes nothing.
@@ -576,7 +562,6 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     // A reviewer's active_cycle counts every resume, not rejection rounds — a
     // reviewer resumed for an unrelated reason must not read as a deadlock.
     // report_seq is reserved here, so the per-report file names below never collide.
-    let lessonId: number | null = null;
     const { report_seq: seq, result_rev: resultRev } = store.batch(() => {
       advisorBusy(); // again at the state write: an advisor may have launched while the plan files were written
       const reserved = store.reserveReport({
@@ -602,10 +587,6 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         if (planReview.clearsReview(row)) store.setPlanReview(threadId, null);
         const revised = row.replaces_thread_id ? store.get(row.replaces_thread_id) : undefined;
         if (revised && planReview.completesOriginal(revised)) store.completeSuperseded(revised.thread_id, now);
-      }
-      if ((row.role === "advisor" || row.role === "reviewer") && params.state === "ready" && params.lesson) {
-        // Proposed: no prompt carries it until Chief accepts it (bb chief lesson accept).
-        lessonId = Number(db.prepare(`INSERT INTO chief_lessons (project_id, text, source_thread_id, worker_thread_id, at, role, status) VALUES (?, ?, ?, ?, ?, ?, 'proposed')`).run(row.project_id, params.lesson, threadId, row.worker_thread_id, now, row.role).lastInsertRowid);
       }
       ledger.recordVerdict(row, verdict, reserved.report_seq, now);
       if (params.state === "blocked") event?.("blocked", row, clip(params.blocker?.split("\n")[0] ?? "", 160));
@@ -669,7 +650,7 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     const waveLines = plannerReady && planWaves ? planWaves.map((wave, index) => `Wave ${index + 1} of ${planWaves.length}: ${wave.path}`) : [];
     // Optional enrichment: the state, seq and pending alert are already committed above.
     const stamp = row.role === "researcher" || row.role === "planner" ? await reportStamp(threadId) : null;
-    const layout = reportAlert({ commands: adapters.commands, role: row.role, title: row.title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp, lessonId });
+    const layout = reportAlert({ commands: adapters.commands, role: row.role, title: row.title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp });
     // Long-or-clipped is decided from this first pass; the pass that follows only adds the pointer.
     const first = layout(null);
     let alert = first.text;
