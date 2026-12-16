@@ -1,5 +1,5 @@
 import { chainOf, heads, isReady, isSettled, isWriter, successorOf, tips, type PlanWave } from "./waveSchedule";
-import type { GateTarget, ReviewGate } from "../db/threadStore";
+import { repairTarget, type GateTarget, type ReviewGate } from "../db/threadStore";
 import type { ReportFinding } from "../types";
 import type { createWaveSchedule } from "./waveSchedule";
 import type { createReviewLedger } from "../review/reviewLedger";
@@ -73,7 +73,7 @@ export function gateDecision<Row extends ProgressRow>(input: {
   /** The reviewer of the newest recorded verdict on the gate's targets. */
   settledReviewer?: Row;
   writers: Row[];
-  /** The gate's fix chains (fixChains): the first one is the gate's repair target. */
+  /** The gate's fix chains (fixChains): the first one is always the gate's repair target (repairTarget). */
   chains: GateTarget[];
   terminal: (state: string) => boolean;
 }): GateDecision<Row> {
@@ -130,9 +130,9 @@ export function gateDecision<Row extends ProgressRow>(input: {
   const tip = input.writers.filter((writer) => !targetIds.has(writer.thread_id) && !input.terminal(writer.state) && !input.writers.some((other) => other.replaces_thread_id === writer.thread_id))
     .reduce<Row | undefined>((newest, writer) => (!newest || writer.created_at > newest.created_at ? writer : newest), undefined);
   if (gate.plan_thread_id) { const replaces = gateWriters[0]; return replaces ? { kind: "docsRepair", replaces } : { kind: "escalate", why: `the review found docs findings and no side-lane Spec Writer of this gate can repair them` }; }
-  const fixer = fixerOf(input.chains[0]!.branch);
+  const fixer = fixerOf(repairTarget(gate).branch);
   if (!tip && fixer?.state === "complete") return { kind: "escalate", why: `the review found docs findings, fix run ${fixer.thread_id} is complete and no live docs repair of this gate holds the branch` };
-  const replaces = tip ?? (fixer ? fixer : gateWriters[0] ?? row(gate.targets[0]!.threadId));
+  const replaces = tip ?? (fixer ? fixer : gateWriters[0] ?? row(repairTarget(gate).threadId));
   return replaces ? { kind: "docsRepair", replaces } : { kind: "escalate", why: `the review found docs findings and no side-lane Spec Writer of this gate can repair them` };
 }
 

@@ -86,10 +86,7 @@ export const displayTarget = (gate: Pick<ReviewGate, "targets">, stateOf: (threa
 // tester_thread_id and corrector_thread_id are legacy: nothing writes them; read only for old gates.
 export type GateActor = "reviewer_thread_id" | "tester_thread_id" | "corrector_thread_id";
 const GATE_ACTORS: GateActor[] = ["reviewer_thread_id", "tester_thread_id", "corrector_thread_id"];
-type GateRow = Omit<ReviewGate, "targets" | "fixers"> & { targets: string; fixers: string | null; fixer_thread_id: string | null };
-/** A gate row's fix runs by branch. A legacy row holds only fixer_thread_id: it belongs to the first target's branch. */
-const decodeFixers = (row: Pick<GateRow, "fixers" | "fixer_thread_id" | "targets">): Record<string, string> =>
-  row.fixers ? JSON.parse(row.fixers) : row.fixer_thread_id ? { [(JSON.parse(row.targets) as GateTarget[])[0]!.branch]: row.fixer_thread_id } : {};
+type GateRow = Omit<ReviewGate, "targets" | "fixers"> & { targets: string; fixers: string | null };
 
 export interface ThreadStoreHooks {
   /** Runs after every reload (not after refresh); the server gates its sweep and Pending publish on it. */
@@ -145,8 +142,8 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
     if (resort) rows = new Map([...rows].sort(([a], [b]) => (before(keys.get(a)!, keys.get(b)!) ? -1 : 1)));
   };
   const allGates = db.prepare(`SELECT * FROM review_gates ORDER BY created_at ASC, rowid ASC`);
-  const loadGates = (): ReviewGate[] => (allGates.all() as GateRow[]).map(({ fixer_thread_id: _legacy, ...gate }) => ({ ...gate, targets: JSON.parse(gate.targets) as GateTarget[], fixers: decodeFixers({ ...gate, fixer_thread_id: _legacy }) }));
-  const gateRow = db.prepare(`SELECT targets, fixers, fixer_thread_id FROM review_gates WHERE gate_key=?`);
+  const loadGates = (): ReviewGate[] => (allGates.all() as GateRow[]).map((gate) => ({ ...gate, targets: JSON.parse(gate.targets) as GateTarget[], fixers: JSON.parse(gate.fixers ?? "{}") as Record<string, string> }));
+  const gateFixers = db.prepare(`SELECT fixers FROM review_gates WHERE gate_key=?`);
   let rows = load();
   let gates = loadGates();
   let batching = 0;
@@ -246,7 +243,7 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
     /** Names a gate's fix run on a branch. Batch only: it merges into the row's current map, so two runs started in one turn both stay. */
     setGateFixer(gateKey: string, branch: string, threadId: string) {
       inBatch();
-      const current = decodeFixers(gateRow.get(gateKey) as Pick<GateRow, "fixers" | "fixer_thread_id" | "targets">);
+      const current = JSON.parse((gateFixers.get(gateKey) as { fixers: string | null }).fixers ?? "{}") as Record<string, string>;
       db.prepare(`UPDATE review_gates SET fixers=? WHERE gate_key=?`).run(JSON.stringify({ ...current, [branch]: threadId }), gateKey);
     },
     /** Records a fix run's origin. Batch only. */

@@ -1,11 +1,11 @@
 import { DOCS_WORK_FILE, advisorBrief, plannerBrief, resolveDelegation, workerBrief } from "../research/delegationBrief";
 import { MAX_CARRIED_FAILS, sectionOf } from "../report/reportIntake";
 import { isWriter } from "../plan/waveSchedule";
-import { neverReported, routeFindings, type GateDecision } from "../plan/planProgress";
+import { neverReported, routeFindings } from "../plan/planProgress";
 import { worktreeEnvironment } from "../research/managedSpawn";
 import { heavySlotCount } from "../research/heavySlots";
 import { isReady, isSettled } from "../plan/waveSchedule";
-import { repairTarget, type ReviewGate } from "../db/threadStore";
+import { repairTarget, type GateTarget, type ReviewGate } from "../db/threadStore";
 import { CONTINUE_REMINDERS, EPIC_ONLY, planAdmissions, planOnly } from "../core/roles";
 import { type FailEntry, type ManagedRow, type ModelSelection, type ReportFinding, terminal } from "../types";
 import { clip } from "../core/text";
@@ -265,17 +265,21 @@ export function createDelegation(ctx: Ctx) {
     return gated && !gated.gate.plan_thread_id && gated.decision.kind === "docsRepair" && gated.decision.replaces.thread_id === prior!.thread_id ? gated.gate : undefined;
   }
 
-  type FixAdmission = { run: "gate"; gate: ReviewGate; branch: string } | { run: "chat"; gate?: undefined };
+  type FixAdmission = { run: "gate"; gate: ReviewGate; branch: string; chains: GateTarget[] } | { run: "chat"; gate?: undefined };
 
   /** A replaces: that is a fix run: a gate fix run (replaces its fix chain's target, or that chain's never-reported fix run), or a chat fix
    * (replaces a completed gate target or fix run while its environment lives). Throws on a refused one; null for any other delegation. */
   function fixAdmission(prior: ManagedRow, kind: string | undefined): FixAdmission | null {
     const gate = store.gateFor(prior.thread_id);
+    const gated = gate ? ctx.gateOf(prior) : null;
     const escalate = (fixer: string) => `The gate already had its fix run (${fixer}): escalate to the user.`;
-    const needsFix = (decision: GateDecision<ManagedRow>, branch: string) => {
+    /** The gate's fix run on `branch`: refused unless the gate's decision asks for one there. */
+    const admit = (branch: string): FixAdmission => {
+      const { decision, chains } = gated!;
       if (decision.kind !== "fix" || !decision.chains.some((chain) => chain.branch === branch)) throw new Error(`Review gate ${gate!.gate_key} needs no fix run on branch ${branch}. ${ctx.gateLine(gate!, decision)}`);
+      return { run: "gate", gate: gate!, branch, chains };
     };
-    const chain = gate ? ctx.gateOf(prior)?.chains.find((candidate) => candidate.threadId === prior.thread_id) : undefined;
+    const chain = gated?.chains.find((candidate) => candidate.threadId === prior.thread_id);
     if (gate && chain && kind !== "spec-writer") {
       const fixerId = gate.fixers[chain.branch];
       const fixer = fixerId ? store.get(fixerId) : undefined;
@@ -283,15 +287,13 @@ export function createDelegation(ctx: Ctx) {
       if (fixerId && prior.state !== "complete") throw new Error(escalate(fixerId));
       if (!fixerId && prior.state !== "complete") {
         if (kind !== "worker") throw new Error(`Review gate ${gate.gate_key}'s one fix run replaces its ${chain.threadId === repairTarget(gate).threadId ? "first" : `branch ${chain.branch}'s`} target: chief_delegate (replaces: ${prior.thread_id}, kind: worker).`);
-        needsFix(ctx.gateOf(prior)!.decision, chain.branch);
-        return { run: "gate", gate, branch: chain.branch };
+        return admit(chain.branch);
       }
     }
     const owned = gate && Object.entries(gate.fixers).find(([, id]) => id === prior.thread_id);
     if (gate && owned && neverReported(prior)) {
       if (kind !== "worker") throw new Error(`Fix run ${prior.thread_id} stopped before it reported, so the gate's fix-run slot is free: chief_delegate (replaces: ${prior.thread_id}, kind: worker).`);
-      needsFix(ctx.gateOf(prior)!.decision, owned[0]);
-      return { run: "gate", gate, branch: owned[0] };
+      return admit(owned[0]);
     }
     // The one exception to the one-fix-run rule: an unplanned gate's docs repair, a Spec Writer replacing its settled fix run.
     if (gate && owned && docsRepairGate(prior, kind)) return null;
@@ -309,12 +311,11 @@ export function createDelegation(ctx: Ctx) {
     const reviewer = fix.gate.reviewer_thread_id ? store.get(fix.gate.reviewer_thread_id) : undefined;
     let findings: ReportFinding[] = [];
     try { findings = reviewer?.findings ? JSON.parse(reviewer.findings) as ReportFinding[] : []; } catch { findings = []; }
-    const { chains } = ctx.gateOf(prior)!;
-    const own = routeFindings(findings.filter((entry) => entry.severity === "blocking" && !entry.file.startsWith("docs/")), chains).get(fix.branch) ?? [];
+    const own = routeFindings(findings.filter((entry) => entry.severity === "blocking" && !entry.file.startsWith("docs/")), fix.chains).get(fix.branch) ?? [];
     return {
       run: fix.run,
       branch: fix.branch,
-      chainCount: chains.length,
+      chainCount: fix.chains.length,
       targets: fix.gate.targets,
       reviewer: reviewer ? { threadId: reviewer.thread_id, verdict: reviewer.verdict, verdictPath: reviewer.verdict_path, findings: own } : null,
     };

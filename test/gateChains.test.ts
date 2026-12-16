@@ -118,12 +118,17 @@ describe("a plan gate with stacked chains", () => {
 
 describe("gate fix runs in the store", () => {
   const target = (branch: string): GateTarget => ({ threadId: `T-${branch}`, reportSeq: 1, branch, prUrl: null, headSha: "a".repeat(40), base: "main" });
-  function openStore() {
-    const { bb, harness } = sdkTesting.createFakePluginHost({ pluginId: "gate-fixers" });
-    afterEachDispose.push(() => harness.lifecycle.dispose());
-    const db = bb.storage.database();
+  /** A store over a migrated db; `seed` writes rows before the last (backfill) migration runs. */
+  function openStore(seed?: (db: ReturnType<typeof openDb>["db"]) => void) {
+    const { db, bb } = openDb();
+    if (seed) { bb.storage.migrate(db, MIGRATIONS.slice(0, MIGRATIONS.findIndex((statement) => statement.includes("json_object(json_extract(targets")))); seed(db); }
     bb.storage.migrate(db, MIGRATIONS);
     return { db, store: createThreadStore<ManagedRow>(db, { onReload: () => undefined }) };
+  }
+  function openDb() {
+    const { bb, harness } = sdkTesting.createFakePluginHost({ pluginId: "gate-fixers" });
+    afterEachDispose.push(() => harness.lifecycle.dispose());
+    return { bb, db: bb.storage.database() };
   }
   const afterEachDispose: Array<() => Promise<void>> = [];
   afterEach(async () => { while (afterEachDispose.length) await afterEachDispose.pop()!(); });
@@ -140,10 +145,8 @@ describe("gate fix runs in the store", () => {
     }
   });
 
-  test("a legacy fixer_thread_id loads as the first target's branch", () => {
-    const { db, store } = openStore();
-    db.prepare(`INSERT INTO review_gates (gate_key, project_id, chief_thread_id, targets, fixer_thread_id, created_at) VALUES ('old', 'p', 'c', ?, 'f', 1)`).run(JSON.stringify([target("a"), target("b")]));
-    store.reload();
+  test("a legacy fixer_thread_id migrates to the first target's branch", () => {
+    const { store } = openStore((db) => db.prepare(`INSERT INTO review_gates (gate_key, project_id, chief_thread_id, targets, fixer_thread_id, created_at) VALUES ('old', 'p', 'c', ?, 'f', 1)`).run(JSON.stringify([target("a"), target("b")])));
     expect(store.gate("old")!.fixers).toEqual({ a: "f" });
     store.batch(() => store.setGateFixer("old", "b", "g"));
     expect(store.gate("old")!.fixers).toEqual({ a: "f", b: "g" });

@@ -713,6 +713,8 @@ export const MIGRATIONS = [
     `DROP TABLE IF EXISTS chief_retros`,
     `DROP TABLE IF EXISTS chief_scores`,
     `DELETE FROM plugin_meta WHERE key='retros_since'`,
-    // JSON object branch → gate fix run thread id; replaces fixer_thread_id, which is now legacy and only read for old gates.
+    // JSON object branch → gate fix run thread id; replaces fixer_thread_id, which nothing reads or writes any more.
     `ALTER TABLE review_gates ADD COLUMN fixers TEXT`,
+    // A legacy gate's one fix run belongs to its first target's branch.
+    `UPDATE review_gates SET fixers=json_object(json_extract(targets,'$[0].branch'), fixer_thread_id) WHERE fixer_thread_id IS NOT NULL AND fixers IS NULL`,
 ];
