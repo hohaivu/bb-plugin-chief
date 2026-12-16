@@ -107,9 +107,8 @@ export function gateDecision<Row extends ProgressRow>(input: {
   // A fix run that stopped before it reported is absent: the gate asks for its fix run again.
   const fixerOf = (branch: string) => { const fixRow = actor(gate.fixers[branch]); return fixRow && !neverReported(fixRow) ? fixRow : undefined; };
   const codeFindings = findings.length - docsFindings.length;
-  const routed = routeFindings(findings.filter((entry) => !entry.file.startsWith("docs/")), input.chains);
-  // Chain branches first, then any other branch holding a fix run.
-  const liveFixers = [...new Set([...input.chains.map((chain) => chain.branch), ...Object.keys(gate.fixers)])].flatMap((branch) => fixerOf(branch) ?? []);
+  const routed = routeFindings(findings.filter((entry) => !docsFindings.includes(entry)), input.chains);
+  const liveFixers = Object.keys(gate.fixers).flatMap((branch) => fixerOf(branch) ?? []);
   const blockedFixer = liveFixers.find((fixRow) => fixRow.state === "blocked");
   if (blockedFixer) return { kind: "escalate", why: `fix run ${blockedFixer.thread_id} is blocked: answer its blocker with chief_continue (threadId: ${blockedFixer.thread_id}), or escalate` };
   const failedFixer = liveFixers.find((fixRow) => fixRow.state === "failed");
