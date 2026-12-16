@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, symlinkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import ts from "typescript";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { guardScript, guardShim, installScript, piExtension } from "../src/research/commandGuard";
 
@@ -196,10 +195,14 @@ describe("guard.sh scope", () => {
 });
 
 describe("pi extension", () => {
-  /** The extension text transpiled to CommonJS, evaluated with Node's require and a fake pi that records its handlers. */
+  /** The extension text with its few type annotations stripped, evaluated with Node's require and a fake pi that records its handlers. */
   function load(guardShPath: string) {
-    const { outputText } = ts.transpileModule(piExtension(guardShPath), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
-    const code = outputText;
+    const code = piExtension(guardShPath)
+      .replace(/^import type .*$/m, "")
+      .replace(/^import \{ (.*) \} from "(node:[a-z_]+)"$/gm, 'const { $1 } = require("$2")')
+      .replace("export default function (pi: ExtensionAPI)", "exports.default = function (pi)")
+      .replace(" as { command?: unknown; path?: unknown }", "")
+      .replace("(path: string, cwd: string)", "(path, cwd)");
     const exported: { default?: (pi: unknown) => void } = {};
     new Function("require", "exports", code)(createRequire(import.meta.url), exported);
     const handlers: Record<string, (event: unknown) => Promise<unknown>> = {};
