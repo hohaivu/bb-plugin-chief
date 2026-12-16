@@ -13,7 +13,7 @@
 | Coordinator | [coordinator.md](specs/coordinator.md) | `src/tools/coordinate.ts` (`chief_coordinate`), `src/tools/attach.ts` (`chief_attach`), `src/tools/spawn.ts` (`chief_spawn`), `src/tools/escalate.ts` (`chief_escalate`), `src/tools/roster.ts`, `src/runtime/chiefs.ts` (`handOver`), `src/runtime/cli.ts` (adopt), `src/runtime/sweep.ts` (sweep), `src/runtime/lifecycle.ts`, `src/runtime/exec.ts` (`bounded`), `src/runtime/host.ts` (`bb.agents.configure`), `src/runtime/alerts.ts` (`alertCoordinator`, `deliverAlert`), `src/runtime/core.ts` (`pendingAlerts`, `retryDue`), `src/db/threadStore.ts`, `src/forge/forge.ts` (`prMerged`), `src/runtime/settings.ts` (`projectHostId`) | A Chief upgraded one way to supervise child Chiefs in any project; it wakes on a child's Need you, done, failure, end or stall. |
 | Decisions file | [decisions-file.md](specs/decisions-file.md) | `src/runtime/decisions.ts` (`writeDecisions`, `recordDecision`, `copyDecisions`), `src/tools/roster.ts` (`chief_roster` `decision` field), `src/runtime/chiefs.ts` (`handOver`), `src/tools/spawn.ts` (`chief_spawn`), `src/runtime/artifacts.ts` (`readStorageFileIfPresent`) | Server-written decisions.md per Chief and Coordinator: owner answers, relays, sequencing agreements and todo after: reasons, re-read after compaction. |
 | Host port | [host-port.md](specs/host-port.md) | `src/host/port.ts` (`ChiefHost`, `HostCommands`), `src/host/bb.ts` (`createBbHost`, `bbCommands`, `modelFlags`), `server.ts` (`plugin`), `src/runtime/context.ts` (`Ctx`), `src/review/reviewStart.ts` (`ReviewHost`), `test/hostBoundary.test.ts` | Chief's one outbound interface to the agent host. Only `src/host/bb.ts` calls the SDK. Host command lines come from `ctx.host.commands`. |
-| Observability | [observability.md](specs/observability.md) | `src/observe/events.ts` (`createObserve`), `src/observe/scrub.ts`, `src/observe/sources.ts`, `src/observe/report.ts`, `src/observe/agyHistory.ts`, `src/observe/completionSnapshot.ts`, `src/runtime/artifacts.ts` (`persistBrief`, `resumeBriefs`, `atomicWrite`), `src/runtime/host.ts` (`newestLessons`), `src/runtime/cli.ts` (`lesson`), `src/tools/register.ts` (`registerChiefTool`), `src/runtime/alerts.ts` (`recordFailure`) | One local event ledger, durable completion evidence, a daily report and gated lessons. |
+| Observability | [observability.md](specs/observability.md) | `src/observe/events.ts` (`createObserve`), `src/observe/scrub.ts`, `src/observe/sources.ts`, `src/observe/report.ts`, `src/observe/agyHistory.ts`, `src/observe/completionSnapshot.ts`, `src/runtime/artifacts.ts` (`persistBrief`, `resumeBriefs`, `atomicWrite`), `src/tools/register.ts` (`registerChiefTool`), `src/runtime/alerts.ts` (`recordFailure`) | One local event ledger, durable completion evidence and a daily report. |
 
 ## Active decisions
 
@@ -27,7 +27,6 @@
 - [Only a Spec Writer changes docs](decisions/2026-11-10-docs-owned-by-spec-writer.md)
 - [Managed threads keep tool search](decisions/2026-11-11-managed-threads-keep-tool-search.md)
 - [Chief keeps tool search](decisions/2026-11-13-chief-keeps-tool-search.md)
-- [One gated lesson store](decisions/2026-11-13-lesson-lifecycle-gate.md)
 - [Role rules live in instructions](decisions/2026-11-19-role-rules-in-instructions.md)
 - [Conditional text renders where its condition is known](decisions/2026-12-08-conditional-text-renders-where-known.md)
 - [Stacked chains use a stackOn field](decisions/2026-11-14-stacked-chains-stackon.md)
@@ -51,6 +50,7 @@
 - [Outbound host port](decisions/2026-12-02-outbound-host-port.md)
 - [Reviewer token budget: first-launch helpers, lean brief, opt-in re-review](decisions/2026-12-08-reviewer-token-budget.md)
 - [One planner researches, asks and plans](decisions/2026-12-08-planner-owns-research.md)
+- [Remove lessons and self-improvement tables](decisions/2026-12-16-remove-lessons.md)
 
 ## Superseded decisions
 
@@ -65,3 +65,4 @@
 - [The retro judge uses the research helper pick first](decisions/2026-11-25-retro-judge-helper-pick.md) (superseded by [Remove the retro judge](decisions/2026-11-26-remove-retro-judge.md))
 - [Sentry through a direct envelope, no SDK](decisions/2026-11-13-sentry-envelope-no-sdk.md) (superseded by [Remove the Sentry integration](decisions/2026-12-02-remove-sentry.md))
 - [Plugin polling owns tracker answers](decisions/2026-11-09-tracker-answers-plugin-poll.md) (superseded by [Remove the task tracker](decisions/2026-12-02-remove-task-tracker.md))
+- [One gated lesson store](decisions/2026-11-13-lesson-lifecycle-gate.md) (superseded by [Remove lessons and self-improvement tables](decisions/2026-12-16-remove-lessons.md))

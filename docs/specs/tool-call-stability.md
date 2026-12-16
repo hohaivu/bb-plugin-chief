@@ -39,9 +39,9 @@ The domain exposes three entry points in `server.ts`:
 
 The SDK cuts instructions at 32,768 characters. The order puts the rules that must arrive first.
 
-Managed roles get this order: identity, compaction line, tool line, role rules, `chief.md`, lessons. The cut drops lessons and `chief.md` first. Reason: the role rules must always arrive.
+Managed roles get this order: identity, compaction line, tool line, role rules, `chief.md`. The cut drops `chief.md` first. Reason: the role rules must always arrive.
 
-A non-Coordinator Chief gets this order: identity, tool-schema line, roster, wait, planner, research, `# Chief core rules`, `# Chief procedure`, project rules, Chief lessons. `chiefProcedure` in `src/core/roleRules.ts` fills the procedure from `src/prompts/chief/procedure.md`. The cut drops lessons and the `chief.md` tail first. Core rules and procedure always arrive. Reason: the Chief skill reached Chief in 2 of 414 sessions.
+A non-Coordinator Chief gets this order: identity, tool-schema line, roster, wait, planner, research, `# Chief core rules`, `# Chief procedure`, project rules. `chiefProcedure` in `src/core/roleRules.ts` fills the procedure from `src/prompts/chief/procedure.md`. The cut drops the `chief.md` tail first. Core rules and procedure always arrive. Reason: the Chief skill reached Chief in 2 of 414 sessions.
 
 ### Prompt File Loading
 
@@ -100,7 +100,7 @@ Load and reload timing:
 - For every role, the preload line is `select:` followed by the `mcp__bb-bridge__` name of each tool. The names appear in the order of the host's selected tools array, comma-joined, each name once. Reason: Claude Code selects MCP tools by their fully qualified names, and an exact list needs no keyword match.
 - The preload line follows the host's selected order, not the SDK registration order. Reason: the SDK resolves tools in registration order, and the plugin does not reorder the registration.
 - The preload line of a managed role is the same as before the Chief change. Reason: only the Chief line changed.
-- For managed roles, `bb.agents.configure` places the preload line third in instructions, before research, project rules, and lessons. Reason: lessons can push later lines past the 32,768-character instruction limit.
+- For managed roles, `bb.agents.configure` places the preload line third in instructions, before role rules and project rules. Reason: the preload line must arrive before the 32,768-character instruction limit cuts later lines.
 - The Chief preload line has the same `select:` form. No Chief instruction line contains `+chief` or `max_results`. Reason: the full list is about 586 characters for a plain Chief and fits the 32,768-character cut.
 - The Chief tool list depends on the row. A plain, unlinked Chief gets the base list plus `chief_coordinate` and `chief_attach`. A child Chief gets the base list. A Coordinator gets `chief_roster`, `chief_spawn` and `chief_attach`. See `coordinator.md`. Reason: BB applies tools only when it builds a session, so a Chief that `chief_coordinate` upgrades could not attach until a restart. The handler of `chief_attach` refuses a caller that is not a Coordinator.
 - The Chief preload names follow the tool list of the row. A plain, unlinked Chief has two more than base: 19. A child Chief has 17. A Coordinator has 3. Reason: the preload line must match the returned tools.
