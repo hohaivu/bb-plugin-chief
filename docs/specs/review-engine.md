@@ -392,11 +392,11 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 | 7 | On an independent plan, a blocking code finding is tagged with a target branch that has no fix chain. | `escalate` | Names the finding. The gate has no code fix run for its branch. |
 | 8 | The reviewer reported, and a blocking code finding routes to a fix chain with no live fix run. | `fix` | `chief_delegate (replaces: <chain target>, kind: worker)` for each listed branch, all in one turn. When a fix run never reported, `replaces: <fix run>`. |
 | 9 | A live fix run is not ready and not complete. | `wait` | Names the busy run. |
-| 10 | Docs findings exist, and the current docs repair is blocked. | `escalate` | Names the repair and its blocker. `chief_continue (threadId: <repair>)` answers the blocker in place, or escalate. The repair already reported, so waiting would stall. |
-| 11 | Docs findings exist, and the current docs repair is still working. | `wait` | Names the repair. |
-| 12 | Docs findings exist, and the gate has two or more Spec Writers. | `escalate` | Names each writer and `chief_delegate (replaces: <that writer>, kind: spec-writer)`. Chief checks every repair, then completes with `override`. |
-| 13 | Docs findings exist, and no Spec Writer repair was created after the verdict and is ready. | `docsRepair` | `chief_delegate (replaces: <repair row>, kind: spec-writer)`. On a planned gate the repair row is its first Spec Writer target, else `escalate`. On an unplanned gate it is the repair tip, else the ready fix run, else the first Spec Writer target, else the first target. An unplanned gate with a complete fix run and no repair tip gives `escalate`. |
-| 14 | Otherwise. | `pass` | Completion is allowed. |
+| 10 | No docs finding exists, or the docs are settled (see Rules). | `pass` | Completion is allowed. |
+| 11 | Docs findings exist, and the current docs repair is blocked. | `escalate` | Names the repair and its blocker. `chief_continue (threadId: <repair>)` answers the blocker in place, or escalate. The repair already reported, so waiting would stall. |
+| 12 | Docs findings exist, and the current docs repair is still working. | `wait` | Names the repair. |
+| 13 | Docs findings exist, and the gate has two or more Spec Writers. | `escalate` | Names each writer and `chief_delegate (replaces: <that writer>, kind: spec-writer)`. Chief checks every repair, then completes with `override`. |
+| 14 | Docs findings exist, the docs are not settled, and the gate has one or no Spec Writer. | `docsRepair` | `chief_delegate (replaces: <repair row>, kind: spec-writer)`. On a planned gate the repair row is its first Spec Writer target, else `escalate`. On an unplanned gate it is the repair tip, else the ready fix run, else the first Spec Writer target, else the first target. An unplanned gate with a complete fix run and no repair tip gives `escalate`. |
 
 Rules:
 
@@ -517,7 +517,7 @@ The simulation finds counterexamples only. It proves no rule.
 
 The gate invariants in `invariant` are:
 
-- `oneCountedFixRunPerBranch`: each branch has one counted fix run.
+- `oneCountedFixRunPerBranch`: each branch has at most one counted fix run. Only a branch that the original verdict owes needs one.
 - `passImpliesRequiredFixRunsDone`: a gate pass needs each required fix run ready or complete.
 - `rereviewAddsNoObligation`: an advisory re-review adds no required fix branch.
 - `reviewOnlyAfterAllReady`: the gate opens only after every wave and Spec Writer settles.
@@ -530,7 +530,7 @@ A change to the gate rules in `src/review/reviewStart.ts`, `src/plan/planProgres
 
 Open findings. The spec and the code disagree, or the spec is silent. The owner decides each one:
 
-- F8: A failed docs repair gives `wait` in row 11. Row 11 covers a repair that is not settled and not blocked. The table has no row for a failed repair.
+- F8: A failed docs repair gives `wait` in row 12. Row 12 covers a repair that is not settled and not blocked. The table has no row for a failed repair.
 - F11: Unverified. The first-fix timestamp moves when a never-reported fix run is replaced. The rule says the original verdict is the first fix run's admission.
 
 ## Related Decisions
