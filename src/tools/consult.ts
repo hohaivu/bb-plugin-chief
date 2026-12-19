@@ -15,10 +15,11 @@ export function registerConsultTool(ctx: Ctx) {
         throw new Error("chief_consult requires an active registered Chief thread.");
       }
       ctx.touchCallerChief(caller);
-      if (params.workerThreadId) await ctx.controlledTarget(params.workerThreadId, caller);
       const result = await ctx.startConsult(params, context.threadId);
-      if (params.workerThreadId) return `Started advisor “${result.title}” in thread ${result.threadId}. Wait for its advice, then hand the work to a fresh worker with chief_delegate (replaces: ${params.workerThreadId}) and the advice in its context.`;
-      return `Started advisor “${result.title}” in thread ${result.threadId}. ${isEpicPlan(store.get(params.planThreadId!)) ? "When it reports, relay its report to the planner with chief_continue." : "Wait for its advice before delegating the plan."}`;
+      const next = params.workerThreadId
+        ? `Wait for its advice, then hand the work to a fresh worker with chief_delegate (replaces: ${params.workerThreadId}) and the advice in its context.`
+        : isEpicPlan(store.get(params.planThreadId!)) ? "When it reports, relay its report to the planner with chief_continue." : "Wait for its advice before delegating the plan.";
+      return `Started advisor “${result.title}” in thread ${result.threadId}. ${next}`;
     },
   });}
 
