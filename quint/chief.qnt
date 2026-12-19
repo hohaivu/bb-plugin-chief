@@ -46,7 +46,6 @@ module chief {
 
   // ---- wave graph (waveSchedule.ts:18-60,116-125) -------------------------
   pure def minOf(s: Set[int]): int = if (s.size() == 0) 0 else s.fold(1000, (a, b) => if (b < a) b else a)
-  pure def maxOf(s: Set[int]): int = s.fold(0, (a, b) => if (b > a) b else a)
   pure def toSet(l: List[int]): Set[int] = l.indices().map(i => l.nth(i))
 
   pure def parentOf(waves: List[Wave], n: int): int =
@@ -72,14 +71,13 @@ module chief {
     val w = waves.nth(n - 1)
     w.spec and not(w.design) and not(w.specsSkipped)
   }
-  pure def planWriterWave(waves: List[Wave]): int = maxOf(1.to(length(waves)).filter(n => specWave(waves, n)))
+  pure def planWriterWave(waves: List[Wave]): int = maxS(1.to(length(waves)).filter(n => specWave(waves, n)))
 
   // ---- rows (waveSchedule.ts:166-259) -------------------------------------
-  pure def liveRows(rows: int -> Row): Set[int] = rows.keys().filter(t => not(isTerminal(rows.get(t).state)))
   // waveWorkers: implementation-lane rows of wave n; latestWorker is the newest, i.e. the highest id.
   pure def waveWorkers(rows: int -> Row, n: int): Set[int] =
     rows.keys().filter(t => rows.get(t).wave == n and rows.get(t).lane == Implementation)
-  pure def latestWorker(rows: int -> Row, n: int): int = maxOf(waveWorkers(rows, n))
+  pure def latestWorker(rows: int -> Row, n: int): int = maxS(waveWorkers(rows, n))
   pure def specWriters(rows: int -> Row, n: int): Set[int] =
     rows.keys().filter(t => rows.get(t).wave == n and rows.get(t).lane == Side)
   // chainOwner (waveSchedule.ts:229-238): newest implementation row over the chain, a live row before a finished one; 0 = none.
@@ -87,7 +85,7 @@ module chief {
     val inChain = toSet(chainOf(waves, n))
     val ids = rows.keys().filter(t => rows.get(t).lane == Implementation and inChain.contains(rows.get(t).wave))
     val live = ids.filter(t => not(isTerminal(rows.get(t).state)))
-    if (live.size() > 0) maxOf(live) else maxOf(ids)
+    if (live.size() > 0) maxS(live) else maxS(ids)
   }
   // pendingWaves (waveSchedule.ts:253-259)
   pure def pendingWaves(rows: int -> Row, waves: List[Wave]): Set[int] =
@@ -98,8 +96,8 @@ module chief {
   // waveSchedule.ts:155-157
   pure def coexists(r: Row, lane: Lane, wave: int): bool =
     if (lane == Side) (r.lane != Side or r.wave != wave) else r.lane == Side
-  // The branch holder check (delegation.ts:396-413, the plan-lane part): any non-terminal row on the branch
-  // other than the replaced one, unless it coexists. Gate fix runs and legacy testers are wave 2.
+  // The branch holder check (delegation.ts:396-413): any non-terminal row on the branch other than the replaced one, unless it coexists.
+  // The gate's exceptions are in delegateFix; legacy testers are not modelled.
   pure def holderExists(rows: int -> Row, prior: int, branch: int, lane: Lane, wave: int): bool =
     rows.keys().exists(t => rows.get(t).branch == branch and not(isTerminal(rows.get(t).state)) and t != prior
       and not(coexists(rows.get(t), lane, wave)))
@@ -127,7 +125,7 @@ module chief {
 
   // reviewBlock (planProgress.ts:190-224) for a plan worker t, minus restack: not a design wave, t is its wave's latest worker and
   // a chain tip, no wave pending, no Spec Writer owed.
-  pure def latestSide(rows: int -> Row, n: int): int = maxOf(specWriters(rows, n))
+  pure def latestSide(rows: int -> Row, n: int): int = maxS(specWriters(rows, n))
   pure def writerPending(rows: int -> Row, waves: List[Wave], n: int): bool = {
     val l = latestSide(rows, n)
     specWave(waves, n) and (if (l == 0) n == planWriterWave(waves) else not(isSettled(rows.get(l))))
@@ -159,7 +157,7 @@ module chief {
   // The reviewer of the newest verdict recorded at or before `bound` (reviewLedger.ts newestVerdictReviewer, verdictReviewerAt).
   pure def reviewerAt(revs: int -> Verdict, bound: int): int = {
     val c = revs.keys().filter(a => revs.get(a).after <= bound)
-    maxOf(c.filter(a => c.forall(b => revs.get(b).n <= revs.get(a).n)))
+    maxS(c.filter(a => c.forall(b => revs.get(b).n <= revs.get(a).n)))
   }
   // fixChains (planProgress.ts:35-44): one target per branch that can carry a fix run.
   pure def chainTargets(waves: List[Wave], rows: int -> Row, g: Gate): Set[int] = {
@@ -227,9 +225,9 @@ module chief {
     nondet p = FIXTURES.oneOf()
     initWith(p)
   }
-  action stutter: bool = all {
-    plan' = plan, rows' = rows, nextId' = nextId, completedBy' = completedBy, delegatedWhen' = delegatedWhen, keepGate,
-  }
+  // Everything but `rows` unchanged.
+  action keepAll: bool = all { plan' = plan, nextId' = nextId, completedBy' = completedBy, delegatedWhen' = delegatedWhen, keepGate }
+  action stutter: bool = all { rows' = rows, keepAll }
 
   // ---- delegation -----------------------------------------------------------
   // One accepted chief_delegate: a new row in `Starting`; a replaced prior is completed by completeSuperseded.
@@ -305,7 +303,7 @@ module chief {
   // ---- thread life cycle (the live/idle cycle is abstract) ----------------------
   action setState(t: int, s: State, r: Report): bool = all {
     rows' = rows.set(t, { ...rows.get(t), state: s, lastReport: r }),
-    plan' = plan, nextId' = nextId, completedBy' = completedBy, delegatedWhen' = delegatedWhen, keepGate,
+    keepAll,
   }
   action activate(t: int): bool = all { rows.get(t).state == Starting, setState(t, Active, rows.get(t).lastReport) }
   // chief_report ready|blocked (reserveReport sets state and last_report_state together).
@@ -313,7 +311,7 @@ module chief {
   action report(t: int, r: Report): bool = all {
     r != NoReport, rows.get(t).state == Active, rows.get(t).kind != Reviewer or r == ReportBlocked,
     rows' = rows.set(t, { ...rows.get(t), state: if (r == ReportReady) Ready else Blocked, lastReport: r, seq: rows.get(t).seq + 1 }),
-    plan' = plan, nextId' = nextId, completedBy' = completedBy, delegatedWhen' = delegatedWhen, keepGate,
+    keepAll,
   }
   action endTurn(t: int): bool = all { rows.get(t).state == Active, setState(t, Idle, rows.get(t).lastReport) }
   action crash(t: int): bool = all { rows.get(t).state == Starting or rows.get(t).state == Active, setState(t, Failed, rows.get(t).lastReport) }
@@ -331,7 +329,7 @@ module chief {
     not(isTerminal(rows.get(t).state)), not(isBusy(rows.get(t).state)),
     rows.get(t).lastReport == ReportReady,
     rows' = rows.set(t, { ...rows.get(t), approved: true }),
-    plan' = plan, nextId' = nextId, completedBy' = completedBy, delegatedWhen' = delegatedWhen, keepGate,
+    keepAll,
   }
 
   // ---- completion without a gate (completion.ts:73-149) ---------------------
@@ -520,10 +518,10 @@ module chief {
     rows.keys().filter(t => rows.get(t).state == Complete) == completedBy.keys()
   // ---- wave 2: the gate ----
   val currentInput: Input = gateInput(plan, rows, revs, gate)
-  // A fix run that was replaced never reported (delegation.ts:289-303), so the gate has one counted fix run per branch.
   // Liveness (checked once with `quint verify --temporal=delegatedSettles`, not part of npm test): a delegated first thread leaves Active.
   temporal delegatedSettles: bool =
     always((rows.keys().contains(1) and rows.get(1).state == Active) implies eventually(rows.get(1).state != Active))
+  // A fix run that was replaced never reported (delegation.ts:289-303), so the gate has one counted fix run per branch.
   val oneCountedFixRunPerBranch: bool = {
     val replaced = fixRows.filter(t => fixRows.exists(u => rows.get(u).replaces == t))
     val newest = fixRows.exclude(replaced)
