@@ -26,8 +26,9 @@ module chief {
   // A reviewer's verdict: the branches with a blocking code finding (0 = untagged), a docs finding, the next thread id when it was
   // recorded (a thread with an id >= after was created after the verdict) and its order. request_changes <=> any blocking finding.
   type Verdict = { code: Set[int], docs: bool, after: int, n: int }
-  // The review gate (threadStore.ts:72-93): pins = target thread -> pinned report_seq; fixers = branch -> fix run.
-  type Gate = { open: bool, pins: int -> int, reviewer: int, fixers: int -> int, openedAt: int }
+  // The review gate (threadStore.ts:72-93): order = the targets in TS pin order (waveSchedule.ts:312-335: workers in wave order, then side
+  // writers); pins = target thread -> pinned report_seq; fixers = branch -> fix run.
+  type Gate = { open: bool, order: List[int], pins: int -> int, reviewer: int, fixers: int -> int }
   // Ghosts: pending waves and unsettled targets when the gate opened; the branches the first fix run was owed;
   // the decision each gate-pass completion saw.
   type Ghost = { openPending: Set[int], haveFirst: bool, firstReq: Set[int], passDec: int -> Decision }
@@ -135,13 +136,18 @@ module chief {
     r.lane == Implementation and r.kind == Worker and latestWorker(rows, r.wave) == t and successorOf(waves, r.wave) == 0
     and pendingWaves(rows, waves) == Set() and 1.to(length(waves)).forall(n => not(writerPending(rows, waves, n)))
   }
-  // reviewTargetsFor (waveSchedule.ts:312-336): each wave's latest non-design worker, unless complete (the started one stays), then
-  // each wave's latest side writer unless complete. The order is by thread id (the horizontal-plan lead order is not modelled).
-  pure def reviewTargets(rows: int -> Row, waves: List[Wave], t: int): Set[int] = {
-    val impl = 1.to(length(waves)).map(n => latestWorker(rows, n))
-      .filter(l => l != 0 and not(designRow(waves, rows.get(l))) and (l == t or rows.get(l).state != Complete))
-    val sides = 1.to(length(waves)).map(n => latestSide(rows, n)).filter(l => l != 0 and rows.get(l).state != Complete)
-    impl.union(sides)
+  // reviewTargetsFor (waveSchedule.ts:312-336), in its order: each wave's latest non-design worker in wave order, unless complete (the started
+  // one stays), then each wave's latest side writer in wave order unless complete. The horizontal-plan lead order is not modelled.
+  pure def reviewTargets(rows: int -> Row, waves: List[Wave], t: int): List[int] = {
+    val ws = range(1, length(waves) + 1)
+    val impl = ws.foldl([], (acc, n) => {
+      val l = latestWorker(rows, n)
+      if (l != 0 and not(designRow(waves, rows.get(l))) and (l == t or rows.get(l).state != Complete)) acc.append(l) else acc
+    })
+    ws.foldl(impl, (acc, n) => {
+      val l = latestSide(rows, n)
+      if (l != 0 and rows.get(l).state != Complete) acc.append(l) else acc
+    })
   }
 
   // gateOf (nextAction.ts:151-171): the decision's input, read from the rows.
@@ -159,17 +165,17 @@ module chief {
     val c = revs.keys().filter(a => revs.get(a).after <= bound)
     maxS(c.filter(a => c.forall(b => revs.get(b).n <= revs.get(a).n)))
   }
-  // fixChains (planProgress.ts:35-44): one target per branch that can carry a fix run.
-  pure def chainTargets(waves: List[Wave], rows: int -> Row, g: Gate): Set[int] = {
-    val nonWriter = g.pins.keys().filter(u => rows.get(u).kind != SpecWriter)
-    val firstOfBranch = nonWriter.filter(u => nonWriter.forall(v => rows.get(v).branch != rows.get(u).branch or v >= u))
-    if (independent(waves) and firstOfBranch.size() > 0) firstOfBranch else Set(minOf(g.pins.keys()))
+  // fixChains (planProgress.ts:35-44): one target per branch that can carry a fix run, in target order; the first is the untagged fallback.
+  pure def chainTargets(waves: List[Wave], rows: int -> Row, g: Gate): List[int] = {
+    val firstOfBranch = g.order.select(u => rows.get(u).kind != SpecWriter).foldl([], (acc, u) =>
+      if (acc.indices().exists(i => rows.get(acc.nth(i)).branch == rows.get(u).branch)) acc else acc.append(u))
+    if (independent(waves) and length(firstOfBranch) > 0) firstOfBranch else if (length(g.order) == 0) [] else [g.order.nth(0)]
   }
   pure def firstFixId(g: Gate): int = minOf(g.fixers.keys().map(b => g.fixers.get(b)))
   pure def gateInput(waves: List[Wave], rows: int -> Row, revs: int -> Verdict, g: Gate): Input = {
     val newest = reviewerAt(revs, 1000)
     val ff = firstFixId(g)
-    val chainIds = if (g.open) chainTargets(waves, rows, g) else Set()
+    val chainList = if (g.open) chainTargets(waves, rows, g) else []
     {
       gate: g.open, refused: not(g.open) and not(rows.keys().exists(t => reviewAllowed(rows, waves, t))),
       moved: g.pins.keys().exists(t => rows.get(t).seq != g.pins.get(t)),
@@ -180,7 +186,7 @@ module chief {
       writers: rows.keys().filter(t => rows.get(t).lane == Side and rows.get(t).kind == SpecWriter).mapBy(t =>
         { id: t, replaces: rows.get(t).replaces, settled: isSettled(rows.get(t)), terminal: isTerminal(rows.get(t).state), blocked: rows.get(t).state == Blocked }),
       gateWriters: g.pins.keys().filter(t => rows.get(t).kind == SpecWriter).size(),
-      chains: chainIds.map(u => rows.get(u).branch), firstChain: if (chainIds.size() == 0) 0 else rows.get(minOf(chainIds)).branch,
+      chains: toSet(chainList).map(u => rows.get(u).branch), firstChain: if (length(chainList) == 0) 0 else rows.get(chainList.nth(0)).branch,
       targetBranches: g.pins.keys().map(u => rows.get(u).branch), independent: independent(waves),
     }
   }
@@ -214,7 +220,7 @@ module chief {
   var revs: int -> Verdict
   var ghost: Ghost
 
-  pure val noGate: Gate = { open: false, pins: Map(), reviewer: 0, fixers: Map(), openedAt: 0 }
+  pure val noGate: Gate = { open: false, order: [], pins: Map(), reviewer: 0, fixers: Map() }
   pure val noGhost: Ghost = { openPending: Set(), haveFirst: false, firstReq: Set(), passDec: Map() }
   action initWith(p: List[Wave]): bool = all {
     plan' = p, rows' = Map(), nextId' = 1, completedBy' = Map(), delegatedWhen' = Map(),
@@ -232,7 +238,7 @@ module chief {
   // ---- delegation -----------------------------------------------------------
   // One accepted chief_delegate: a new row in `Starting`; a replaced prior is completed by completeSuperseded.
   // The caller sets gate, revs and ghost. `completes`: delegation.ts:476-478, the replaced row completes (a row that is already
-  // complete keeps its first path); a gate target that a fix run replaces stays (keepsTarget).
+  // complete keeps its first path); a gate target that a gate fix run replaces stays (keepsTarget), and a gate's reviewer replaces nothing.
   action spawnOn(w: int, lane: Lane, kind: Kind, branch: int, prior: int, completes: bool, snap: Snapshot): bool = {
     val row: Row = { wave: w, lane: lane, kind: kind, branch: branch, state: Starting, lastReport: NoReport, replaces: prior, approved: false, seq: 0 }
     val supersede = completes and prior != 0 and not(isTerminal(rows.get(prior).state))
@@ -305,19 +311,24 @@ module chief {
     rows' = rows.set(t, { ...rows.get(t), state: s, lastReport: r }),
     keepAll,
   }
+  // lifecycle.ts:172-175 -> markActive (threadStore.ts:480-488): the live thread went active.
   action activate(t: int): bool = all { rows.get(t).state == Starting, setState(t, Active, rows.get(t).lastReport) }
-  // chief_report ready|blocked (reserveReport sets state and last_report_state together).
-  // A reviewer's ready report is reviewerReport (it carries a verdict). report_seq moves on every report.
+  // chief_report ready|blocked (reserveReport, threadStore.ts:384-394, sets state and last_report_state together and bumps report_seq).
+  // A reviewer's ready report is reviewerReport (it carries a verdict).
   action report(t: int, r: Report): bool = all {
     r != NoReport, rows.get(t).state == Active, rows.get(t).kind != Reviewer or r == ReportBlocked,
     rows' = rows.set(t, { ...rows.get(t), state: if (r == ReportReady) Ready else Blocked, lastReport: r, seq: rows.get(t).seq + 1 }),
     keepAll,
   }
+  // lifecycle.ts:177-179 -> recordState (threadStore.ts:472-478): the turn ended; the row keeps last_report_state. (A ready, blocked or
+  // complete row keeps its state at lifecycle.ts:178; the model's Active-only endTurn never meets one.)
   action endTurn(t: int): bool = all { rows.get(t).state == Active, setState(t, Idle, rows.get(t).lastReport) }
+  // lifecycle.ts:177,179 -> recordState: the live thread failed; last_report_state is kept.
   action crash(t: int): bool = all { rows.get(t).state == Starting or rows.get(t).state == Active, setState(t, Failed, rows.get(t).lastReport) }
-  // chief_continue (delegation.ts continueThread): an idle or blocked row; a ready or complete one is refused.
+  // chief_continue (continueThread, delegation.ts:484-517): refuses only a row whose state is ready or complete (:493, :500); any
+  // other row, a failed one too, is nudged and markContinued (threadStore.ts:331-340) sets it active in place, with last_report_state kept.
   action startTurn(t: int): bool = all {
-    rows.get(t).state == Idle or rows.get(t).state == Blocked, not(isReady(rows.get(t))),
+    rows.get(t).state != Ready, rows.get(t).state != Complete,
     setState(t, Active, rows.get(t).lastReport),
   }
   action beginStop(t: int): bool = all { rows.get(t).state == Active, setState(t, Stopping, rows.get(t).lastReport) }
@@ -357,11 +368,11 @@ module chief {
   action openGate(t: int): bool = {
     val tg = reviewTargets(rows, plan, t)
     all {
-      rows.keys().contains(t), not(gate.open), reviewAllowed(rows, plan, t), tg.size() > 0,
+      rows.keys().contains(t), not(gate.open), reviewAllowed(rows, plan, t), length(tg) > 0,
       spawnOn(0, GateLane, Reviewer, 0, 0, false, gateSnap),
-      gate' = { open: true, pins: tg.mapBy(u => rows.get(u).seq), reviewer: nextId, fixers: Map(), openedAt: nextId },
+      gate' = { open: true, order: tg, pins: toSet(tg).mapBy(u => rows.get(u).seq), reviewer: nextId, fixers: Map() },
       revs' = revs,
-      ghost' = { ...ghost, openPending: pendingWaves(rows, plan).union(tg.filter(u => not(isSettled(rows.get(u))))) },
+      ghost' = { ...ghost, openPending: pendingWaves(rows, plan).union(toSet(tg).filter(u => not(isSettled(rows.get(u))))) },
     }
   }
   // A launch on an existing gate re-pins the head only (reviewStart.ts:277-282); the pinned report_seq stays. Before a fix run it
@@ -393,7 +404,7 @@ module chief {
   // (delegation.ts:396-413): its pinned targets do not hold the branch.
   action delegateFix(b: int): bool = {
     val owned = gate.fixers.keys().contains(b)
-    val cand = chainTargets(plan, rows, gate).filter(u => rows.get(u).branch == b)
+    val cand = toSet(chainTargets(plan, rows, gate)).filter(u => rows.get(u).branch == b)
     val prior = if (owned) gate.fixers.get(b) else minOf(cand)
     all {
       gate.open, owes(decisionOf(plan, rows, revs, gate), b), prior != 0,
@@ -407,15 +418,16 @@ module chief {
         else { ...ghost, haveFirst: true, firstReq: routed(gateInput(plan, rows, revs, gate)) },
     }
   }
-  // A planned gate's docs repair: a side-lane Spec Writer replacing the gate's first writer target, which stays live and
-  // completes with the gate (planProgress.ts:143, keepsTarget at delegation.ts:477-478). planLifecycle.ts:127-141 does not apply to a repair.
+  // A planned gate's docs repair: a side-lane Spec Writer replacing the gate's first writer target (planProgress.ts:143). Only an unplanned
+  // gate's repair keeps its target (docsRepairGate, delegation.ts:263-266), so keepsTarget is false and completeSuperseded completes the
+  // replaced writer (delegation.ts:476-478); its pinned report_seq stays. planLifecycle.ts:127-141 does not apply to a repair.
   action delegateDocsRepair: bool = {
     val prior = minOf(gate.pins.keys().filter(t => rows.get(t).kind == SpecWriter))
     all {
       gate.open, decisionOf(plan, rows, revs, gate) == DocsRepair, prior != 0,
       not(isBusy(rows.get(prior).state)), not(busyFixer(rows, gate)),
       not(holderExists(rows, prior, rows.get(prior).branch, Side, rows.get(prior).wave)),
-      spawnOn(rows.get(prior).wave, Side, SpecWriter, rows.get(prior).branch, prior, false, { pending: pendingWaves(rows, plan), baseSettled: true }),
+      spawnOn(rows.get(prior).wave, Side, SpecWriter, rows.get(prior).branch, prior, true, { pending: pendingWaves(rows, plan), baseSettled: true }),
       keepGate,
     }
   }
@@ -483,9 +495,8 @@ module chief {
     val live = implRows.filter(t => not(isTerminal(rows.get(t).state)) and not(gate.pins.keys().contains(t)))
     live.forall(a => live.forall(b => a == b or rows.get(a).branch != rows.get(b).branch))
   }
-  // A docs repair runs beside the gate target it replaces, which stays live until the gate passes (delegation.ts:477-478).
   val oneLiveSideWriterPerWave: bool = {
-    val live = sideRows.filter(t => not(isTerminal(rows.get(t).state)) and not(gate.pins.keys().contains(t) and sideRows.exists(u => rows.get(u).replaces == t)))
+    val live = sideRows.filter(t => not(isTerminal(rows.get(t).state)))
     live.forall(a => live.forall(b => a == b or rows.get(a).wave != rows.get(b).wave))
   }
   val sideWriterOnlyOnAnchor: bool = sideRows.forall(t => rows.get(t).wave == planWriterWave(plan) and rows.get(t).kind == SpecWriter)
@@ -528,10 +539,12 @@ module chief {
     newest.forall(a => newest.forall(b => a == b or rows.get(a).branch != rows.get(b).branch))
     and replaced.forall(t => rows.get(t).lastReport == NoReport)
   }
-  // A gate pass completion saw every branch the original verdict owes fixed by a fix run that is ready or complete.
-  val passImpliesRequiredFixRunsDone: bool =
-    completedBy.keys().forall(t => completedBy.get(t) != GatePass)
-    or routed(currentInput).forall(b => gate.fixers.keys().contains(b) and isSettled(rows.get(gate.fixers.get(b))))
+  // At a Pass decision (planProgress.ts:132) docs are settled and every branch the original verdict owes has a counted fix run
+  // (not a never-reported one) that is ready or complete (planProgress.ts:115,130-132).
+  val passImpliesRequiredFixRunsDone: bool = {
+    val i = currentInput
+    gateDecision(i) != Pass or (docsSettled(i) and routed(i).forall(b => i.fixers.keys().contains(b) and not(i.fixers.get(b).never) and done(i.fixers.get(b))))
+  }
   // planProgress.ts:117-118: an advisory re-review adds no required fix branch.
   val rereviewAddsNoObligation: bool = not(ghost.haveFirst) or routed(currentInput) == ghost.firstReq
   // reviewRefusal: the gate opens when every wave and every Spec Writer is settled.
@@ -546,14 +559,6 @@ module chief {
       val p = rows.get(f).replaces
       not(gate.pins.keys().contains(p)) or not(completedBy.keys().contains(p) and completedBy.get(p) == Superseded)
     })
-  // The brief's liveness as a safety check: every owed fix run done, docs settled, the reviewer settled => the gate passes.
-  val allFixedImpliesPass: bool = {
-    val i = currentInput
-    val rev = effective(i)
-    not(gate.open and rev.present and (rev.ready or rev.st == AComplete) and docsSettled(i)
-      and routed(i).forall(b => i.fixers.keys().contains(b) and not(i.fixers.get(b).never) and done(i.fixers.get(b))))
-    or gateDecision(i) == Pass
-  }
 
   val invariant: bool = all {
     oneBusyImplementationPerBranch, oneLiveImplementationPerBranch, oneLiveSideWriterPerWave, sideWriterOnlyOnAnchor,
@@ -574,7 +579,17 @@ module chief {
   val briefCompletesOnlyViaGateSkipOverride: bool =
     completedBy.keys().forall(t => completedBy.get(t) == GatePass or completedBy.get(t) == SkipReview or completedBy.get(t) == Override)
   // F5 (new): the plan's one Spec Writer is not enforced once the first writer is complete: a second first-writer row can follow.
+  // Fails: secondFirstWriterFailsCandidateTest (quint test quint/chief.qnt --match=secondFirstWriterFailsCandidateTest).
   val candidateOneSideWriterRowPerPlan: bool = sideRows.size() <= 1
+  // The brief's liveness as a safety check: every owed fix run done, docs settled, the reviewer settled => the gate passes.
+  // Fails: a pinned target that reports again after the fix run moves its pin, and the gate escalates (allFixedImpliesPassFailsTest).
+  val allFixedImpliesPass: bool = {
+    val i = currentInput
+    val rev = effective(i)
+    not(gate.open and rev.present and (rev.ready or rev.st == AComplete) and docsSettled(i)
+      and routed(i).forall(b => i.fixers.keys().contains(b) and not(i.fixers.get(b).never) and done(i.fixers.get(b))))
+    or gateDecision(i) == Pass
+  }
 
   // ---- deterministic tests -------------------------------------------------------
   run happyChainTest = initWith(fixChain)
@@ -656,12 +671,13 @@ module chief {
   run reviewRefusedWriterOwedTest = initWith(fixSpec).then(delegateHead(1)).then(activate(1)).then(report(1, ReportReady)).then(openGate(1)).fail()
 
   // Two independent branches: heads 1 and 2, wave 3 (spec) continues 2. Rows 1, 3 and writer 4 are the targets; reviewer 5.
-  run headsGate = initWith(fixHeads)
+  run headsOpen = initWith(fixHeads)
     .then(delegateHead(1)).then(activate(1)).then(report(1, ReportReady))
     .then(delegateHead(2)).then(activate(2)).then(report(2, ReportReady))
     .then(delegateContinuation(3, 2)).then(activate(3)).then(report(3, ReportReady))
     .then(delegateSpecWriter(3)).then(activate(4)).then(report(4, ReportReady))
-    .then(openGate(3)).then(activate(5)).then(reviewerReport(5, Set(1, 2), false))
+    .then(openGate(3)).then(activate(5))
+  run headsGate = headsOpen.then(reviewerReport(5, Set(1, 2), false))
   run oneFixRunTest = headsGate
     .then(all { assert(gate.pins == Map(1 -> 1, 3 -> 1, 4 -> 1) and decisionOf(plan, rows, revs, gate) == Fix(Set(1, 2))), stutter })
     .then(delegateFix(1)).then(delegateFix(2))
@@ -672,6 +688,22 @@ module chief {
     })
     .then(activate(6)).then(report(6, ReportReady)).then(activate(7)).then(report(7, ReportReady))
     .then(all { assert(decisionOf(plan, rows, revs, gate) == Pass and invariant), stutter })
+  // Untagged findings go to the first carrier in TS pin order (wave order), not to the oldest thread: wave 2 is delegated first, wave 1 last.
+  run outOfOrderOpen = initWith(fixHeads)
+    .then(delegateHead(2)).then(activate(1)).then(report(1, ReportReady))
+    .then(delegateContinuation(3, 1)).then(activate(2)).then(report(2, ReportReady))
+    .then(delegateHead(1)).then(activate(3)).then(report(3, ReportReady))
+    .then(delegateSpecWriter(3)).then(activate(4)).then(report(4, ReportReady))
+    .then(openGate(2)).then(activate(5)).then(reviewerReport(5, Set(0), false))
+  run untaggedFindingRoutesInWaveOrderTest = outOfOrderOpen
+    .then(all {
+      assert(gate.order == [3, 2, 4] and rows.get(3).wave == 1 and rows.get(2).wave == 3),
+      assert(currentInput.chains == Set(1, 2) and currentInput.firstChain == 1 and decisionOf(plan, rows, revs, gate) == Fix(Set(1))),
+      stutter,
+    })
+    .then(delegateFix(1))
+    .then(all { assert(rows.get(6).replaces == 3 and gate.fixers == Map(1 -> 6)), assert(invariant), stutter })
+  run untaggedFindingNotOnBranch2Test = outOfOrderOpen.then(delegateFix(2)).fail()
   run secondFixRunRefusedTest = headsGate.then(delegateFix(1)).then(delegateFix(1)).fail()
 
   run specFixOwed = gateOpen.then(reviewerReport(3, Set(0), false))
@@ -692,20 +724,39 @@ module chief {
     .then(all { assert(decisionOf(plan, rows, revs, gate) == Escalate(FixBlocked)), stutter })
     .then(delegateFix(1)).fail()
 
+  // chief_continue resumes a failed fix run that had reported, in place: no new fix-run slot (delegation.ts:484-517, threadStore.ts:331-340).
+  run failedFixer = specFixOwed
+    .then(delegateFix(1)).then(activate(4)).then(report(4, ReportBlocked))
+    .then(startTurn(4)).then(crash(4))
+    .then(all {
+      assert(rows.get(4).state == Failed and rows.get(4).lastReport == ReportBlocked and not(neverReported(rows.get(4)))),
+      assert(decisionOf(plan, rows, revs, gate) == Escalate(FixFailed)), stutter,
+    })
+  run failedReportedFixerTest = failedFixer
+    .then(startTurn(4))
+    .then(all { assert(rows.get(4).state == Active and nextId == 5 and gate.fixers == Map(1 -> 4)), assert(invariant), stutter })
+    .then(report(4, ReportReady))
+    .then(all { assert(decisionOf(plan, rows, revs, gate) == Pass), assert(invariant), stutter })
+  run failedFixRunKeepsSlotTest = failedFixer.then(delegateFix(1)).fail()
+
   // After the fix run, a re-review that asks for more code changes adds no fix run (planProgress.ts:117-118), and the gate passes.
-  run advisoryReady = specFixOwed
-    .then(delegateFix(1)).then(activate(4)).then(report(4, ReportReady))
-    .then(launchReviewer(1)).then(activate(5)).then(reviewerReport(5, Set(1), false))
+  // Two independent carrier branches: the original verdict owes branch 1 only; the advisory verdict blocks on the unfixed branch 2.
+  // A gateInput that read the current reviewer as the original would route to branch 2 and ask for a second fix run.
+  run advisoryReady = headsOpen.then(reviewerReport(5, Set(1), false))
+    .then(delegateFix(1)).then(activate(6)).then(report(6, ReportReady))
+    .then(launchReviewer(3)).then(activate(7)).then(reviewerReport(7, Set(2), false))
   run advisoryRereviewTest = advisoryReady
     .then(all {
-      assert(requestsChanges(revs.get(5)) and gate.reviewer == 5),
-      assert(decisionOf(plan, rows, revs, gate) == Pass and routed(currentInput) == Set(1) and ghost.firstReq == Set(1)),
-      assert(gate.fixers == Map(1 -> 4) and fixRows == Set(4)),
+      assert(requestsChanges(revs.get(7)) and revs.get(7).code == Set(2) and gate.reviewer == 7),
+      assert(currentInput.chains == Set(1, 2) and routed(currentInput) == Set(1) and ghost.firstReq == Set(1)),
+      assert(decisionOf(plan, rows, revs, gate) == Pass),
+      assert(gate.fixers == Map(1 -> 6) and fixRows == Set(6)),
       assert(invariant), stutter,
     })
-    .then(completeGatePass(1))
-  run advisoryFixRefusedTest = advisoryReady.then(delegateFix(1)).fail()
-  run secondRereviewRefusedTest = advisoryReady.then(launchReviewer(1)).fail()
+    .then(completeGatePass(1)).then(completeGatePass(3)).then(completeGatePass(4))
+    .then(all { assert(rows.get(6).state == Complete and rows.get(7).state == Complete and completedBy.get(4) == GatePass), assert(invariant), stutter })
+  run advisoryFixRefusedTest = advisoryReady.then(delegateFix(2)).fail()
+  run secondRereviewRefusedTest = advisoryReady.then(launchReviewer(3)).fail()
 
   // A pinned target that reports again moves its report_seq: the gate escalates and nothing completes (planProgress.ts:88-89).
   run movedGate = gateOpen.then(reviewerReport(3, Set(), false))
@@ -714,17 +765,32 @@ module chief {
   run reportSeqMovedEscalatesTest = movedGate
     .then(all { assert(rows.get(1).seq == 2 and gate.pins.get(1) == 1 and decisionOf(plan, rows, revs, gate) == Escalate(Moved)), assert(invariant), stutter })
   run movedRefusesPassTest = movedGate.then(completeGatePass(2)).fail()
+  // allFixedImpliesPass does not hold: after a real fix the original fixer, the effective reviewer and the docs are settled, but a pinned
+  // target that reports again moves its pin and the gate escalates instead of passing.
+  run allFixedImpliesPassFailsTest = advisoryReady.then(externalTurn(1)).then(report(1, ReportReady))
+    .then(all {
+      assert(gate.open and effective(currentInput).ready and docsSettled(currentInput) and done(currentInput.fixers.get(1)) and routed(currentInput) == Set(1)),
+      assert(decisionOf(plan, rows, revs, gate) == Escalate(Moved) and not(allFixedImpliesPass)), assert(invariant), stutter,
+    })
 
-  // Docs findings go to a side-lane Spec Writer that replaces the gate's writer target (planProgress.ts:143).
+  // Docs findings go to a side-lane Spec Writer that replaces the gate's writer target (planProgress.ts:143). A planned gate's repair is
+  // ordinary supersession: the old writer completes, its pin stays, the gate waits for the repair, then passes.
   run docsRepairTest = gateOpen.then(reviewerReport(3, Set(), true))
-    .then(all { assert(decisionOf(plan, rows, revs, gate) == DocsRepair), stutter })
+    .then(all { assert(decisionOf(plan, rows, revs, gate) == DocsRepair and not(docsSettled(currentInput))), stutter })
     .then(delegateDocsRepair)
     .then(all {
-      assert(rows.get(2).state == Ready and rows.get(4).lane == Side and rows.get(4).replaces == 2),
-      assert(decisionOf(plan, rows, revs, gate) == Wait), assert(invariant), stutter,
+      assert(rows.get(2).state == Complete and completedBy.get(2) == Superseded and gate.pins.get(2) == 1),
+      assert(rows.get(4).lane == Side and rows.get(4).replaces == 2 and rows.get(1).state == Ready),
+      // docs repair pending: the gate waits and the pass implication has nothing to hold yet
+      assert(decisionOf(plan, rows, revs, gate) == Wait and not(docsSettled(currentInput))), assert(invariant), stutter,
     })
     .then(activate(4)).then(report(4, ReportReady))
-    .then(all { assert(decisionOf(plan, rows, revs, gate) == Pass), stutter })
+    .then(all { assert(decisionOf(plan, rows, revs, gate) == Pass and docsSettled(currentInput)), assert(invariant), stutter })
+    .then(completeGatePass(1))
+    .then(all { assert(rows.get(1).state == Complete and rows.get(3).state == Complete and completedBy.get(1) == GatePass), assert(invariant), stutter })
+  // candidateOneSideWriterRowPerPlan fails: once the plan's writer is complete, a second first-writer row follows (F5).
+  run secondFirstWriterFailsCandidateTest = specReady.then(completeOverride(2)).then(delegateSpecWriter(1))
+    .then(all { assert(sideRows == Set(2, 3) and rows.get(3).replaces == 0 and not(candidateOneSideWriterRowPerPlan)), assert(invariant), stutter })
   // A reviewer that failed before reporting is restarted (decision restart), not replaced by a fix path.
   run reviewerRestartTest = gateOpen.then(crash(3))
     .then(all { assert(decisionOf(plan, rows, revs, gate) == Restart), stutter })
