@@ -60,8 +60,13 @@ export const planParams = delegateShape.pick({ title: true, mission: true, conte
 }).transform(titled((v) => v.mission));
 
 export const consultParams = delegateShape.pick({ title: true, mission: true, context: true }).extend({
-  planThreadId: z.string().trim().min(1).describe("Planner whose open plan gets one advisor review before chief_forge_init or chief_delegate, or epic planner whose epic.md gets its one advisor review (after it reports epicReview)."),
-  branch: z.string().trim().min(1).max(300).optional().describe("Open branch (e.g. a stacked pull request's head) to read instead of the project default; the thread runs in a fresh worktree based on it."),
+  planThreadId: z.string().trim().min(1).optional().describe("Planner whose open plan gets one advisor review before chief_forge_init or chief_delegate, or epic planner whose epic.md gets its one advisor review (after it reports epicReview). Not with workerThreadId."),
+  workerThreadId: z.string().trim().min(1).optional().describe("An idle, blocked, failed or stopped managed worker (any kind: worker, designer, spec-writer) that a read-only advisor diagnoses in that worker's own worktree. Not with planThreadId."),
+  branch: z.string().trim().min(1).max(300).optional().describe("Open branch (e.g. a stacked pull request's head) to read instead of the project default; the thread runs in a fresh worktree based on it. Not with workerThreadId."),
+}).superRefine((value, ctx) => {
+  if (!value.planThreadId && !value.workerThreadId) ctx.addIssue({ code: "custom", path: ["planThreadId"], message: "Pass planThreadId or workerThreadId." });
+  if (value.planThreadId && value.workerThreadId) ctx.addIssue({ code: "custom", path: ["workerThreadId"], message: "Use one of workerThreadId or planThreadId." });
+  if (value.workerThreadId && value.branch) ctx.addIssue({ code: "custom", path: ["branch"], message: "The advisor reads worker W's own worktree and branch; omit branch." });
 }).transform(titled((v) => v.mission));
 
 /** Why a worker is completed without a matching approve; recorded in its result. */
