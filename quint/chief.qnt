@@ -409,15 +409,15 @@ module chief {
         else { ...ghost, haveFirst: true, firstReq: routed(gateInput(plan, rows, revs, gate)) },
     }
   }
-  // A planned gate's docs repair: a side-lane Spec Writer replacing the gate's first writer target, which completes
-  // (planProgress.ts:143, delegation.ts:476-478; a planned gate keeps no writer target). planLifecycle.ts:127-141 does not apply to a repair.
+  // A planned gate's docs repair: a side-lane Spec Writer replacing the gate's first writer target, which stays live and
+  // completes with the gate (planProgress.ts:143, keepsTarget at delegation.ts:477-478). planLifecycle.ts:127-141 does not apply to a repair.
   action delegateDocsRepair: bool = {
     val prior = minOf(gate.pins.keys().filter(t => rows.get(t).kind == SpecWriter))
     all {
       gate.open, decisionOf(plan, rows, revs, gate) == DocsRepair, prior != 0,
       not(isBusy(rows.get(prior).state)), not(busyFixer(rows, gate)),
       not(holderExists(rows, prior, rows.get(prior).branch, Side, rows.get(prior).wave)),
-      spawnOn(rows.get(prior).wave, Side, SpecWriter, rows.get(prior).branch, prior, true, { pending: pendingWaves(rows, plan), baseSettled: true }),
+      spawnOn(rows.get(prior).wave, Side, SpecWriter, rows.get(prior).branch, prior, false, { pending: pendingWaves(rows, plan), baseSettled: true }),
       keepGate,
     }
   }
@@ -485,8 +485,9 @@ module chief {
     val live = implRows.filter(t => not(isTerminal(rows.get(t).state)) and not(gate.pins.keys().contains(t)))
     live.forall(a => live.forall(b => a == b or rows.get(a).branch != rows.get(b).branch))
   }
+  // A docs repair runs beside the gate target it replaces, which stays live until the gate passes (delegation.ts:477-478).
   val oneLiveSideWriterPerWave: bool = {
-    val live = sideRows.filter(t => not(isTerminal(rows.get(t).state)))
+    val live = sideRows.filter(t => not(isTerminal(rows.get(t).state)) and not(gate.pins.keys().contains(t) and sideRows.exists(u => rows.get(u).replaces == t)))
     live.forall(a => live.forall(b => a == b or rows.get(a).wave != rows.get(b).wave))
   }
   val sideWriterOnlyOnAnchor: bool = sideRows.forall(t => rows.get(t).wave == planWriterWave(plan) and rows.get(t).kind == SpecWriter)
@@ -721,8 +722,8 @@ module chief {
     .then(all { assert(decisionOf(plan, rows, revs, gate) == DocsRepair), stutter })
     .then(delegateDocsRepair)
     .then(all {
-      assert(rows.get(2).state == Complete and completedBy.get(2) == Superseded and rows.get(4).lane == Side and rows.get(4).replaces == 2),
-      assert(decisionOf(plan, rows, revs, gate) == Wait and invariant), stutter,
+      assert(rows.get(2).state == Ready and rows.get(4).lane == Side and rows.get(4).replaces == 2),
+      assert(decisionOf(plan, rows, revs, gate) == Wait), assert(invariant), stutter,
     })
     .then(activate(4)).then(report(4, ReportReady))
     .then(all { assert(decisionOf(plan, rows, revs, gate) == Pass), stutter })
