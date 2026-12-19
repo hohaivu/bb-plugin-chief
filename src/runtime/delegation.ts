@@ -15,7 +15,7 @@ import { prMerged } from "../forge/forge";
 import { z } from "zod";
 import { consultParams, delegateParams, logParams, planParams } from "../tools/shapes";
 import { BUSY_STATUSES, MAX_NUDGE_LENGTH } from "./constants";
-import type { HostThread } from "../host/port";
+import type { HostSpawnEnvironment, HostThread } from "../host/port";
 import type { Ctx } from "./context";
 
 /** chief_continue calls per stall episode that re-arm the stall clock; later ones still deliver the nudge but leave the alert schedule alone. A report resets the count. */
@@ -145,8 +145,32 @@ export function createDelegation(ctx: Ctx) {
 
   async function startConsult(params: z.infer<typeof consultParams>, callerThreadId?: string | null) {
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
-    if (isEpicPlan(store.get(params.planThreadId))) return startEpicConsult(params, params.planThreadId, chief.thread_id, projectId);
-    return startPlanConsult(params, params.planThreadId, chief.thread_id, projectId);
+    if (params.workerThreadId) return startWorkerConsult(params, params.workerThreadId, chief.thread_id, projectId);
+    const planId = params.planThreadId!;
+    if (isEpicPlan(store.get(planId))) return startEpicConsult(params, planId, chief.thread_id, projectId);
+    return startPlanConsult(params, planId, chief.thread_id, projectId);
+  }
+
+  /** chief_consult workerThreadId: a read-only advisor diagnosing worker W in W's own environment, so it sees W's uncommitted and unpushed state.
+   * Advice only: nothing waits on it, and it never touches plan_review. */
+  async function startWorkerConsult(params: z.infer<typeof consultParams>, workerId: string, chiefThreadId: string, projectId: string) {
+    const worker = store.get(workerId);
+    if (!worker || worker.role !== "worker" || !ctx.controlsThread(worker, chiefThreadId)) throw new Error(`No managed worker ${workerId} for this Chief.`);
+    if (worker.state === "complete") throw new Error(`Worker ${workerId} is complete: it is not consultable.`);
+    const open = ctx.planReview.workerAdvisorAttempt(workerId);
+    if (open) throw new Error(BUSY_STATUSES.has(open.state)
+      ? `Worker ${workerId} is already being diagnosed by ${open.thread_id}: wait for ${open.thread_id}, or chief_stop it first.`
+      : `Worker ${workerId} has advisor ${open.thread_id}, which ended its turn without advice: chief_continue (threadId: ${open.thread_id}) asking for its chief_report, or chief_stop it first.`);
+    const live = await ctx.host.threads.get(workerId);
+    if (BUSY_STATUSES.has(live.status)) ctx.busyRejection(worker, live.status, "starting a consult");
+    if (live.deletedAt !== null || live.archivedAt !== null) throw new Error(`Worker ${workerId} is not consultable.`);
+    if (!live.environmentId) throw new Error(`Worker ${workerId} has no reusable environment.`);
+    return launchAdvisor(params, workerId, `Worker ${workerId} is already entering a consult: retry once its ready alert arrives.`, null, chiefThreadId, projectId, async () => ({
+      worker: {
+        threadId: workerId, title: worker.title, branch: worker.branch, kind: worker.kind, reportPath: worker.report_path,
+        reviews: ctx.taskReviews(worker),
+      },
+    }), live.environmentId);
   }
 
   /** A write-once snapshot `<name>` of an epic planner's live epic.md, in its Chief artifact dir: an existing one is reused, never rewritten.
@@ -185,23 +209,32 @@ export function createDelegation(ctx: Ctx) {
     });
   }
 
-  /** The one advisor launch of chief_consult, for a plan or an epic target: admission lock, advisor spawn and the review-state commit.
-   * `target` builds the brief's plan or epic input inside the lock. */
+  /** The one advisor launch of chief_consult: admission lock, advisor spawn and, for a plan or an epic target, the review-state commit.
+   * `target` builds the brief's plan, epic or worker input inside the lock. With `workerEnvironmentId` the target is a worker: the advisor
+   * reuses that environment, is marked read-only by thread, and no plan review is set. */
   async function launchAdvisor(params: z.infer<typeof consultParams>, targetId: string, busy: string, targetBranch: string | null,
-    chiefThreadId: string, projectId: string, target: () => Promise<Pick<Parameters<typeof advisorBrief>[0], "plan" | "epic">>) {
+    chiefThreadId: string, projectId: string, target: () => Promise<Pick<Parameters<typeof advisorBrief>[0], "plan" | "epic" | "worker">>, workerEnvironmentId?: string) {
     if (planAdmissions.has(targetId)) throw new Error(busy);
     planAdmissions.add(targetId);
     try {
       const input = await target();
       const branch = params.branch ?? targetBranch ?? undefined;
-      const prepared = await ctx.managedSpawn.prepare(projectId, { role: "advisor", hostId: await ctx.projectHostId(projectId) });
+      const hostId = workerEnvironmentId ? await ctx.environmentHostId(workerEnvironmentId) : await ctx.projectHostId(projectId);
+      const prepared = await ctx.managedSpawn.prepare(projectId, { role: "advisor", hostId });
       const title = `Consult · ${params.title.replace(/^Consult · /, "")}`;
       const prompt = advisorBrief({ commands: ctx.host.commands, title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch, ...input });
+      const environment: HostSpawnEnvironment = workerEnvironmentId ? { type: "reuse", environmentId: workerEnvironmentId } : await readerEnvironment(projectId, branch);
       const thread = await ctx.managedSpawn.launch(prepared,
-        { projectId, environment: await readerEnvironment(projectId, branch), title, prompt },
-        { role: "advisor", chiefThreadId, planThreadId: targetId, ...(branch ? { branch } : {}) });
-      // Set after the launch: a failed launch leaves the request open and no gate.
-      store.setPlanReview(targetId, "required");
+        { projectId, environment, title, prompt },
+        workerEnvironmentId
+          ? { role: "advisor", chiefThreadId, workerThreadId: targetId }
+          : { role: "advisor", chiefThreadId, planThreadId: targetId, ...(branch ? { branch } : {}) });
+      if (workerEnvironmentId) {
+        if (hostId) await ctx.guardReadOnly(hostId, thread, environment);
+      } else {
+        // Set after the launch: a failed launch leaves the request open and no gate.
+        store.setPlanReview(targetId, "required");
+      }
       return { threadId: thread.id, title, projectId };
     } finally { planAdmissions.delete(targetId); }
   }

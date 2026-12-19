@@ -45,6 +45,10 @@ export function createRoster(ctx: Ctx) {
     if (row.role === "advisor" && row.plan_thread_id) {
       return `Once it is idle, start a fresh chief_consult (planThreadId: ${row.plan_thread_id}), or delegate the plan without it.`;
     }
+    if (row.role === "advisor" && row.worker_thread_id) {
+      const advised = store.get(row.worker_thread_id);
+      return `Once it is idle, start a fresh chief_consult (workerThreadId: ${row.worker_thread_id}), or hand the work to a fresh worker with ${advised ? replacesCall(advised) : `chief_delegate (replaces: ${row.worker_thread_id})`} without it.`;
+    }
     if (row.role === "researcher") return "Once it is idle, decide without it or start a fresh chief_research with a narrower question.";
     return "Once it is idle, decide without it or start a fresh chief_consult with a narrower question.";
   }

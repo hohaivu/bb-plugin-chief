@@ -352,7 +352,7 @@ export function createNextAction(ctx: Ctx) {
     if (row.role === "worker") return workerReadyNextStep(row, forAlert);
     if (row.role === "advisor") {
       const advised = row.worker_thread_id ? store.get(row.worker_thread_id) : undefined;
-      return `The advisor changed nothing. Decide the next step yourself: hand its advice to a fresh worker with ${advised ? ctx.replacesCall(advised) : row.worker_thread_id ? `chief_delegate (replaces: ${row.worker_thread_id})` : `${planCall()} with the advice, then chief_delegate its waves with planThreadId and wave (or chief_delegate with unplannedReason)`} with the advice in its context, or escalate to the user if it names a genuine decision.`;
+      return `The advisor changed nothing. Decide the next step yourself: hand its advice to a fresh worker with ${advised ? ctx.replacesCall(advised) : row.worker_thread_id ? `chief_delegate (replaces: ${row.worker_thread_id})` : `${planCall()} with the advice, then chief_delegate its waves with planThreadId and wave (or chief_delegate with unplannedReason)`} with the advice in its context (its advice: ${row.report_path ?? ctx.host.commands.chief("inspect", row.thread_id)}), or escalate to the user if it names a genuine decision.`;
     }
     // A reviewer outside any gate: a branch review, or a legacy worker review whose targets now go through the gate.
     if (row.role !== "reviewer" || !row.verdict) return null;
