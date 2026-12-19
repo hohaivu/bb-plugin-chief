@@ -393,8 +393,8 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 | 8 | The reviewer reported, and a blocking code finding routes to a fix chain with no live fix run. | `fix` | `chief_delegate (replaces: <chain target>, kind: worker)` for each listed branch, all in one turn. When a fix run never reported, `replaces: <fix run>`. |
 | 9 | A live fix run is not ready and not complete. | `wait` | Names the busy run. |
 | 10 | No docs finding exists, or the docs are settled (see Rules). | `pass` | Completion is allowed. |
-| 11 | Docs findings exist, and the current docs repair is blocked. | `escalate` | Names the repair and its blocker. `chief_continue (threadId: <repair>)` answers the blocker in place, or escalate. The repair already reported, so waiting would stall. |
-| 12 | Docs findings exist, and the current docs repair is still working. | `wait` | Names the repair. |
+| 11 | Docs findings exist, and the current docs repair is blocked or failed. | `escalate` | Names the repair. Blocked: its blocker, and `chief_continue (threadId: <repair>)` answers it in place, or escalate. Failed: `chief_continue (threadId: <repair>)` continues it in place, or escalate. The blocked repair already reported, and a failed repair never reports, so waiting would stall. |
+| 12 | Docs findings exist, and the current docs repair is still working. | `wait` | Names the repair. Still working means not settled, not archived or deleted, not blocked and not failed. |
 | 13 | Docs findings exist, and the gate has two or more Spec Writers. | `escalate` | Names each writer and `chief_delegate (replaces: <that writer>, kind: spec-writer)`. Chief checks every repair, then completes with `override`. |
 | 14 | Docs findings exist, the docs are not settled, and the gate has one or no Spec Writer. | `docsRepair` | `chief_delegate (replaces: <repair row>, kind: spec-writer)`. On a planned gate the repair row is its first Spec Writer target, else `escalate`. On an unplanned gate it is the repair tip, else the ready fix run, else the first Spec Writer target, else the first target. An unplanned gate with a complete fix run and no repair tip gives `escalate`. |
 
@@ -447,6 +447,7 @@ A docs repair is a `kind: spec-writer` delegation that replaces a row of an unpl
 - A docs repair that replaces a gate target never completes that target. The target completes only through `chief_complete` after the gate passes.
 - A busy branch holder still blocks a docs repair. A holder counts as busy on its live BB thread, not on its managed row. A ready row whose live thread is active still blocks it. Idle gate targets and an idle fix run do not block it. Reason: a row can be ready while its thread writes, and an idle row writes nothing.
 - A blocked docs repair gives `escalate` with its in-place route (`chief_continue`), not `wait`. Reason: the blocked repair already reported, so waiting would wait for a report it sent.
+- A failed docs repair gives `escalate` with its `chief_continue` route, not `wait`. Reason: a failed repair never reports, so waiting would stall.
 - A docs repair reuses the checkout of the row that it replaces. Reason: the repair writes docs on the branch that the gate reviewed.
 - `kind: worker`, or no kind, replacing a ready fix run stays refused. Reason: the docs repair is the only second route, and it writes docs only.
 - A planned gate keeps `escalate` when it has docs findings and no side-lane Spec Writer. Reason: a planned gate has its own writer lane, and its docs route stays as before.
@@ -500,6 +501,7 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 | Every final finding of a report meets the intake limits after the branch prefix. The reviewer shortens an over-long message or fix and keeps its problem, target and severity. | Report intake refuses the whole report when one finding is over a limit. |
 | A docs repair is admitted only for the exact row of a `docsRepair` decision, with no busy holder. | A code-only pass and a busy branch both need no repair. |
 | A blocked docs repair gets `escalate` with its in-place `chief_continue` route. | The blocked repair already reported, so waiting stalls. |
+| A failed docs repair gets `escalate` with its `chief_continue` route. | A failed repair never reports, so waiting stalls. |
 | A complete fix run with no repair tip gives `escalate`, never a `docsRepair` that names it. | A complete fix run is settled evidence, not a carrier. |
 | An unplanned gate's writers stop at the first row that a newer gate names. | A closed gate never waits on a newer gate's repair. |
 
@@ -514,6 +516,8 @@ The review gate is modelled in [quint/chief.qnt](../../quint/chief.qnt). The gat
 3. It checks `invariant` in every simulated step.
 
 The simulation finds counterexamples only. It proves no rule.
+
+The decision function in [quint/reviewGate.qnt](../../quint/reviewGate.qnt) has the reason `DocsFailed`. A failed current repair gives `Escalate(DocsFailed)`, as decision row 11 states. `docsRowsTest` asserts this result.
 
 The gate invariants in `invariant` are:
 
@@ -530,7 +534,6 @@ A change to the gate rules in `src/review/reviewStart.ts`, `src/plan/planProgres
 
 Open findings. The spec and the code disagree, or the spec is silent. The owner decides each one:
 
-- F8: A failed docs repair gives `wait` in row 12. Row 12 covers a repair that is not settled and not blocked. The table has no row for a failed repair.
 - F11: Unverified. The first-fix timestamp moves when a never-reported fix run is replaced. The rule says the original verdict is the first fix run's admission.
 
 ## Related Decisions
