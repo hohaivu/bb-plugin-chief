@@ -267,10 +267,10 @@ Only the owner row renders a line in Pending. The lines are:
 `chief_consult` with `workerThreadId: W` starts a read-only advisor that diagnoses worker W. The advice is optional. Reason: Chief decides when to consult.
 
 - `chief_consult` with `workerThreadId` targets a managed worker of any kind (worker, designer or spec-writer) that this Chief controls. The row must not be busy, complete, deleted or archived. Reason: the advisor's brief assumes the worker is idle.
-- One open advisor per worker follows the attempt rule of plan advisors: busy, or idle without advice. A second consult is refused. The refusal names the open advisor and its next call. Reason: a second advisor would duplicate the diagnosis.
+- One open advisor per worker follows the attempt rule of plan advisors: busy, or idle without advice. A second consult is refused and names that advisor. For a busy advisor, the refusal says to wait for it or `chief_stop` it. For an idle advisor without advice, it says `chief_continue` asks for its `chief_report`, or `chief_stop` it. Reason: a second advisor would duplicate the diagnosis.
 - A worker advisor is not a plan-chain row. It never changes `plan_review`, and it needs no verdict. Reason: its report is advice only.
 - The advisor runs in the worker's own environment, and its thread is read-only. Reason: the advisor sees the worker's uncommitted and unpushed state.
-- The ready Next line names the replacement call for W, with the advisor's report path. Reason: Chief passes the advice to the replacement worker in context.
+- The ready Next line names the replacement call for W, with the advisor's report path. A report without a path gives the advisor's inspect command instead. Reason: Chief passes the advice to the replacement worker in context.
 - The advisor never gates `chief_delegate (replaces: W)` or `chief_complete`. Reason: the advice is optional.
 - Code: `startWorkerConsult` in `src/runtime/delegation.ts`, `advisors` in `src/plan/planReview.ts` (attempt rule), the advisor line in `src/runtime/nextAction.ts`, and `rerouteSteps` in `src/runtime/roster.ts`.
 
