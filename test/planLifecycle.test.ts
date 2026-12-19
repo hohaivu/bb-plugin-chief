@@ -95,7 +95,7 @@ describe("admitDelegation: plan facts handed to the worker brief", () => {
       kind: "worker", planPath: "w2", waveTotal: 3, waveNext: 3, waveIndependent: false, designWave: false, implementsDesign: null, contracts: "c2",
       specSources: [], specDocs: [], baseline: false,
     });
-    expect(admit({ ...planned, wave: 3, prior: "w1" }).waveNext).toBeNull();
+    expect(world({ [P]: [{ path: "w1" }, { path: "w2" }, { path: "w3" }] }, [{ id: "w2", plan: P, wave: 2 }]).admit({ ...planned, wave: 3, prior: "w2" }).waveNext).toBeNull();
   });
 
   test("an independent head (dependsOn: []) is independent only when it starts fresh; replacing a worker of another chain is refused", () => {
@@ -201,7 +201,7 @@ describe("admitDelegation: spec flow", () => {
   test("a later implementation wave is admitted while a writer is pending, in every writer state", () => {
     for (const [state, last] of [["active", null], ["blocked", "blocked"], ["ready", "ready"], ["complete", null]] as const) {
       const { admit } = world({ [P]: specPlan }, [{ id: "w", plan: P, wave: 1 }, { id: "sw", plan: P, wave: 1, kind: "spec-writer", state, last }]);
-      for (const wave of [2, 3]) expect(admit({ ...planned, wave, prior: "w" }), `${state} wave ${wave}`).toMatchObject({ kind: "worker", lane: "implementation" });
+      expect(admit({ ...planned, wave: 2, prior: "w" }), `${state} wave 2`).toMatchObject({ kind: "worker", lane: "implementation" });
     }
     // The chain's second wave continues the implementation owner, not the writer.
     const { admit } = world({ [P]: specPlan }, [{ id: "w", plan: P, wave: 1 }, { id: "sw", plan: P, wave: 1, kind: "spec-writer", state: "active", last: null }]);
@@ -422,6 +422,43 @@ describe("admitDelegation: plan chains", () => {
       const { admit } = world({ [P]: chains }, [{ id: "a", plan: P, wave: 1 }]);
       expect(admit({ ...planned, wave: 1, prior: "a" }).planPath).toBe("w1");
       expect(admit({ ...planned, wave: 2, prior: "a" }).planPath).toBe("w2");
+    });
+
+    describe("(v) replaces: names the chain owner, restarts its wave or advances to its successor after its ready report", () => {
+      const three = [{ path: "w1" }, { path: "w2" }, { path: "w3" }];
+      test.each([
+        ["blocked", { state: "blocked", last: "blocked" }],
+        ["failed", { state: "failed", last: null }],
+        ["idle and never reported", { state: "idle", last: null }],
+        ["idle after a blocked report", { state: "idle", last: "blocked" }],
+        ["complete after a blocked report", { state: "complete", last: "blocked" }],
+      ])("wave 2 over an owner that is %s is refused, and a wave 1 restart over it is admitted", (_name, over) => {
+        const { admit } = world({ [P]: chains }, [{ id: "a", plan: P, wave: 1, ...over }]);
+        expect(() => admit({ ...planned, wave: 2, prior: "a" })).toThrow(/a is .*wave 2 follows its ready report/);
+        expect(admit({ ...planned, wave: 1, prior: "a" }).planPath).toBe("w1");
+      });
+
+      test.each([
+        ["ready", { state: "ready" }],
+        ["idle after a ready report", { state: "idle", last: "ready" }],
+        ["complete after a ready report", { state: "complete", last: "ready" }],
+      ])("wave 2 over an owner that is %s is admitted", (_name, over) => {
+        const { admit } = world({ [P]: chains }, [{ id: "a", plan: P, wave: 1, ...over }]);
+        expect(admit({ ...planned, wave: 2, prior: "a" }).planPath).toBe("w2");
+      });
+
+      test("a row that is not the chain's owner cannot be replaced, for its own wave or a later one", () => {
+        const { admit } = world({ [P]: chains }, [{ id: "a", plan: P, wave: 1, state: "complete" }, { id: "b", plan: P, wave: 2 }]);
+        expect(() => admit({ ...planned, wave: 2, prior: "a" })).toThrow(/a is not the chain's owner: b is.*replaces: b/);
+        expect(() => admit({ ...planned, wave: 1, prior: "a" })).toThrow(/a is not the chain's owner/);
+      });
+
+      test("a replacement skips no wave and goes back to no earlier wave", () => {
+        const { admit } = world({ [P]: three }, [{ id: "a", plan: P, wave: 1 }]);
+        expect(() => admit({ ...planned, wave: 3, prior: "a" })).toThrow(/replaces: a restarts wave 1 or delegates its next wave \(2\)/);
+        const later = world({ [P]: three }, [{ id: "c", plan: P, wave: 3 }]);
+        expect(() => later.admit({ ...planned, wave: 2, prior: "c" })).toThrow(/next wave \(none: it is the chain tip\)/);
+      });
     });
 
     test("a head wave with no worker on its chain starts fresh, whatever other chains already run", () => {

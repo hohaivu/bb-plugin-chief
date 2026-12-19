@@ -95,7 +95,7 @@ A plan chain follows this lifecycle:
 3. Chief calls `chief_delegate` to launch a worker on the chain head.
 4. The server creates a managed worktree checkout on the task branch. The checkout starts at origin's tip of the task branch when the task branch sync succeeds (see Task branch base in checkout-freshness).
 5. The head worker executes and reports ready.
-6. Chief calls `chief_delegate` for the next wave using `replaces:` referencing the chain owner.
+6. Chief calls `chief_delegate` for the next wave using `replaces:` referencing the chain owner. The server refuses a successor wave until the owner reports ready (see Chain Admission and Delegation).
 7. The server assigns the existing worker environment, task branch, and pull request.
 8. Later waves in the chain repeat this replacement sequence.
 9. Chief starts the review gate once, with `chief_review`, after the last wave and every Spec Writer reports ready. See [review-engine.md](review-engine.md).
@@ -213,6 +213,16 @@ Shared worktree cleanup coordinates action ownership:
 
 - `admitDelegation` rejects a non-head implementation delegation when `replaces:` is absent. Reason: non-head waves must continue on the existing worktree and branch of the chain.
 - `admitDelegation` names `replaces: <chain owner>` when it rejects a non-head wave without a replacement target. Reason: callers must know the latest implementation thread to continue the chain.
+- `admitDelegation` admits a same-plan, implementation-lane `replaces:` only when the prior is the chain owner (`chainOwner`). Reason: one branch carries one writer chain, and only the owner holds its checkout.
+- `admitDelegation` admits a same-plan, implementation-lane `replaces:` only for the prior's own wave or its successor wave (`successorOf`). Reason: a wave builds on its parent's finished work, so a skipped or earlier wave breaks the chain order.
+- `admitDelegation` refuses a successor wave unless the owner is ready: state `ready`, `idle` with last report `ready`, or `complete` with last report `ready`. Reason: the successor builds on work that the owner reported ready.
+- `admitDelegation` admits a same-wave restart of the owner without a ready report. Reason: a restart repeats the wave that the owner did not finish.
+- Each exception below names the checks it skips. Exceptions (1) and (2) skip only the ready check. They still need the prior to be the chain owner, and the wave to be the prior's own wave. Reason: a revision or restart keeps the one owner of the wave.
+  - (1) A same-wave restart in any non-busy state, such as a blocked, failed or stopped worker, or unmet criteria. It also covers an implementation-lane Spec Writer that replaces a blocked owner on its own wave. A restack also restarts its wave, because `replaces:` with no wave inherits the prior's wave. Skips: the ready check only. Reason: the restart keeps the one owner of the wave.
+  - (2) A design revision: on the owner's requested changes, a fresh designer replaces the design row on its own wave (`designNext` in `src/runtime/nextAction.ts`). Skips: the ready check only. Reason: the revision needs no approval, and the successor wave still needs the latest designer's approval (`src/runtime/delegation.ts`, design approval guard).
+  - (3) A gate fix run and a chat fix (`fixAdmission`) skip `admitDelegation` entirely. Skips: the owner, wave and ready checks. Reason: a gate owns its fix runs, and a chat fix has its own review path.
+  - (4) A new plan's wave 1 replaces a blocked row of another plan (the split of a blocked worker, `src/prompts/chief/procedure.md`). Skips: the owner, wave and ready checks. Reason: a cross-plan prior has its own chain.
+  - (5) A side-lane prior follows its own rule. Skips: the owner, wave and ready checks. Reason: a side-lane writer never owns the chain.
 - `admitDelegation` rejects an implementation delegation without `replaces:` when any wave in the chain already has an implementation-lane row. Reason: started chains must not allocate duplicate workers or environments.
 - `admitDelegation` needs an explicit `kind` only when `replaces:` names a Spec Writer (`src/plan/planLifecycle.ts`). Reason: a worker replaces a worker, and only a Spec Writer repair needs the kind to pick its lane.
 - `chief_delegate` has no `kind: tester` and no `evidenceOnly` input. Schema validation refuses `kind: tester`, and `--evidence-only` does not exist. A stored row with `kind: tester` reads as a worker. Reason: workers write and run their own tests, so no tester role exists. See [the decision](../decisions/2026-11-19-workers-write-tests.md).
@@ -630,12 +640,12 @@ The plan-chain lifecycle is modelled in [quint/chief.qnt](../../quint/chief.qnt)
 
 The simulation finds counterexamples only. It proves no rule. A change to these rules in `src/plan/waveSchedule.ts`, `src/plan/planLifecycle.ts`, `src/runtime/delegation.ts` or `src/runtime/completion.ts` updates the model in the same pull request. The model holds the rules. This prose explains them.
 
-The plan-chain invariants in `invariant` are `oneBusyImplementationPerBranch`, `oneLiveImplementationPerBranch`, `oneLiveSideWriterPerWave`, `sideWriterOnlyOnAnchor`, `chainOneBranch`, `chainStartedOnce`, `specWriterAfterAllSettled`, `stackedHeadAfterBaseSettled`, `designCompletesOnlyByOwnerOrOverride` and `completionPathKnown`.
+The plan-chain invariants in `invariant` are `oneBusyImplementationPerBranch`, `oneLiveImplementationPerBranch`, `oneLiveSideWriterPerWave`, `sideWriterOnlyOnAnchor`, `chainOneBranch`, `chainStartedOnce`, `specWriterAfterAllSettled`, `stackedHeadAfterBaseSettled`, `designCompletesOnlyByOwnerOrOverride`, `completionPathKnown`, `continuationReplacesOwner`, `continuationOnOwnOrSuccessorWave` and `continuationAdvancesOnlyAfterReady`.
+
+The three `continuation` invariants check the admission rules of Chain Admission and Delegation. The model records each continuation's prior wave, owner and ready state when it delegates. `designCompletesOnlyByOwnerOrOverride` keeps its same-wave clause, which is the design revision exception (2). `continuationBeforeReadyRefusedTest` shows the refusal of a successor wave over a blocked owner. `blockedRestartTest` shows the admitted restart of that owner's wave.
 
 Open findings. The spec and the code disagree, or the spec is silent. The owner decides each one:
 
-- F3: A `replaces:` continuation does not check that its prior wave is ready. The spec names the ready alert as the step (Flows step 6).
-- F4: A continuation accepts any non-busy implementation row of the chain as prior, not only the chain owner. Restarting a design wave completes it without owner approval. The spec is silent on both.
 - F5: A second first Spec Writer may follow a completed one. The spec says a plan has one Spec Writer (Spec Writer Side Lane).
 - F6: A Spec Writer may be delegated while every implementation row is complete. The spec says the writer starts after the last wave is ready. Observed, not confirmed as a bug.
 

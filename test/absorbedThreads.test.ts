@@ -101,12 +101,14 @@ describe("auto-completing absorbed supporting threads", () => {
       return (JSON.parse(result.stdout!) as { threadId: string }).threadId;
     };
     const wave1 = await cli(["--plan-thread", planner.threadId, "--wave", "1"]);
+    await call(state, "chief_report", { state: "ready", result: `Done${NO_DEVIATIONS}` }, wave1);
     const wave2 = await cli(["--replaces", wave1, "--plan-thread", planner.threadId, "--wave", "2"]);
     await settle();
     expect(stateOf(state, wave1)).toBe("complete");
     await settle();
     expect(stateOf(state, planner.threadId)).toBe("ready");
     // Intake's Simplify pass is the final wave 3.
+    await call(state, "chief_report", { state: "ready", result: `Done${NO_DEVIATIONS}` }, wave2);
     const wave3 = await cli(["--replaces", wave2, "--plan-thread", planner.threadId, "--wave", "3"]);
     await settle();
     expect(stateOf(state, planner.threadId)).toBe("ready");
@@ -135,7 +137,9 @@ describe("auto-completing absorbed supporting threads", () => {
     };
     const forge = ["--pr-url", "https://github.com/acme/shop/pull/90", "--branch", "feature/pr-90"];
     const wave1 = await cli(["--plan-thread", planner.threadId, "--wave", "1", ...forge]);
+    await call(state, "chief_report", { state: "ready", result: `Done${NO_DEVIATIONS}` }, wave1);
     const wave2 = await cli(["--replaces", wave1, "--plan-thread", planner.threadId, "--wave", "2", ...forge]);
+    await call(state, "chief_report", { state: "ready", result: `Done${NO_DEVIATIONS}` }, wave2);
     const wave3 = await cli(["--replaces", wave2, "--plan-thread", planner.threadId, "--wave", "3", ...forge]);
     const reviewer = await reviewed(state, chief.threadId, wave3, "approve");
     await call(state, "chief_complete", { threadId: wave3 }, chief.threadId);
