@@ -143,6 +143,11 @@ export function createDelegation(ctx: Ctx) {
     };
   }
 
+  /** Why a second advisor may not start on `subject` (a plan or a worker) while `advisor` is its open attempt. */
+  const inReview = (subject: string, doing: string, advisor: ManagedRow) => new Error(BUSY_STATUSES.has(advisor.state)
+    ? `${subject} is already ${doing} by ${advisor.thread_id}: wait for ${advisor.thread_id}, or chief_stop it first.`
+    : `${subject} is ${doing} by ${advisor.thread_id}, which ended its turn without advice: chief_continue (threadId: ${advisor.thread_id}) asking for its chief_report, or chief_stop it first.`);
+
   async function startConsult(params: z.infer<typeof consultParams>, callerThreadId?: string | null) {
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
     if (params.workerThreadId) return startWorkerConsult(params, params.workerThreadId, chief.thread_id, projectId);
@@ -157,10 +162,8 @@ export function createDelegation(ctx: Ctx) {
     const worker = store.get(workerId);
     if (!worker || worker.role !== "worker" || !ctx.controlsThread(worker, chiefThreadId)) throw new Error(`No managed worker ${workerId} for this Chief.`);
     if (worker.state === "complete") throw new Error(`Worker ${workerId} is complete: it is not consultable.`);
-    const open = ctx.planReview.workerAdvisorAttempt(workerId);
-    if (open) throw new Error(BUSY_STATUSES.has(open.state)
-      ? `Worker ${workerId} is already being diagnosed by ${open.thread_id}: wait for ${open.thread_id}, or chief_stop it first.`
-      : `Worker ${workerId} has advisor ${open.thread_id}, which ended its turn without advice: chief_continue (threadId: ${open.thread_id}) asking for its chief_report, or chief_stop it first.`);
+    const { attempt } = ctx.planReview.advisors(workerId);
+    if (attempt) throw inReview(`Worker ${workerId}`, "being diagnosed", attempt);
     const live = await ctx.host.threads.get(workerId);
     if (BUSY_STATUSES.has(live.status)) ctx.busyRejection(worker, live.status, "starting a consult");
     if (live.deletedAt !== null || live.archivedAt !== null) throw new Error(`Worker ${workerId} is not consultable.`);
@@ -224,17 +227,11 @@ export function createDelegation(ctx: Ctx) {
       const title = `Consult · ${params.title.replace(/^Consult · /, "")}`;
       const prompt = advisorBrief({ commands: ctx.host.commands, title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch, ...input });
       const environment: HostSpawnEnvironment = workerEnvironmentId ? { type: "reuse", environmentId: workerEnvironmentId } : await readerEnvironment(projectId, branch);
-      const thread = await ctx.managedSpawn.launch(prepared,
-        { projectId, environment, title, prompt },
-        workerEnvironmentId
-          ? { role: "advisor", chiefThreadId, workerThreadId: targetId }
-          : { role: "advisor", chiefThreadId, planThreadId: targetId, ...(branch ? { branch } : {}) });
+      const thread = await ctx.managedSpawn.launch(prepared, { projectId, environment, title, prompt },
+        { role: "advisor", chiefThreadId, ...(workerEnvironmentId ? { workerThreadId: targetId } : { planThreadId: targetId, ...(branch ? { branch } : {}) }) });
       if (workerEnvironmentId) {
         if (hostId) await ctx.guardReadOnly(hostId, thread, environment);
-      } else {
-        // Set after the launch: a failed launch leaves the request open and no gate.
-        store.setPlanReview(targetId, "required");
-      }
+      } else store.setPlanReview(targetId, "required"); // after the launch: a failed launch leaves the request open and no gate
       return { threadId: thread.id, title, projectId };
     } finally { planAdmissions.delete(targetId); }
   }
@@ -247,9 +244,7 @@ export function createDelegation(ctx: Ctx) {
       switch (refusal?.kind) {
         case "revision": throw new Error(`${plannerId} is a revision; a revision gets no review: delegate its waves.`);
         case "decided": throw new Error(`Plan ${plannerId} already had its one review (${refusal.decider?.thread_id ?? "?"}): ${ctx.planReviewRefusal(planner!) ?? ctx.nextAction(planner!) ?? "delegate its waves."}`);
-        case "inReview": throw new Error(BUSY_STATUSES.has(refusal.advisor.state)
-          ? `Plan ${plannerId} is already in review by ${refusal.advisor.thread_id}: wait for ${refusal.advisor.thread_id}, or chief_stop it first.`
-          : `Plan ${plannerId} is in review by ${refusal.advisor.thread_id}, which ended its turn without advice: chief_continue (threadId: ${refusal.advisor.thread_id}) asking for its chief_report, or chief_stop it first.`);
+        case "inReview": throw inReview(`Plan ${plannerId}`, "in review", refusal.advisor);
         default: throw new Error(`No managed planner ${plannerId} with an open plan for this Chief.`);
       }
     }

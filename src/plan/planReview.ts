@@ -24,22 +24,13 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
   /** An archived or deleted row can no longer report or be completed: it is never an attempt. */
   const usable = (r: Row) => r.state !== "archived" && r.state !== "deleted";
 
-  /** The attempt among advisor rows, oldest first: the oldest usable busy unadvised advisor, else the newest usable unadvised idle one.
-   * A failed or chief_stop-ped advisor can never report: not an attempt. One rule for plan and worker advisors. */
-  function openAttempt(rows: Row[]) {
-    const open = rows.filter((r) => usable(r) && r.advised_at == null);
-    return open.find((r) => busy(r.state)) ?? open.filter((r) => r.state === "idle").at(-1);
-  }
-
-  /** The open advisor attempt of worker W (chief_consult workerThreadId), by the plan advisors' attempt rule. */
-  const workerAdvisorAttempt = (workerId: string) =>
-    openAttempt(all().filter((r) => r.role === "advisor" && r.worker_thread_id === workerId).sort((a, b) => a.created_at - b.created_at));
-
-  /** The plan advisors of planner P: the attempt and the decider (first advice wins; an archived decider still decides, its advice is recorded on P). */
-  function advisors(plannerId: string) {
-    const rows = all().filter((r) => r.role === "advisor" && r.plan_thread_id === plannerId)
+  /** The advisors of planner P (chief_consult planThreadId) or of worker W (workerThreadId): the attempt and the decider (first advice wins; an archived decider still decides, its advice is recorded on P).
+   * The attempt is the oldest usable busy unadvised advisor, else the newest usable unadvised idle one. A failed or chief_stop-ped advisor can never report: not an attempt. */
+  function advisors(targetId: string) {
+    const rows = all().filter((r) => r.role === "advisor" && (r.plan_thread_id === targetId || r.worker_thread_id === targetId))
       .sort((a, b) => a.created_at - b.created_at);
-    const attempt = openAttempt(rows);
+    const open = rows.filter((r) => usable(r) && r.advised_at == null);
+    const attempt = open.find((r) => busy(r.state)) ?? open.filter((r) => r.state === "idle").at(-1);
     const advised = rows.filter((r) => r.advised_at != null);
     const decider = advised.length ? advised.reduce((a, b) => (b.advised_at! < a.advised_at! ? b : a)) : undefined;
     return { attempt, decider };
@@ -153,5 +144,5 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
     }
   }
 
-  return { reviewsEpic, advisors, workerAdvisorAttempt, revisions, owner, hasResult, clearsReview, completesOriginal, status, consultRefusal, revisionRefusal, reportGuard, reportRefusal, advisorStale };
+  return { reviewsEpic, advisors, revisions, owner, hasResult, clearsReview, completesOriginal, status, consultRefusal, revisionRefusal, reportGuard, reportRefusal, advisorStale };
 }
