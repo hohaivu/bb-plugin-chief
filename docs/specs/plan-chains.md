@@ -618,6 +618,27 @@ Decision on read-only mode: [Read-only guard for planners, Researchers and helpe
 
 - Chief has no tool to skip the Simplify pass wave. A worker with nothing to change reports ready with no commit. The gate and the Spec Writer wait for it as an ordinary pending wave. Reason: the pass runs on every plan that qualifies, and the review must see its result.
 
+## Formal model
+
+The plan-chain lifecycle is modelled in [quint/chief.qnt](../../quint/chief.qnt). The model covers wave and row states, chain heads and tips, delegation admission, the `replaces:` hand-off, the side-lane Spec Writer and the completion paths. The review gate is in [review-engine.md](review-engine.md#formal-model).
+
+`npm test` (`test/quintModel.test.ts`) does three things:
+
+1. It typechecks the model and runs its tests.
+2. It simulates the model with seed 1, 70 samples and 30 steps.
+3. It checks `invariant` in every simulated step.
+
+The simulation finds counterexamples only. It proves no rule. A change to these rules in `src/plan/waveSchedule.ts`, `src/plan/planLifecycle.ts`, `src/runtime/delegation.ts` or `src/runtime/completion.ts` updates the model in the same pull request. The model holds the rules. This prose explains them.
+
+The plan-chain invariants in `invariant` are `oneBusyImplementationPerBranch`, `oneLiveImplementationPerBranch`, `oneLiveSideWriterPerWave`, `sideWriterOnlyOnAnchor`, `chainOneBranch`, `chainStartedOnce`, `specWriterAfterAllSettled`, `stackedHeadAfterBaseSettled`, `designCompletesOnlyByOwnerOrOverride` and `completionPathKnown`.
+
+Open findings. The spec and the code disagree, or the spec is silent. The owner decides each one:
+
+- F3: A `replaces:` continuation does not check that its prior wave is ready. The spec names the ready alert as the step (Flows step 6).
+- F4: A continuation accepts any non-busy implementation row of the chain as prior, not only the chain owner. Restarting a design wave completes it without owner approval. The spec is silent on both.
+- F5: A second first Spec Writer may follow a completed one. The spec says a plan has one Spec Writer (Spec Writer Side Lane).
+- F6: A Spec Writer may be delegated while every implementation row is complete. The spec says the writer starts after the last wave is ready. Observed, not confirmed as a bug.
+
 ## Related Decisions
 
 - [Spec Writer runs in parallel on a side worktree](../decisions/2026-11-10-spec-writer-parallel-side-worktree.md) (its parallel start is superseded)
@@ -632,3 +653,4 @@ Decision on read-only mode: [Read-only guard for planners, Researchers and helpe
 - [Auto Simplify pass wave on multi-wave plans](../decisions/2026-12-03-auto-simplify-wave.md)
 - [Simplify pass per multi-wave chain, cap of 3 independent heads](../decisions/2026-12-16-simplify-pass-per-chain.md)
 - [Read-only guard for planners, Researchers and helpers](../decisions/2026-12-16-read-only-guard-for-planners.md)
+- [Quint model checks run in npm test](../decisions/2026-12-19-quint-model-in-npm-test.md)
