@@ -79,6 +79,11 @@ module reviewGate {
     else Escalate(NoWriter)
   }
 
+}
+
+// The decision table, one test per row. Run with: quint test quint/reviewGate.qnt --main=reviewGateTests
+module reviewGateTests {
+  import reviewGate.*
   // ---- decision table tests (each row of the code's order; planProgress.ts:86-147) ---------------------------------------
   var tick: int
   action init: bool = tick' = 0
