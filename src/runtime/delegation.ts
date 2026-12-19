@@ -162,18 +162,22 @@ export function createDelegation(ctx: Ctx) {
     const worker = store.get(workerId);
     if (!worker || worker.role !== "worker" || !ctx.controlsThread(worker, chiefThreadId)) throw new Error(`No managed worker ${workerId} for this Chief.`);
     if (worker.state === "complete") throw new Error(`Worker ${workerId} is complete: it is not consultable.`);
-    const { attempt } = ctx.planReview.advisors(workerId);
-    if (attempt) throw inReview(`Worker ${workerId}`, "being diagnosed", attempt);
-    const live = await ctx.host.threads.get(workerId);
-    if (BUSY_STATUSES.has(live.status)) ctx.busyRejection(worker, live.status, "starting a consult");
-    if (live.deletedAt !== null || live.archivedAt !== null) throw new Error(`Worker ${workerId} is not consultable.`);
-    if (!live.environmentId) throw new Error(`Worker ${workerId} has no reusable environment.`);
-    return launchAdvisor(params, workerId, `Worker ${workerId} is already entering a consult: retry once its ready alert arrives.`, null, chiefThreadId, projectId, async () => ({
-      worker: {
-        threadId: workerId, title: worker.title, branch: worker.branch, kind: worker.kind, reportPath: worker.report_path,
-        reviews: ctx.taskReviews(worker),
-      },
-    }), live.environmentId);
+    return launchAdvisor(params, workerId, `Worker ${workerId} is already entering a consult: retry once its ready alert arrives.`, null, chiefThreadId, projectId, async () => {
+      // Under the admission lock: a consult that waited on an earlier one sees that advisor here, so one worker never has two open advisors.
+      const { attempt } = ctx.planReview.advisors(workerId);
+      if (attempt) throw inReview(`Worker ${workerId}`, "being diagnosed", attempt);
+      const live = await ctx.host.threads.get(workerId);
+      if (BUSY_STATUSES.has(live.status)) ctx.busyRejection(worker, live.status, "starting a consult");
+      if (live.deletedAt !== null || live.archivedAt !== null) throw new Error(`Worker ${workerId} is not consultable.`);
+      if (!live.environmentId) throw new Error(`Worker ${workerId} has no reusable environment.`);
+      return {
+        worker: {
+          threadId: workerId, title: worker.title, branch: worker.branch, kind: worker.kind, reportPath: worker.report_path,
+          reviews: ctx.taskReviews(worker),
+        },
+        environmentId: live.environmentId,
+      };
+    });
   }
 
   /** A write-once snapshot `<name>` of an epic planner's live epic.md, in its Chief artifact dir: an existing one is reused, never rewritten.
@@ -213,23 +217,24 @@ export function createDelegation(ctx: Ctx) {
   }
 
   /** The one advisor launch of chief_consult: admission lock, advisor spawn and, for a plan or an epic target, the review-state commit.
-   * `target` builds the brief's plan, epic or worker input inside the lock. With `workerEnvironmentId` the target is a worker: the advisor
-   * reuses that environment, is marked read-only by thread, and no plan review is set. */
+   * `target` builds the one typed target inside the lock: the brief's plan or epic input, or a worker (with the environment it reuses).
+   * A worker target reuses that environment, is marked read-only by thread, and sets no plan review. */
   async function launchAdvisor(params: z.infer<typeof consultParams>, targetId: string, busy: string, targetBranch: string | null,
-    chiefThreadId: string, projectId: string, target: () => Promise<Pick<Parameters<typeof advisorBrief>[0], "plan" | "epic" | "worker">>, workerEnvironmentId?: string) {
+    chiefThreadId: string, projectId: string, target: () => Promise<Pick<Parameters<typeof advisorBrief>[0], "plan" | "epic"> | { worker: NonNullable<Parameters<typeof advisorBrief>[0]["worker"]>; environmentId: string }>) {
     if (planAdmissions.has(targetId)) throw new Error(busy);
     planAdmissions.add(targetId);
     try {
       const input = await target();
+      const reused = "worker" in input ? input.environmentId : undefined;
       const branch = params.branch ?? targetBranch ?? undefined;
-      const hostId = workerEnvironmentId ? await ctx.environmentHostId(workerEnvironmentId) : await ctx.projectHostId(projectId);
+      const hostId = reused ? await ctx.environmentHostId(reused) : await ctx.projectHostId(projectId);
       const prepared = await ctx.managedSpawn.prepare(projectId, { role: "advisor", hostId });
       const title = `Consult · ${params.title.replace(/^Consult · /, "")}`;
-      const prompt = advisorBrief({ commands: ctx.host.commands, title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch, ...input });
-      const environment: HostSpawnEnvironment = workerEnvironmentId ? { type: "reuse", environmentId: workerEnvironmentId } : await readerEnvironment(projectId, branch);
+      const prompt = advisorBrief({ commands: ctx.host.commands, title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch, ...("worker" in input ? { worker: input.worker } : input) });
+      const environment: HostSpawnEnvironment = reused ? { type: "reuse", environmentId: reused } : await readerEnvironment(projectId, branch);
       const thread = await ctx.managedSpawn.launch(prepared, { projectId, environment, title, prompt },
-        { role: "advisor", chiefThreadId, ...(workerEnvironmentId ? { workerThreadId: targetId } : { planThreadId: targetId, ...(branch ? { branch } : {}) }) });
-      if (workerEnvironmentId) {
+        { role: "advisor", chiefThreadId, ...(reused ? { workerThreadId: targetId } : { planThreadId: targetId, ...(branch ? { branch } : {}) }) });
+      if (reused) {
         if (hostId) await ctx.guardReadOnly(hostId, thread, environment);
       } else store.setPlanReview(targetId, "required"); // after the launch: a failed launch leaves the request open and no gate
       return { threadId: thread.id, title, projectId };

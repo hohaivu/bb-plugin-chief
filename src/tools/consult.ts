@@ -17,7 +17,7 @@ export function registerConsultTool(ctx: Ctx) {
       ctx.touchCallerChief(caller);
       const result = await ctx.startConsult(params, context.threadId);
       const next = params.workerThreadId
-        ? `Wait for its advice, then hand the work to a fresh worker with chief_delegate (replaces: ${params.workerThreadId}) and the advice in its context.`
+        ? `Its advice is optional and nothing waits on it: you may hand the work to a fresh worker now with ${ctx.replacesCall(store.get(params.workerThreadId)!)}, or wait for the advice and pass it in the context.`
         : isEpicPlan(store.get(params.planThreadId!)) ? "When it reports, relay its report to the planner with chief_continue." : "Wait for its advice before delegating the plan.";
       return `Started advisor “${result.title}” in thread ${result.threadId}. ${next}`;
     },
