@@ -1,18 +1,18 @@
 // Quint port of Chief's review-gate decision, built from the code at a33a626 (not from the specs).
-// `gateDecision` (src/plan/planProgress.ts:70-148) is pure, so this module has no state; quint/chief.qnt builds its input from its own rows.
+// `gateDecision` (src/plan/planProgress.ts:70-150) is pure, so this module has no state; quint/chief.qnt builds its input from its own rows.
 // The branch order below is the code's order, first match wins. Where docs/specs/review-engine.md:384-406 orders it differently,
-// the port follows the code (findings F7 and F8 in the wave 2 report).
+// the port follows the code (finding F7 in the wave 2 report).
 // Abstractions: thread ids and branches are ints (0 = none); a reviewer's findings are the set of branches that carry a blocking code
 // finding (0 = a finding with no `[branch] ` tag) plus a docs flag; archived and deleted rows are not modelled; only the planned-gate
-// docs repair branch (planProgress.ts:143) is ported, so `Escalate(NoWriter)` is its only no-repair-row exit.
+// docs repair branch (planProgress.ts:145) is ported, so `Escalate(NoWriter)` is its only no-repair-row exit.
 module reviewGate {
-  type Why = | Moved | FixBlocked | FixFailed | Uncarried | DocsBlocked | MultiDocs | NoWriter
+  type Why = | Moved | FixBlocked | FixFailed | Uncarried | DocsBlocked | DocsFailed | MultiDocs | NoWriter
   // planProgress.ts:57-66
   type Decision = | Start | Block | Restart | Wait | Escalate(Why) | Fix(Set[int]) | DocsRepair | Pass
   type AState = | AFailed | ABlocked | AComplete | AOther
   // A gate actor as the decision reads it: a reviewer (docs, code) or a fix run (st, ready, never).
   type Actor = { present: bool, id: int, st: AState, ready: bool, never: bool, docs: bool, code: Set[int] }
-  type Writer = { id: int, replaces: int, settled: bool, terminal: bool, blocked: bool }
+  type Writer = { id: int, replaces: int, settled: bool, terminal: bool, blocked: bool, failed: bool }
   type Input = {
     gate: bool, refused: bool,                         // a gate exists; the readiness refusal for an unopened gate
     moved: bool,                                       // a target's report_seq differs from its pin
@@ -57,7 +57,7 @@ module reviewGate {
   pure def docsSettled(i: Input): bool =
     not(effective(i).docs) or (not(multiDocs(i)) and repairIds(i).size() > 0 and repairIds(i).forall(w => i.writers.get(w).settled))
 
-  // planProgress.ts:86-147, in the code's order.
+  // planProgress.ts:86-149, in the code's order.
   pure def gateDecision(i: Input): Decision = {
     val rev = effective(i)
     val rid = repairId(i)
@@ -73,9 +73,10 @@ module reviewGate {
     else if (live.exists(f => not(done(f)))) Wait                                            // :130-131
     else if (docsSettled(i)) Pass                                                            // :132
     else if (rid != 0 and i.writers.get(rid).blocked) Escalate(DocsBlocked)                  // :134
-    else if (rid != 0 and not(i.writers.get(rid).settled) and not(i.writers.get(rid).terminal)) Wait   // :135
-    else if (multiDocs(i)) Escalate(MultiDocs)                                               // :136
-    else if (i.gateWriters > 0) DocsRepair                                                   // :143
+    else if (rid != 0 and i.writers.get(rid).failed) Escalate(DocsFailed)                    // :135-136 (a failed repair never reports; it is not settled)
+    else if (rid != 0 and not(i.writers.get(rid).settled) and not(i.writers.get(rid).terminal)) Wait   // :137
+    else if (multiDocs(i)) Escalate(MultiDocs)                                               // :138
+    else if (i.gateWriters > 0) DocsRepair                                                   // :145
     else Escalate(NoWriter)
   }
 
@@ -84,7 +85,7 @@ module reviewGate {
 // The decision table, one test per row. Run with: quint test quint/reviewGate.qnt --main=reviewGateTests
 module reviewGateTests {
   import reviewGate.*
-  // ---- decision table tests (each row of the code's order; planProgress.ts:86-147) ---------------------------------------
+  // ---- decision table tests (each row of the code's order; planProgress.ts:86-149) ---------------------------------------
   var tick: int
   action init: bool = tick' = 0
   action step: bool = tick' = tick
@@ -95,7 +96,7 @@ module reviewGateTests {
     gate: true, refused: false, moved: false, named: readyRev, settled: readyRev, original: noActor, fixers: Map(),
     verdictAt: 0, hasVerdict: false, writers: Map(), gateWriters: 1, chains: Set(1, 2), firstChain: 1, targetBranches: Set(1, 2), independent: true,
   }
-  pure val wr: Writer = { id: 9, replaces: 4, settled: false, terminal: false, blocked: false }
+  pure val wr: Writer = { id: 9, replaces: 4, settled: false, terminal: false, blocked: false, failed: false }
   pure val withVerdict: Input = { ...gated, hasVerdict: true, verdictAt: 5, named: reviewerOf(1, true, Set(), true), settled: reviewerOf(1, true, Set(), true) }
   pure val fixOn1: Input = { ...gated, named: reviewerOf(1, true, Set(1), false), settled: reviewerOf(1, true, Set(1), false), original: reviewerOf(1, true, Set(1), false) }
 
@@ -148,12 +149,13 @@ module reviewGateTests {
     assert(gateDecision(untagged) == Escalate(Uncarried) and gateDecision({ ...untagged, independent: false }) == Fix(Set(1))),
     step,
   })
-  // The docs rows (planProgress.ts:132-143): repair after the verdict, wait, blocked, and the stall on a failed repair (finding F8).
+  // The docs rows (planProgress.ts:132-145): repair after the verdict, wait, blocked, and a failed repair escalates like a blocked one (planProgress.ts:135-136).
   run docsRowsTest = init.then(all {
     assert(gateDecision(withVerdict) == DocsRepair and gateDecision({ ...withVerdict, gateWriters: 0 }) == Escalate(NoWriter)),
     assert(gateDecision({ ...withVerdict, gateWriters: 2 }) == Escalate(MultiDocs)),
     assert(gateDecision({ ...withVerdict, writers: Map(9 -> wr) }) == Wait),
     assert(gateDecision({ ...withVerdict, writers: Map(9 -> { ...wr, blocked: true }) }) == Escalate(DocsBlocked)),
+    assert(gateDecision({ ...withVerdict, writers: Map(9 -> { ...wr, failed: true }) }) == Escalate(DocsFailed)),
     assert(gateDecision({ ...withVerdict, writers: Map(9 -> { ...wr, settled: true }) }) == Pass),
     assert(gateDecision({ ...withVerdict, writers: Map(9 -> { ...wr, settled: true }), gateWriters: 2 }) == Escalate(MultiDocs)),
     // a writer from before the verdict is no repair; a replaced one gives way to its replacement

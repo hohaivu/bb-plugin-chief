@@ -22,7 +22,8 @@ module chief {
   type Path = | GatePass | SkipReview | Override | OwnerApproval | Superseded | GateSideEffect
   // seq = the row's report_seq, bumped by every report. Reviewers and fix runs: wave 0 / the target's wave, branch 0 / the target's branch.
   type Row = { wave: int, lane: Lane, kind: Kind, branch: int, state: State, lastReport: Report, replaces: int, approved: bool, seq: int }
-  type Snapshot = { pending: Set[int], baseSettled: bool }
+  // A continuation also records what its guards saw: the prior's wave, whether it was the chain owner, whether it had reported ready.
+  type Snapshot = { pending: Set[int], baseSettled: bool, priorWave: int, priorOwner: bool, priorReady: bool }
   // A reviewer's verdict: the branches with a blocking code finding (0 = untagged), a docs finding, the next thread id when it was
   // recorded (a thread with an id >= after was created after the verdict) and its order. request_changes <=> any blocking finding.
   type Verdict = { code: Set[int], docs: bool, after: int, n: int }
@@ -44,6 +45,8 @@ module chief {
   pure def isSettled(r: Row): bool = isReady(r) or r.state == Complete
   // planProgress.ts:30
   pure def neverReported(r: Row): bool = r.lastReport == NoReport and (r.state == Idle or r.state == Blocked or r.state == Failed)
+  // planLifecycle.ts (v-c): a prior whose last report was ready and that is ready, idle after that report, or complete.
+  pure def reportedReady(r: Row): bool = r.lastReport == ReportReady and (isReady(r) or r.state == Complete)
 
   // ---- wave graph (waveSchedule.ts:18-60,116-125) -------------------------
   pure def minOf(s: Set[int]): int = if (s.size() == 0) 0 else s.fold(1000, (a, b) => if (b < a) b else a)
@@ -184,7 +187,7 @@ module chief {
       fixers: g.fixers.keys().mapBy(b => actorOf(rows, revs, g.fixers.get(b))),
       verdictAt: if (newest == 0) 0 else revs.get(newest).after, hasVerdict: newest != 0,
       writers: rows.keys().filter(t => rows.get(t).lane == Side and rows.get(t).kind == SpecWriter).mapBy(t =>
-        { id: t, replaces: rows.get(t).replaces, settled: isSettled(rows.get(t)), terminal: isTerminal(rows.get(t).state), blocked: rows.get(t).state == Blocked }),
+        { id: t, replaces: rows.get(t).replaces, settled: isSettled(rows.get(t)), terminal: isTerminal(rows.get(t).state), blocked: rows.get(t).state == Blocked, failed: rows.get(t).state == Failed }),
       gateWriters: g.pins.keys().filter(t => rows.get(t).kind == SpecWriter).size(),
       chains: toSet(chainList).map(u => rows.get(u).branch), firstChain: if (length(chainList) == 0) 0 else rows.get(chainList.nth(0)).branch,
       targetBranches: g.pins.keys().map(u => rows.get(u).branch), independent: independent(waves),
@@ -254,6 +257,8 @@ module chief {
   action spawn(w: int, lane: Lane, kind: Kind, prior: int, snap: Snapshot): bool = all {
     spawnOn(w, lane, kind, headOf(plan, w), prior, true, snap), keepGate,
   }
+  // The snapshot of a row that continues no prior.
+  pure def snapOf(pending: Set[int], baseOk: bool): Snapshot = { pending: pending, baseSettled: baseOk, priorWave: 0, priorOwner: true, priorReady: true }
   pure def designRow(waves: List[Wave], r: Row): bool = r.wave != 0 and waves.nth(r.wave - 1).design
   pure def kindOf(waves: List[Wave], w: int): Kind = if (waves.nth(w - 1).design) Designer else Worker
 
@@ -266,13 +271,13 @@ module chief {
     chainOwner(rows, plan, w) == 0,
     baseSettled(rows, plan, w),
     not(holderExists(rows, 0, headOf(plan, w), Implementation, w)),
-    spawn(w, Implementation, kindOf(plan, w), 0, { pending: pendingWaves(rows, plan), baseSettled: baseSettled(rows, plan, w) }),
+    spawn(w, Implementation, kindOf(plan, w), 0, snapOf(pendingWaves(rows, plan), baseSettled(rows, plan, w))),
   }
 
   // replaces: <prior> on wave w. planLifecycle.ts:119-125 (a side-lane prior is not replaced by a worker), :154-156 (same chain),
-  // delegation.ts:336 (the prior is not busy), :387-395 (a wave that builds on a design wave needs its approval), :396-413 (branch holder).
-  // There is NO guard that the prior is the chain owner, that wave w follows the prior's wave, or that the prior reported ready
-  // (findings F3, F4); the holder check is the only thing that ties the prior to the owner.
+  // delegation.ts:336 (the prior is not busy), :387-395 (a wave that builds on a design wave needs its approval), :396-413 (branch holder),
+  // planLifecycle.ts (v): (v-a) the prior is the chain owner, (v-b) w is the prior's own wave (a restart) or its successor, (v-c) the successor
+  // wave needs the prior's ready report. Exceptions outside this action: fix runs (delegateFix), a side-lane prior, the cross-plan split (not modelled).
   action delegateContinuation(w: int, prior: int): bool = {
     val pd = parentOf(plan, w)
     val designer = if (rows.get(prior).wave == pd) prior else latestWorker(rows, pd)
@@ -286,9 +291,13 @@ module chief {
       // delegation.ts:350-355 and fixAdmission: a gate target or fix run is changed through the gate's fix run, not a continuation
       // (a chat fix on a completed one is not modelled)
       not(isGateMember(gate, prior)),
+      prior == chainOwner(rows, plan, w),
+      w == rows.get(prior).wave or w == successorOf(plan, rows.get(prior).wave),
+      w == rows.get(prior).wave or reportedReady(rows.get(prior)),
       pd == 0 or not(plan.nth(pd - 1).design) or (designer != 0 and rows.get(designer).approved),
       not(holderExists(rows, prior, headOf(plan, w), Implementation, w)),
-      spawn(w, Implementation, kindOf(plan, w), prior, { pending: pendingWaves(rows, plan), baseSettled: true }),
+      spawn(w, Implementation, kindOf(plan, w), prior, { pending: pendingWaves(rows, plan), baseSettled: true,
+        priorWave: rows.get(prior).wave, priorOwner: prior == chainOwner(rows, plan, w), priorReady: reportedReady(rows.get(prior)) }),
     }
   }
 
@@ -303,7 +312,7 @@ module chief {
     chainOwner(rows, plan, w) != 0,
     not(holderExists(rows, 0, headOf(plan, w), Side, w)),
     not(busyFixer(rows, gate)),
-    spawn(w, Side, SpecWriter, 0, { pending: pendingWaves(rows, plan), baseSettled: true }),
+    spawn(w, Side, SpecWriter, 0, snapOf(pendingWaves(rows, plan), true)),
   }
 
   // ---- thread life cycle (the live/idle cycle is abstract) ----------------------
@@ -362,7 +371,7 @@ module chief {
   action completeOwnerApproval(t: int): bool = all { designRow(plan, rows.get(t)), rows.get(t).approved, completeAs(t, OwnerApproval) }
 
   // ---- the review gate: start, reviewer, fix runs, docs repair, pass ------------------------
-  pure val gateSnap: Snapshot = { pending: Set(), baseSettled: true }
+  pure val gateSnap: Snapshot = snapOf(Set(), true)
   // reviewStart.ts:225-302. The gate opens on a plan worker that reviewRefusal admits, pins every target at its report_seq, launches
   // the reviewer.
   action openGate(t: int): bool = {
@@ -427,7 +436,7 @@ module chief {
       gate.open, decisionOf(plan, rows, revs, gate) == DocsRepair, prior != 0,
       not(isBusy(rows.get(prior).state)), not(busyFixer(rows, gate)),
       not(holderExists(rows, prior, rows.get(prior).branch, Side, rows.get(prior).wave)),
-      spawnOn(rows.get(prior).wave, Side, SpecWriter, rows.get(prior).branch, prior, true, { pending: pendingWaves(rows, plan), baseSettled: true }),
+      spawnOn(rows.get(prior).wave, Side, SpecWriter, rows.get(prior).branch, prior, true, snapOf(pendingWaves(rows, plan), true)),
       keepGate,
     }
   }
@@ -523,8 +532,16 @@ module chief {
   val designCompletesOnlyByOwnerOrOverride: bool =
     rows.keys().forall(t => not(designRow(plan, rows.get(t)) and rows.get(t).state == Complete)
       or rows.get(t).approved or completedBy.get(t) == Override
-      // a restart of the design wave itself replaces the design row without approval (F4: the guard at delegation.ts:387-395 covers children only)
+      // named exception, design revision (nextAction.ts:106: on the owner's requested changes a fresh designer replaces the design row on its
+      // own wave; the successor wave still needs the latest designer's approval, delegation.ts:387-395)
       or rows.keys().exists(u => rows.get(u).replaces == t and rows.get(u).wave == rows.get(t).wave))
+  // planLifecycle.ts (v-a), (v-b), (v-c), read from the snapshot taken when the continuation was delegated.
+  val continuations: Set[int] = implRows.filter(t => rows.get(t).replaces != 0)
+  val continuationReplacesOwner: bool = continuations.forall(t => delegatedWhen.get(t).priorOwner)
+  val continuationOnOwnOrSuccessorWave: bool =
+    continuations.forall(t => rows.get(t).wave == delegatedWhen.get(t).priorWave or rows.get(t).wave == successorOf(plan, delegatedWhen.get(t).priorWave))
+  val continuationAdvancesOnlyAfterReady: bool =
+    continuations.forall(t => rows.get(t).wave == delegatedWhen.get(t).priorWave or delegatedWhen.get(t).priorReady)
   val completionPathKnown: bool =
     rows.keys().filter(t => rows.get(t).state == Complete) == completedBy.keys()
   // ---- wave 2: the gate ----
@@ -564,6 +581,7 @@ module chief {
     oneBusyImplementationPerBranch, oneLiveImplementationPerBranch, oneLiveSideWriterPerWave, sideWriterOnlyOnAnchor,
     chainOneBranch, chainStartedOnce, specWriterAfterAllSettled, stackedHeadAfterBaseSettled,
     designCompletesOnlyByOwnerOrOverride, completionPathKnown,
+    continuationReplacesOwner, continuationOnOwnOrSuccessorWave, continuationAdvancesOnlyAfterReady,
     oneCountedFixRunPerBranch, passImpliesRequiredFixRunsDone, rereviewAddsNoObligation, reviewOnlyAfterAllReady,
     gatePassOnlyOnPass, chainTargetNotSupersededByFix,
   }
@@ -606,15 +624,23 @@ module chief {
       stutter,
     })
 
-  // F3: the replaced owner is blocked, and the code still admits the continuation.
-  run continuationBeforeReadyTest = initWith(fixChain)
-    .then(delegateHead(1)).then(activate(1)).then(report(1, ReportBlocked))
-    .then(delegateContinuation(2, 1))
+  // F3 (closed): the owner is blocked, so the successor wave is refused; its own wave restarts (planLifecycle.ts (v-c)).
+  run blockedOwner = initWith(fixChain).then(delegateHead(1)).then(activate(1)).then(report(1, ReportBlocked))
+  run continuationBeforeReadyRefusedTest = blockedOwner.then(delegateContinuation(2, 1)).fail()
+  run blockedRestartTest = blockedOwner
+    .then(delegateContinuation(1, 1))
     .then(all {
-      assert(rows.get(1).state == Complete and rows.get(1).lastReport == ReportBlocked and rows.get(2).state == Starting),
+      assert(rows.get(1).state == Complete and rows.get(1).lastReport == ReportBlocked and rows.get(2).state == Starting and rows.get(2).wave == 1),
       assert(invariant),
       stutter,
     })
+  // F3, F4 (closed): only the chain owner is replaced, and only on its own wave or its successor.
+  run happyTwoWaves = initWith(fixChain)
+    .then(delegateHead(1)).then(activate(1)).then(report(1, ReportReady))
+  run nonOwnerRefusedTest = happyTwoWaves
+    .then(delegateContinuation(2, 1)).then(activate(2)).then(report(2, ReportReady))
+    .then(delegateContinuation(3, 1)).fail()
+  run skipWaveRefusedTest = happyTwoWaves.then(delegateContinuation(3, 1)).fail()
 
   // A stacked head waits until its base wave's latest row is settled (planLifecycle.ts:179-182). Refusals are separate runs
   // because `.fail()` leaves no next state.
@@ -638,8 +664,8 @@ module chief {
   run stoppedRefusedSpecWriterTest = stoppedStart.then(delegateSpecWriter(3)).fail()
   run stoppedRowHoldsBranchTest = stoppedStart
     .then(all { assert(rows.get(2).state == Blocked and rows.get(2).lastReport == NoReport and not(isSettled(rows.get(2)))), stutter })
-    .then(delegateContinuation(3, 2))
-    .then(all { assert(rows.get(2).state == Complete and rows.get(3).state == Starting), assert(invariant), stutter })
+    .then(delegateContinuation(2, 2))
+    .then(all { assert(rows.get(2).state == Complete and rows.get(3).state == Starting and rows.get(3).wave == 2), assert(invariant), stutter })
 
   // The design wave completes by the owner's approval, and its successor needs that approval.
   run designReady = initWith(fixDesign).then(delegateHead(1)).then(activate(1)).then(report(1, ReportReady))
