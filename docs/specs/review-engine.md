@@ -384,15 +384,19 @@ The chain gate links a worker to the review gate that covers its task. A chat fi
 | Order | Condition | Decision | Next action |
 | --- | --- | --- | --- |
 | 1 | No gate exists. | `start` | `chief_review (workerThreadId: W)`, when the readiness rules pass. Otherwise the existing block. |
-| 2 | The reviewer is missing, failed, blocked, archived or deleted. | `restart` | `chief_review (workerThreadId: W)` again starts the reviewer. |
-| 3 | The reviewer or a fix run is busy. | `wait` | Names the busy side. |
-| 4 | The reviewer reported, and a blocking code finding routes to a fix chain with no live fix run. Or a fix run never reported and is idle, blocked or failed. | `fix` | `chief_delegate (replaces: <chain target>, kind: worker)` for each listed branch, all in one turn. When a fix run never reported, `replaces: <fix run>`. |
-| 5 | Docs findings exist, and the current docs repair is blocked. | `escalate` | Names the repair and its blocker. `chief_continue (threadId: <repair>)` answers the blocker in place, or escalate. The repair already reported, so waiting would stall. |
-| 6 | Docs findings exist, and the current docs repair is still working. | `wait` | Names the repair. |
-| 7 | Docs findings exist, and the gate has two or more Spec Writers. | `escalate` | Names each writer and `chief_delegate (replaces: <that writer>, kind: spec-writer)`. Chief checks every repair, then completes with `override`. |
-| 8 | Docs findings exist, and no Spec Writer repair was created after the verdict and is ready. | `docsRepair` | `chief_delegate (replaces: <repair row>, kind: spec-writer)`. On a planned gate the repair row is its first Spec Writer target, else `escalate`. On an unplanned gate it is the repair tip, else the ready fix run, else the first Spec Writer target, else the first target. An unplanned gate with a complete fix run and no repair tip gives `escalate`. |
-| 9 | A fix run on any fix chain is blocked or failed. | `escalate` | Names the blocker. A blocked run may get `chief_continue` first. |
-| 10 | Otherwise. | `pass` | Completion is allowed. |
+| 2 | A target's report number differs from its pinned number. | `escalate` | Names the target. The verdict no longer covers it. |
+| 3 | The reviewer is missing, failed, blocked, archived or deleted. | `restart` | `chief_review (workerThreadId: W)` again starts the reviewer. |
+| 4 | The reviewer is not ready and not complete. | `wait` | Names the reviewer. |
+| 5 | A live fix run is blocked. | `escalate` | Names the blocker. A blocked run may get `chief_continue` first. |
+| 6 | A live fix run failed. | `escalate` | Names the failed run. `chief_continue` it, or escalate. |
+| 7 | On an independent plan, a blocking code finding is tagged with a target branch that has no fix chain. | `escalate` | Names the finding. The gate has no code fix run for its branch. |
+| 8 | The reviewer reported, and a blocking code finding routes to a fix chain with no live fix run. | `fix` | `chief_delegate (replaces: <chain target>, kind: worker)` for each listed branch, all in one turn. When a fix run never reported, `replaces: <fix run>`. |
+| 9 | A live fix run is not ready and not complete. | `wait` | Names the busy run. |
+| 10 | No docs finding exists, or the docs are settled (see Rules). | `pass` | Completion is allowed. |
+| 11 | Docs findings exist, and the current docs repair is blocked. | `escalate` | Names the repair and its blocker. `chief_continue (threadId: <repair>)` answers the blocker in place, or escalate. The repair already reported, so waiting would stall. |
+| 12 | Docs findings exist, and the current docs repair is still working. | `wait` | Names the repair. |
+| 13 | Docs findings exist, and the gate has two or more Spec Writers. | `escalate` | Names each writer and `chief_delegate (replaces: <that writer>, kind: spec-writer)`. Chief checks every repair, then completes with `override`. |
+| 14 | Docs findings exist, the docs are not settled, and the gate has one or no Spec Writer. | `docsRepair` | `chief_delegate (replaces: <repair row>, kind: spec-writer)`. On a planned gate the repair row is its first Spec Writer target, else `escalate`. On an unplanned gate it is the repair tip, else the ready fix run, else the first Spec Writer target, else the first target. An unplanned gate with a complete fix run and no repair tip gives `escalate`. |
 
 Rules:
 
@@ -402,9 +406,10 @@ Rules:
 - A `docsRepair` is refused while the fix run is busy. Reason: one writable owner holds the gate at a time.
 - An unplanned gate with docs findings and no Spec Writer gives `docsRepair`, not `escalate`. Reason: docs findings need a repair route, and an unplanned gate has no side-lane writer.
 - A `pass` needs docs settled. Docs are settled when no docs finding exists. With one Spec Writer, docs are also settled when a repair was created after the verdict and every current repair is settled. With two or more Spec Writers, a repair never settles the docs: Chief completes the gate with `override`. A current repair is one that no later repair replaces. An approve, or a `request_changes` whose only blocking findings are docs, can pass when those docs are settled. Reason: the decision reads the reviewer verdict and the docs state together. The plugin cannot assign findings to writers when two or more exist.
-- With fix chains, rows 3, 4 and 9 apply to each chain in this order. A blocked or failed fix run gives `escalate`. A chain with routed findings and no live fix run gives `fix`, and lists each such branch. An unfinished fix run gives `wait`. Reason: a finding of one branch must not wait on another branch's fix run.
+- Fix-chain rows apply to each chain in this order. A blocked or failed fix run gives `escalate`. A chain with routed findings and no live fix run gives `fix`, and lists each such branch. An unfinished fix run gives `wait`. Reason: a finding of one branch must not wait on another branch's fix run.
 - When every fix run of the gate is ready or complete, with docs settled, the gate gives `pass`. No test field decides. Reason: each fix run ran the tests on its fixed code, so the old findings no longer decide.
 - A fix run that fails gives `escalate`. A fix run that never reported gives `fix` again. Reason: a failed run keeps its evidence, and a fresh row would lose it.
+- The fix-run rows ignore a fix run that never reported. Reason: a fix run that stopped before it reported is absent, so its replacement takes the slot.
 
 ### Fix Run
 
@@ -498,6 +503,36 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 | A complete fix run with no repair tip gives `escalate`, never a `docsRepair` that names it. | A complete fix run is settled evidence, not a carrier. |
 | An unplanned gate's writers stop at the first row that a newer gate names. | A closed gate never waits on a newer gate's repair. |
 
+## Formal model
+
+The review gate is modelled in [quint/chief.qnt](../../quint/chief.qnt). The gate decision is also a pure function in [quint/reviewGate.qnt](../../quint/reviewGate.qnt), and its tests check the table above.
+
+`npm test` (`test/quintModel.test.ts`) does three things:
+
+1. It typechecks both files and runs their tests.
+2. It simulates `quint/chief.qnt` with seed 1, 70 samples and 30 steps.
+3. It checks `invariant` in every simulated step.
+
+The simulation finds counterexamples only. It proves no rule.
+
+The gate invariants in `invariant` are:
+
+- `oneCountedFixRunPerBranch`: each branch has at most one counted fix run. Only a branch that the original verdict owes needs one.
+- `passImpliesRequiredFixRunsDone`: a gate pass needs each required fix run ready or complete.
+- `rereviewAddsNoObligation`: an advisory re-review adds no required fix branch.
+- `reviewOnlyAfterAllReady`: the gate opens only after every wave and Spec Writer settles.
+- `gatePassOnlyOnPass`: a gate pass completion needs the decision `pass`.
+- `chainTargetNotSupersededByFix`: a fix run does not complete its chain target.
+
+`npm test` does not check `allFixedImpliesPass`, which is not in `invariant`. It does not check the temporal property `delegatedSettles`, which only `quint verify` checks, locally.
+
+A change to the gate rules in `src/review/reviewStart.ts`, `src/plan/planProgress.ts`, `src/runtime/delegation.ts` or `src/runtime/completion.ts` updates the model in the same pull request.
+
+Open findings. The spec and the code disagree, or the spec is silent. The owner decides each one:
+
+- F8: A failed docs repair gives `wait` in row 12. Row 12 covers a repair that is not settled and not blocked. The table has no row for a failed repair.
+- F11: Unverified. The first-fix timestamp moves when a never-reported fix run is replaced. The rule says the original verdict is the first fix run's admission.
+
 ## Related Decisions
 
 - [Refund pool picks with credit](../decisions/2026-12-08-pool-refund-with-credit.md)
@@ -506,3 +541,4 @@ A change that the owner asks for after completion gets a chat fix. It gets no re
 - [One fix run per gate](../decisions/2026-11-18-single-review-gate.md) (amended by [one fix run per chain](../decisions/2026-12-16-one-fix-run-per-chain.md))
 - [One fix run per independent chain branch](../decisions/2026-12-16-one-fix-run-per-chain.md)
 - [Spec Writer may repair docs on an unplanned gate](../decisions/2026-11-25-spec-writer-docs-repair-exception.md)
+- [Quint model checks run in npm test](../decisions/2026-12-19-quint-model-in-npm-test.md)
