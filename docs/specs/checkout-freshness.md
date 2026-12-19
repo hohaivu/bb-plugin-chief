@@ -31,7 +31,7 @@ The checkout freshness domain fast-forwards Chief's checkout only before a plann
 | `freshenChiefCheckout`, `syncChiefCheckout`, `syncTaskBranch`, `researchBase`, `reportStamp`, `serverCheckout`, `stageRead` | `src/runtime/checkout.ts` | Decide whether to fast-forward, run the task branch sync, prepare the research base, and read the stamp. `reportStamp` is an adapter of the report intake. |
 | `createManagedSpawn` (`launch`) | `src/research/managedSpawn.ts` | Run the task branch sync before a managed launch on a named branch, unless the caller passes `baseSynced`. |
 | `startResearcher` | `src/research/researcher.ts` | Set the base, prepare it, and start a Researcher in a fresh worktree. Build the tool reply. |
-| `startPlan`, `startConsult`, `startPlanConsult` | `src/runtime/delegation.ts` | Start a planner or advisor, in the project default or on a branch. |
+| `startPlan`, `startConsult`, `startPlanConsult`, `startWorkerConsult` | `src/runtime/delegation.ts` | Start a planner or advisor, in the project default or on a branch. `startWorkerConsult` starts a worker advisor in the worker's own environment. |
 | `chief_plan`, CLI `plan` | `src/tools/plan.ts`, `src/runtime/cli.ts` | Build the tool and CLI replies. |
 | `report` (`createReportIntake`) | `src/report/reportIntake.ts` | Save a report and deliver the alert. `report-intake.md` describes it. |
 | `reportAlert`, `reportFileBody` | `src/report/reportIntake.ts` | Lay out the alert and the report file. |
@@ -83,6 +83,7 @@ Chief names a branch with `branch` on `chief_plan` or `chief_consult`. The role 
 | --- | --- | --- |
 | `chief_plan` with `branch`, or a revision with no `branch` of a planner that has a recorded branch | Managed worktree on that branch | None (task branch sync only) |
 | `chief_consult` with `branch` and no `workerThreadId` | Managed worktree on `branch` | None (task branch sync only) |
+| `chief_consult` with `workerThreadId` | The worker's own environment (reuse) | None |
 | Plan consult with no `branch`, of a planner that has a recorded branch | Managed worktree on the planner's branch | None (task branch sync only) |
 
 - The launch names a host, a managed worktree, and the base branch. It never reuses Chief's environment and never uses `project-default`.
@@ -207,7 +208,7 @@ Each contract carries its reason.
 
 ### Branch start
 
-- A `chief_plan`, plan consult or advisor call without `branch` launches with the same environment and freshness calls as before this change. Reason: existing planner and advisor callers must see no change. A `chief_research` call does not follow this rule. See Research start and Research base.
+- A `chief_plan`, plan consult or advisor call without `branch` and without `workerThreadId` launches with the same environment and freshness calls as before this change. Reason: existing planner and advisor callers must see no change. A `chief_research` call does not follow this rule. See Research start and Research base.
 - A `chief_plan` or advisor call with `branch` never calls `freshenChiefCheckout`. Reason: the reader does not read Chief's checkout.
 - Only planners that can be in Chief's checkout, and legacy Researchers in it, delay its fast-forward. A planner with a recorded branch never delays it. Reason: that planner runs in its own worktree.
 - A Researcher whose live read succeeds in an environment other than Chief's never delays the fast-forward. A legacy Researcher on Chief's environment delays it while it is busy, and a Researcher whose live read fails delays it. Reason: a new Researcher never reads Chief's checkout, but a legacy one still does, and a failed read cannot show which one runs.
@@ -216,6 +217,7 @@ Each contract carries its reason.
 - The Researcher's prompt never contains `branch`. Reason: the Researcher's own `chief_research` call would refuse it.
 - A plan revision with no `branch` inherits the recorded branch of the plan it revises. Reason: the revision plans the same branch as the plan it revises.
 - A plan consult with no `branch` uses its planner's recorded branch when it has one. Reason: the advisor reviews the planner's branch.
+- A worker consult reuses the worker's environment and runs no sync or git command. Reason: the advisor must see the idle worker's uncommitted and unpushed state. Code: `startWorkerConsult` and `launchAdvisor` in `src/runtime/delegation.ts`.
 
 ### Task branch base
 

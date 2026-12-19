@@ -262,6 +262,18 @@ Only the owner row renders a line in Pending. The lines are:
 - After the delivered revision is archived or deleted, the owner table applies to the remaining rows. A completed task stays closed and refused. Reason: the removed revision no longer holds the result.
 - `chief_plan revises` still admits a new revision over an idle or blocked undelivered attempt. The new revision supersedes it, as at a219693. Reason: an undelivered attempt holds no result, so superseding it loses none. A busy attempt still refuses.
 
+### Worker advisor
+
+`chief_consult` with `workerThreadId: W` starts a read-only advisor that diagnoses worker W. The advice is optional. Reason: Chief decides when to consult.
+
+- `chief_consult` with `workerThreadId` targets a managed worker of any kind (worker, designer or spec-writer) that this Chief controls. The row must not be busy, complete, deleted or archived. Reason: the advisor's brief assumes the worker is idle.
+- One open advisor per worker follows the attempt rule of plan advisors: busy, or idle without advice. A second consult is refused. The refusal names the open advisor and its next call. Reason: a second advisor would duplicate the diagnosis.
+- A worker advisor is not a plan-chain row. It never changes `plan_review`, and it needs no verdict. Reason: its report is advice only.
+- The advisor runs in the worker's own environment, and its thread is read-only. Reason: the advisor sees the worker's uncommitted and unpushed state.
+- The ready Next line names the replacement call for W, with the advisor's report path. Reason: Chief passes the advice to the replacement worker in context.
+- The advisor never gates `chief_delegate (replaces: W)` or `chief_complete`. Reason: the advice is optional.
+- Code: `startWorkerConsult` in `src/runtime/delegation.ts`, `advisors` in `src/plan/planReview.ts` (attempt rule), the advisor line in `src/runtime/nextAction.ts`, and `rerouteSteps` in `src/runtime/roster.ts`.
+
 ### Epic planner and its advisor
 
 An epic planner has `plan_mode` `epic`. No plan chain owns it. Its line comes from `planChainAction` in `src/runtime/nextAction.ts`. The first matching check gives the line:
