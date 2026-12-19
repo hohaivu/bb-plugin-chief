@@ -511,16 +511,17 @@ The command guard refuses some shell commands that a Chief worker runs, and some
 Terms used in this section:
 
 - **Worker marker**: a file named after a thread ID, under `<BB data dir>/chief/guard/threads/`. Its content is that ID. It marks a Chief worker.
-- **Read-only marker**: a file under `<BB data dir>/chief/guard/read-only/`. `threads/<threadId>` marks a planner or Researcher thread. `envs/<environmentId>` marks an environment that a planner or Researcher launch created as a worktree. Its content is that ID.
+- **Read-only marker**: a file under `<BB data dir>/chief/guard/read-only/`. `threads/<threadId>` marks a planner, Researcher or worker advisor thread. `envs/<environmentId>` marks an environment that a planner or Researcher launch created as a worktree. Its content is that ID.
 - **Provider hook**: a hook that an agent provider runs before each Bash, Write, Edit, MultiEdit or NotebookEdit call.
 
 Publishing and marking:
 
-- `startWorker` (`src/runtime/delegation.ts`), `startPlan` (`src/runtime/delegation.ts`) and `startResearcher` (`src/research/researcher.ts`) publish the guard files to `<BB data dir>/chief/guard/`: `guard.sh`, `guard.mjs`, `pi-extension.ts` and `install.sh`. Reason: the provider hooks need the files on disk.
+- `startWorker`, `startPlan` and `startWorkerConsult` (`src/runtime/delegation.ts`) and `startResearcher` (`src/research/researcher.ts`) publish the guard files to `<BB data dir>/chief/guard/`: `guard.sh`, `guard.mjs`, `pi-extension.ts` and `install.sh`. Reason: the provider hooks need the files on disk.
 - `publishGuard` rewrites a file only when its content differs. Reason: the file names stay stable, so the hook commands stay valid.
 - After the spawn, `startWorker` writes the worker marker `threads/<threadId>` for every worker, designer and spec-writer. Reason: the guard acts only for Chief workers.
-- After the launch, `guardReadOnly` (`src/runtime/artifacts.ts`) writes the read-only thread marker for `startPlan` and `startResearcher`. It writes the environment marker only when the spawn is not `reuse` and the environment is a worktree. Reason: helpers share that environment under their own thread ids, and a shared checkout or Chief's environment must never be marked.
-- No other spawn path writes a marker. Reason: reviewer, advisor and Chief sessions run without the guard.
+- After the launch, `guardReadOnly` (`src/runtime/artifacts.ts`) writes the read-only thread marker for `startPlan`, `startResearcher` and `startWorkerConsult`. It writes the environment marker only when the spawn is not `reuse` and the environment is a worktree. Reason: helpers share that environment under their own thread ids, and a shared checkout or Chief's environment must never be marked.
+- A worker advisor uses a `reuse` spawn, so it never gets an `envs/` marker. Reason: the worker and its replacement write in that environment.
+- No other spawn path writes a marker. Reason: reviewer, plan advisor and Chief sessions run without the guard.
 - A failed publish or marker write logs one warning and does not stop the delegation or the planner or Researcher launch. Reason: the guard adds enforcement on top of the brief rules.
 
 Guard behavior:
