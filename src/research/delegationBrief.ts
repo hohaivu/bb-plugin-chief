@@ -491,7 +491,7 @@ export function advisorBrief(input: AdvisorBriefInput): string {
     "- You run in the worker's own worktree and the worker is idle.",
     "- Read its state: `git status`, `git diff`, `git diff --cached`, and `git log @{u}..HEAD` when there is an upstream.",
     `- Read its thread history and report (${commands.chief("inspect", worker.threadId)}) and any reviewer verdict files above.`,
-    "- Never edit, stage, commit, stash, reset or push there: the replacement worker continues in this worktree.",
+    "- Read-only: never write a file (with an editor tool or a shell redirect, `sed -i` or a script), stage, commit, stash, reset or push there; the guard blocks only file-tool writes, so the rule is yours to keep. The replacement worker continues in this worktree.",
     "- Find the root cause (stuck, looping, blocked or failed) and the smallest next step for a fresh worker, or say the brief needs re-planning.",
     "- Mark which evidence comes from uncommitted or unpushed state.",
     "- Report ready with no verdict.",
