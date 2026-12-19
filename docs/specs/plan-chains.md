@@ -568,7 +568,7 @@ Known limits:
 - A bare `&` in arithmetic, such as `$(( a & b ))`, is refused. Reason: the check cannot tell arithmetic from a job separator. The worker rewrites the expression.
 - A worker that needs a background server is refused. It reports blocked, and Chief decides.
 - The pi and acp-omp hooks are not checked in a live BB session. Reason: the owner's manual check after merge covers them.
-- Bash writes by read-only threads are not refused. Reason: the enforced set stays small, with file-write tools only.
+- Bash writes by read-only threads are not refused. Reason: the enforced set stays small, with file-write tools only. A worker advisor's shell writes, commits and pushes are not refused either; its brief forbids them. See [worker advisor is restored](../decisions/2026-12-19-worker-advisor-restored.md).
 - A symlink inside storage that points outside is not resolved.
 - Read-only markers are never removed. Environment ids are unique.
 - A Researcher that reuses Chief's environment marks only its own thread. Its helpers stay uncovered until it runs in its own worktree.
