@@ -158,6 +158,20 @@ export function createPlanLifecycle<Row extends PlanRow>(
       if (prior?.plan_thread_id === planThreadId && prior.pr_url && request.prUrl && request.prUrl !== prior.pr_url) {
         throw new Error(`replaces: ${prior.thread_id} carries pull request ${prior.pr_url}; pass no prUrl or the same one. A plan chain has one pull request.`);
       }
+      // (v) A same-plan implementation-lane replaces: names the chain owner and restarts its own wave or advances to its successor, which needs its ready report.
+      // Exceptions: same-wave restart, fix runs (skip admitDelegation), the cross-plan split, side-lane rule (a).
+      if (prior?.plan_thread_id === planThreadId && prior.plan_wave != null && !sideLane(prior)) {
+        if (owner && prior.thread_id !== owner.thread_id) {
+          throw new Error(`${prior.thread_id} is not the chain's owner: ${owner.thread_id} is. Continue the chain with ${ownerCall(wave)}.`);
+        }
+        const next = successorOf(waves, prior.plan_wave);
+        if (wave !== prior.plan_wave && wave !== next) {
+          throw new Error(`replaces: ${prior.thread_id} restarts wave ${prior.plan_wave} or delegates its next wave (${next ?? "none: it is the chain tip"}), not wave ${wave}.`);
+        }
+        if (wave !== prior.plan_wave && !(isReady(prior) || (prior.state === "complete" && prior.last_report_state === "ready"))) {
+          throw new Error(`${prior.thread_id} is ${prior.state} (last report ${prior.last_report_state ?? "none"}): wave ${wave} follows its ready report. Restart its own wave with chief_delegate (planThreadId: ${planThreadId}, wave: ${prior.plan_wave}, replaces: ${prior.thread_id}), or answer it with chief_continue.`);
+        }
+      }
       // A first side-lane writer starts no chain: it needs the chain's branch.
       if (lane === "side" && !prior) {
         if (owner) {

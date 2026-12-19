@@ -167,6 +167,13 @@ describe("gateDecision: docs findings go to a Spec Writer repair, never to a fix
     expect(decide([docsReviewer()], { writers: [repair] })).toMatchObject({ kind: "wait", who: [expect.objectContaining({ thread_id: "SW3" })] });
   });
 
+  test("a failed repair created after the verdict escalates naming it, a blocked one still escalates, an active one still waits", () => {
+    const repair = (state: string) => writerRow("SW3", { created_at: AFTER_VERDICT, state });
+    expect(decide([docsReviewer()], { writers: [repair("failed")] })).toMatchObject({ kind: "escalate", why: expect.stringContaining("SW3") });
+    expect(decide([docsReviewer()], { writers: [repair("blocked")] })).toMatchObject({ kind: "escalate", why: expect.stringContaining("SW3") });
+    expect(decide([docsReviewer()], { writers: [repair("active")] })).toMatchObject({ kind: "wait" });
+  });
+
   test("a docs finding with a ready repair created after the verdict is settled: pass", () => {
     const repair = writerRow("SW3", { created_at: AFTER_VERDICT });
     expect(decide([docsReviewer()], { writers: [writerRow("SW1", { created_at: BEFORE_VERDICT }), repair] })).toEqual({ kind: "pass" });
