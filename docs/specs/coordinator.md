@@ -139,6 +139,7 @@ At base, no Coordinator exists. Every Chief is independent. This section describ
 
 - A row in state `complete`, `archived` or `deleted` gets no tools.
 - The base list is `chief_consult`, `chief_spawn`, `chief_forge_init`, `chief_delegate`, `chief_roster`, `chief_inspect`, `chief_continue`, `chief_stop`, `chief_review`, `chief_complete`, `chief_owner_approval`, `chief_skip_specs`, `chief_escalate` and `chief_sync`.
+- `chief_consult` takes `planThreadId` or `workerThreadId`, and exactly one of them. A worker target must be a managed worker that this Chief controls. Reason: a worker advisor reads that worker's own environment.
 - The list always adds `chief_plan`, `chief_research` and `chief_epic`.
 - A plain Chief also gets `chief_coordinate` and `chief_attach`. A plain Chief has 19 tools. A child Chief has 17. A Coordinator has 3.
 - The skills are `[]`. Reason: the Chief procedure arrives in the instructions.

@@ -455,11 +455,13 @@ export type AdvisorBriefInput = {
   plan?: { plannerThreadId: string; paths: string[]; summary: string | null; reportPath: string | null };
   /** The epic under review (chief_consult planThreadId on an epic planner): the write-once epic.md snapshot. */
   epic?: { plannerThreadId: string; snapshotPath: string };
+  /** The worker to diagnose (chief_consult workerThreadId): the advisor runs in its own worktree. `reviews` are the newest reviewer verdicts on its task. */
+  worker?: { threadId: string; title: string; branch: string | null; kind: string | null; reportPath: string | null; reviews: VerdictRow[] };
 };
 
 /** A plan advisor's prompt: the question, the plan files and the plan-review checklist. */
 export function advisorBrief(input: AdvisorBriefInput): string {
-  const { commands, title, chiefThreadId, mission, context, plan, epic, branch } = input;
+  const { commands, title, chiefThreadId, mission, context, plan, epic, worker, branch } = input;
   const head = [
     `You are the managed advisor for “${title}”. Report to Chief thread ${chiefThreadId}.`,
     ...(branch ? [branchLine(branch)] : []),
@@ -479,7 +481,22 @@ export function advisorBrief(input: AdvisorBriefInput): string {
     "- Nothing was implemented: no code, branch, issue or pull request.",
     "- One review round only: report approve, or changes with each blocking finding.",
   ].join("\n");
-  if (!plan) throw new Error("advisorBrief needs a plan or an epic.");
+  if (worker) return [
+    ...head,
+    "", "## Worker to diagnose",
+    `${worker.kind ?? "worker"} ${worker.threadId} (“${worker.title}”) is stuck, looping, blocked or failed. Branch: ${worker.branch ?? "none"}.`,
+    `Worker report: ${worker.reportPath ?? commands.chief("inspect", worker.threadId)}`,
+    ...worker.reviews.flatMap((review) => ["", ...verdictPreview(review, commands, ` (${review.thread_id})`)]),
+    "", "## Worker checklist",
+    "- You run in the worker's own worktree and the worker is idle.",
+    "- Read its state: `git status`, `git diff`, `git diff --cached`, and `git log @{u}..HEAD` when there is an upstream.",
+    `- Read its thread history and report (${commands.chief("inspect", worker.threadId)}) and any reviewer verdict files above.`,
+    "- Read-only: never write a file (with an editor tool or a shell redirect, `sed -i` or a script), stage, commit, stash, reset or push there; the guard blocks only file-tool writes, so the rule is yours to keep. The replacement worker continues in this worktree.",
+    "- Find the root cause (stuck, looping, blocked or failed) and the smallest next step for a fresh worker, or say the brief needs re-planning.",
+    "- Mark which evidence comes from uncommitted or unpushed state.",
+    "- Report ready with no verdict.",
+  ].join("\n");
+  if (!plan) throw new Error("advisorBrief needs a plan, an epic or a worker.");
   return [
     ...head,
     "", "## Plan to review",

@@ -156,18 +156,17 @@ describe("Chief backend", () => {
     expect(state.spawned.some((entry) => String(entry.title).startsWith("Review · "))).toBe(false);
   });
 
-  // Contract (plan-4/plan-5): chief_consult is for plans only; the worker consult mode is gone.
-  // Regression: a consult over a worker (or over nothing) starts an advisor again.
-  test("chief_consult is for plans only: no plan, or a worker in place of one, starts no advisor, and only Chief may call it", async () => {
+  // Contract: chief_consult takes exactly one of planThreadId or workerThreadId, and only an active Chief may call it.
+  // Regression: a consult over nothing, or over both targets, starts an advisor. Worker consults are covered by workerConsult.test.ts.
+  test("chief_consult needs one target and an active Chief caller, and starts no advisor otherwise", async () => {
     const state = await setup();
     const chief = await start(state);
     const opts = as(chief.threadId);
     const worker = await delegate(state, chief.threadId);
     const spawnedBefore = state.spawned.length;
-    await expect(state.harness.behavior.callAgentTool("chief_consult", { title: "Totals", mission: "Why do totals go negative?" }, opts)).rejects.toThrow(/planThreadId/);
-    await expect(state.harness.behavior.callAgentTool("chief_consult", { title: "Totals", mission: "Why do totals go negative?", workerThreadId: worker.threadId }, opts)).rejects.toThrow(/planThreadId/);
+    await expect(state.harness.behavior.callAgentTool("chief_consult", { title: "Totals", mission: "Why do totals go negative?" }, opts)).rejects.toThrow(/planThreadId or workerThreadId/);
     await expect(state.harness.behavior.callAgentTool("chief_consult", { title: "Totals", mission: "Why?", planThreadId: worker.threadId }, opts)).rejects.toThrow();
-    const cli = await state.harness.behavior.runCli(["consult", "--title", "Totals", "--mission", "Why do totals go negative?", "--worker", worker.threadId], opts);
+    const cli = await state.harness.behavior.runCli(["consult", "--title", "Totals", "--mission", "Why do totals go negative?"], opts);
     expect(cli.exitCode).toBe(1);
     await expect(state.harness.behavior.callAgentTool("chief_consult", { title: "Sneak", mission: "Not allowed", planThreadId: "thr_plan" }, as(worker.threadId))).rejects.toThrow(/active registered Chief/);
     expect(state.spawned).toHaveLength(spawnedBefore);

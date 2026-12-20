@@ -7,6 +7,7 @@ interface ReviewRow {
   state: string;
   created_at: number;
   plan_thread_id: string | null;
+  worker_thread_id?: string | null;
   plan_waves: string | null;
   plan_review: string | null;
   replaces_thread_id: string | null;
@@ -23,10 +24,10 @@ export function createPlanReview<Row extends ReviewRow>(all: () => Row[], get: (
   /** An archived or deleted row can no longer report or be completed: it is never an attempt. */
   const usable = (r: Row) => r.state !== "archived" && r.state !== "deleted";
 
-  /** The plan advisors of planner P: the attempt and the decider (first advice wins; an archived decider still decides, its advice is recorded on P).
+  /** The advisors of planner P (chief_consult planThreadId) or of worker W (workerThreadId): the attempt and the decider (first advice wins; an archived decider still decides, its advice is recorded on P).
    * The attempt is the oldest usable busy unadvised advisor, else the newest usable unadvised idle one. A failed or chief_stop-ped advisor can never report: not an attempt. */
-  function advisors(plannerId: string) {
-    const rows = all().filter((r) => r.role === "advisor" && r.plan_thread_id === plannerId)
+  function advisors(targetId: string) {
+    const rows = all().filter((r) => r.role === "advisor" && (r.plan_thread_id === targetId || r.worker_thread_id === targetId))
       .sort((a, b) => a.created_at - b.created_at);
     const open = rows.filter((r) => usable(r) && r.advised_at == null);
     const attempt = open.find((r) => busy(r.state)) ?? open.filter((r) => r.state === "idle").at(-1);
