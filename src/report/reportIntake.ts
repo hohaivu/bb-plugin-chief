@@ -529,170 +529,170 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     if (guarded && planAdmissions.has(threadId)) throw new Error(`chief_report was not saved: an advisor review of plan ${threadId} is starting; wait for its report before submitting a new plan.`);
     if (guarded) planAdmissions.add(threadId);
     try {
-    const planWaves = plannerReady && planInput ? await writePlan(threadId, row.project_id, planInput) : null;
-    // A string plan is one wave with only a body; only an array plan records feature and reshape.
-    const authored: WaveInput[] = typeof planInput === "string" ? [{ body: planInput }] : planInput ?? [];
-    const scheduledWaves = planWaves && planInput
-      ? planWaves.map((wave, index) => {
-        const { body, contracts, dependsOn, stackOn, design, spec, feature, reshape } = authored[index]!;
-        const criteria = criteriaOf(body);
-        return { ...wave, contracts: contracts ?? contractsOf(body)!,
-          title: waveTitle(body),
-          ...(criteria ? { criteria } : {}),
-          ...(dependsOn ? { dependsOn } : {}),
-          ...(stackOn !== undefined ? { stackOn } : {}),
-          ...(design ? { design: true } : {}),
-          ...(spec ? { spec: true } : {}),
-          ...(typeof planInput !== "string" ? { feature: feature === true, reshape: reshape === true } : {}),
-          ...(spec && hasSpecBaseline(body) ? { baseline: true } : {}) };
-      })
-      : null;
-    // Best-effort mirror into Chief's storage: inline-vis resolves paths against the rendering thread.
-    let inlinePlans: string[] = [];
-    if (planWaves && planInput && row.chief_thread_id) {
-      try {
-        await writePlan(threadId, row.project_id, planInput, row.chief_thread_id);
-        inlinePlans = planWaves.map((wave) => `::inline-vis{source="thread-storage" file="plans/${threadId}/${basename(wave.path)}"}`);
-      } catch (error) {
-        warn(`Could not mirror ${threadId}'s plan into Chief's storage: ${String(error)}`);
-      }
-    }
-    // checkReport proved the shape: reportFails is an array of {text, scope, basis} or unset.
-    const failList = reportFails as FailEntry[] | undefined;
-    let fails: string | null = null;
-    if (failList?.length) {
-      const fresh = new Set(failList.map(failKey));
-      const kept = (row.fails ? JSON.parse(row.fails) as FailEntry[] : []).filter((entry) => !fresh.has(failKey(entry)));
-      const at = Date.now();
-      const incoming = failList.filter((entry, index) => failList.findIndex((other) => failKey(other) === failKey(entry)) === index)
-        .map((entry) => ({ ...entry, at }));
-      fails = JSON.stringify([...kept, ...incoming].slice(-MAX_CARRIED_FAILS));
-    }
-    // checkReport proved the shape; only a reviewer's ready report carries findings.
-    const findingList = (reportFindings as ReportFinding[] | undefined)?.map((entry) => ({ ...entry, file: entry.file.trim(), message: entry.message.trim(), ...(entry.fix !== undefined ? { fix: entry.fix.trim() } : {}), ...(entry.source !== undefined ? { source: entry.source.trim() } : {}) }));
-    const regressionFlag = params.regression === true && verdict === "request_changes";
-    const now = Date.now();
-    // A reviewer's active_cycle counts every resume, not rejection rounds — a
-    // reviewer resumed for an unrelated reason must not read as a deadlock.
-    // report_seq is reserved here, so the per-report file names below never collide.
-    const { report_seq: seq, result_rev: resultRev } = store.batch(() => {
-      advisorBusy(); // again at the state write: an advisor may have launched while the plan files were written
-      const reserved = store.reserveReport({
-        threadId, state: params.state, result: params.result ?? null, summary: params.summary ?? null,
-        blocker: params.state === "blocked" ? params.blocker ?? null : null,
-        recommendation: params.recommendation ?? null, verdict,
-        planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, firstSimplifyWave: firstSimplify, regression: regressionFlag ? 1 : 0, fails,
-        findings: row.role === "reviewer" && findingList ? JSON.stringify(findingList) : null,
-        waitingOnUser: params.waitingOnUser ? 1 : 0, now,
-      });
-      if (!reserved) throw new Error(`Managed thread ${threadId} is already finished and can no longer report.`);
-      // The owner answered in the planner's own thread and it resumed: the Need you it waited on is answered.
-      if (row.role === "planner" && row.waiting_on_user === 1 && !params.waitingOnUser) resolvePlannerWaitingEscalations?.(threadId, now);
-      // An epic planner asks for its one advisor round; a decided or running round is never reset.
-      if (params.epicReview) store.requestEpicReview(threadId);
-      if (row.role === "advisor" && (params.state === "ready" || params.state === "blocked")) {
-        store.markAdvised(threadId, now);
-        // The plan's one review: the first advice from any of its advisors decides it.
-        if (row.plan_thread_id) store.resolvePlanReview(row.plan_thread_id, params.state === "ready" && verdict === "approve" ? "approved" : "changes");
-        if (params.state === "ready" && verdict === "request_changes") event?.("plan_review_changes", row);
-      }
-      if (selfBind) store.bindResearch(threadId, threadId, reserved.report_seq);
-      if (plannerReady && scheduledWaves) {
-        // Keep a decided review (approved/changes); reset only an unset or stale required one.
-        if (planReview.clearsReview(row)) store.setPlanReview(threadId, null);
-        const revised = row.replaces_thread_id ? store.get(row.replaces_thread_id) : undefined;
-        if (revised && planReview.completesOriginal(revised)) store.completeSuperseded(revised.thread_id, now);
-      }
-      ledger.recordVerdict(row, verdict, reserved.report_seq, now);
-      if (params.state === "blocked") event?.("blocked", row, clip(params.blocker?.split("\n")[0] ?? "", 160));
-      if (event && row.role === "reviewer" && verdict === "request_changes") {
-        // One row per covered worker.
-        const covered = ledger.targets(threadId).map((target) => target.worker_thread_id);
-        for (const workerId of covered.length ? covered : row.worker_thread_id ? [row.worker_thread_id] : []) {
-          event("request_changes", store.get(workerId) ?? { thread_id: workerId, project_id: row.project_id });
+      const planWaves = plannerReady && planInput ? await writePlan(threadId, row.project_id, planInput) : null;
+      // A string plan is one wave with only a body; only an array plan records feature and reshape.
+      const authored: WaveInput[] = typeof planInput === "string" ? [{ body: planInput }] : planInput ?? [];
+      const scheduledWaves = planWaves && planInput
+        ? planWaves.map((wave, index) => {
+          const { body, contracts, dependsOn, stackOn, design, spec, feature, reshape } = authored[index]!;
+          const criteria = criteriaOf(body);
+          return { ...wave, contracts: contracts ?? contractsOf(body)!,
+            title: waveTitle(body),
+            ...(criteria ? { criteria } : {}),
+            ...(dependsOn ? { dependsOn } : {}),
+            ...(stackOn !== undefined ? { stackOn } : {}),
+            ...(design ? { design: true } : {}),
+            ...(spec ? { spec: true } : {}),
+            ...(typeof planInput !== "string" ? { feature: feature === true, reshape: reshape === true } : {}),
+            ...(spec && hasSpecBaseline(body) ? { baseline: true } : {}) };
+        })
+        : null;
+      // Best-effort mirror into Chief's storage: inline-vis resolves paths against the rendering thread.
+      let inlinePlans: string[] = [];
+      if (planWaves && planInput && row.chief_thread_id) {
+        try {
+          await writePlan(threadId, row.project_id, planInput, row.chief_thread_id);
+          inlinePlans = planWaves.map((wave) => `::inline-vis{source="thread-storage" file="plans/${threadId}/${basename(wave.path)}"}`);
+        } catch (error) {
+          warn(`Could not mirror ${threadId}'s plan into Chief's storage: ${String(error)}`);
         }
       }
-      if (row.role === "reviewer" && verdict) {
-        const picks = event && lensPicks(params.result ?? "");
-        if (picks) event!("review_lenses", row, JSON.stringify(picks));
-        enqueueVerdictComments(row, reserved.report_seq, verdict, findingList, params.result, params.recommendation);
-      } else if (row.role === "worker" && params.state === "blocked") {
-        enqueueBlockedComment(row, reserved.report_seq, params.blocker, params.recommendation);
+      // checkReport proved the shape: reportFails is an array of {text, scope, basis} or unset.
+      const failList = reportFails as FailEntry[] | undefined;
+      let fails: string | null = null;
+      if (failList?.length) {
+        const fresh = new Set(failList.map(failKey));
+        const kept = (row.fails ? JSON.parse(row.fails) as FailEntry[] : []).filter((entry) => !fresh.has(failKey(entry)));
+        const at = Date.now();
+        const incoming = failList.filter((entry, index) => failList.findIndex((other) => failKey(other) === failKey(entry)) === index)
+          .map((entry) => ({ ...entry, at }));
+        fails = JSON.stringify([...kept, ...incoming].slice(-MAX_CARRIED_FAILS));
       }
-      // Same transaction as the state commit: a crash before the full alert below still leaves Chief a pointer.
-      // The final alert's key shares the report: kind, so it evicts this row while undelivered.
-      if (row.chief_thread_id) {
-        const body = clip(params.summary ?? params.result ?? "", 300);
-        writeAlert(row, `report:${row.active_cycle}:pending-${reserved.report_seq}`, [
-          `${row.title} (${threadId}) reported ${params.state} (report ${reserved.report_seq}).`,
-          ...(body ? [body] : []),
-          `The full alert could not be built; run chief_inspect ${threadId}.`,
-        ].join("\n"));
-      }
-      // A plan worker's fails also reach its peer waves through chief_log, so it need not post them twice.
-      if (row.role === "worker" && row.plan_thread_id && failList?.length) {
-        appendPlanLog(row, failList.map((entry) => ({ ...entry, kind: "FAIL" as const })));
-      }
-      return reserved;
-    });
-    if (facts !== null) {
-      // On failure boundFacts recreates it from facts.md on its next read.
-      await snapshot(threadId, row.project_id, `facts-approved-r${seq}.md`, async () => facts!).catch((error) => warn(`Could not write ${threadId}'s fact snapshot: ${String(error)}`));
-    }
-    const current = store.get(threadId)!;
-    const action = actionLine(current);
-    const recorded = row.role === "worker" && params.state === "ready" ? await recordedCommands(threadId) : undefined;
-    const verdictName = `verdict-${seq}.md`;
-    const reportName = `report-${seq}.md`;
-    const reviewerVerdict = row.role === "reviewer" && !!verdict;
-    // Best-effort: the verdict is in the DB either way, so a failed write only loses the file.
-    let verdictPath: string | null = null;
-    const reviewedTargets = reviewerVerdict ? ledger.targets(threadId) : [];
-    if (reviewerVerdict) {
-      try {
-        const verdictBody = verdictFileBody({
-          threadId, verdict, regressionFlag, reviewedTargets, workerThreadId: row.worker_thread_id, reviewedHeadSha: row.reviewed_head_sha,
-          findingList, result: params.result, recommendation: params.recommendation,
+      // checkReport proved the shape; only a reviewer's ready report carries findings.
+      const findingList = (reportFindings as ReportFinding[] | undefined)?.map((entry) => ({ ...entry, file: entry.file.trim(), message: entry.message.trim(), ...(entry.fix !== undefined ? { fix: entry.fix.trim() } : {}), ...(entry.source !== undefined ? { source: entry.source.trim() } : {}) }));
+      const regressionFlag = params.regression === true && verdict === "request_changes";
+      const now = Date.now();
+      // A reviewer's active_cycle counts every resume, not rejection rounds — a
+      // reviewer resumed for an unrelated reason must not read as a deadlock.
+      // report_seq is reserved here, so the per-report file names below never collide.
+      const { report_seq: seq, result_rev: resultRev } = store.batch(() => {
+        advisorBusy(); // again at the state write: an advisor may have launched while the plan files were written
+        const reserved = store.reserveReport({
+          threadId, state: params.state, result: params.result ?? null, summary: params.summary ?? null,
+          blocker: params.state === "blocked" ? params.blocker ?? null : null,
+          recommendation: params.recommendation ?? null, verdict,
+          planWaves: scheduledWaves ? JSON.stringify(scheduledWaves) : null, firstSimplifyWave: firstSimplify, regression: regressionFlag ? 1 : 0, fails,
+          findings: row.role === "reviewer" && findingList ? JSON.stringify(findingList) : null,
+          waitingOnUser: params.waitingOnUser ? 1 : 0, now,
         });
-        verdictPath = await writeArtifact(threadId, row.project_id, verdictName, verdictBody);
-      } catch (error) {
-        warn(`Could not write ${threadId}'s verdict file: ${String(error)}`);
+        if (!reserved) throw new Error(`Managed thread ${threadId} is already finished and can no longer report.`);
+        // The owner answered in the planner's own thread and it resumed: the Need you it waited on is answered.
+        if (row.role === "planner" && row.waiting_on_user === 1 && !params.waitingOnUser) resolvePlannerWaitingEscalations?.(threadId, now);
+        // An epic planner asks for its one advisor round; a decided or running round is never reset.
+        if (params.epicReview) store.requestEpicReview(threadId);
+        if (row.role === "advisor" && (params.state === "ready" || params.state === "blocked")) {
+          store.markAdvised(threadId, now);
+          // The plan's one review: the first advice from any of its advisors decides it.
+          if (row.plan_thread_id) store.resolvePlanReview(row.plan_thread_id, params.state === "ready" && verdict === "approve" ? "approved" : "changes");
+          if (params.state === "ready" && verdict === "request_changes") event?.("plan_review_changes", row);
+        }
+        if (selfBind) store.bindResearch(threadId, threadId, reserved.report_seq);
+        if (plannerReady && scheduledWaves) {
+          // Keep a decided review (approved/changes); reset only an unset or stale required one.
+          if (planReview.clearsReview(row)) store.setPlanReview(threadId, null);
+          const revised = row.replaces_thread_id ? store.get(row.replaces_thread_id) : undefined;
+          if (revised && planReview.completesOriginal(revised)) store.completeSuperseded(revised.thread_id, now);
+        }
+        ledger.recordVerdict(row, verdict, reserved.report_seq, now);
+        if (params.state === "blocked") event?.("blocked", row, clip(params.blocker?.split("\n")[0] ?? "", 160));
+        if (event && row.role === "reviewer" && verdict === "request_changes") {
+          // One row per covered worker.
+          const covered = ledger.targets(threadId).map((target) => target.worker_thread_id);
+          for (const workerId of covered.length ? covered : row.worker_thread_id ? [row.worker_thread_id] : []) {
+            event("request_changes", store.get(workerId) ?? { thread_id: workerId, project_id: row.project_id });
+          }
+        }
+        if (row.role === "reviewer" && verdict) {
+          const picks = event && lensPicks(params.result ?? "");
+          if (picks) event!("review_lenses", row, JSON.stringify(picks));
+          enqueueVerdictComments(row, reserved.report_seq, verdict, findingList, params.result, params.recommendation);
+        } else if (row.role === "worker" && params.state === "blocked") {
+          enqueueBlockedComment(row, reserved.report_seq, params.blocker, params.recommendation);
+        }
+        // Same transaction as the state commit: a crash before the full alert below still leaves Chief a pointer.
+        // The final alert's key shares the report: kind, so it evicts this row while undelivered.
+        if (row.chief_thread_id) {
+          const body = clip(params.summary ?? params.result ?? "", 300);
+          writeAlert(row, `report:${row.active_cycle}:pending-${reserved.report_seq}`, [
+            `${row.title} (${threadId}) reported ${params.state} (report ${reserved.report_seq}).`,
+            ...(body ? [body] : []),
+            `The full alert could not be built; run chief_inspect ${threadId}.`,
+          ].join("\n"));
+        }
+        // A plan worker's fails also reach its peer waves through chief_log, so it need not post them twice.
+        if (row.role === "worker" && row.plan_thread_id && failList?.length) {
+          appendPlanLog(row, failList.map((entry) => ({ ...entry, kind: "FAIL" as const })));
+        }
+        return reserved;
+      });
+      if (facts !== null) {
+        // On failure boundFacts recreates it from facts.md on its next read.
+        await snapshot(threadId, row.project_id, `facts-approved-r${seq}.md`, async () => facts!).catch((error) => warn(`Could not write ${threadId}'s fact snapshot: ${String(error)}`));
       }
-    }
-    const longResult = (params.result?.length ?? 0) > SUMMARY_MAX;
-    // A reviewer's full findings live in the verdict file: the alert carries a preview and where to read the rest.
-    const preview = reviewerVerdict && !!verdictPath && !!params.result;
-    const waveLines = plannerReady && planWaves ? planWaves.map((wave, index) => `Wave ${index + 1} of ${planWaves.length}: ${wave.path}`) : [];
-    // Optional enrichment: the state, seq and pending alert are already committed above.
-    const stamp = row.role === "researcher" || row.role === "planner" ? await reportStamp(threadId) : null;
-    const layout = reportAlert({ commands: adapters.commands, role: row.role, title: row.title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp });
-    // Long-or-clipped is decided from this first pass; the pass that follows only adds the pointer.
-    const first = layout(null);
-    let alert = first.text;
-    let reportPath: string | null = null;
-    if (reviewerVerdict) {
-      // A reviewer with a verdict never gets a report file: its verdict file is the full report.
-      if (!verdictPath) alert = layout({ line: `Full report: could not write ${verdictName} (see the plugin log)`, name: null }).text;
-      else if (longResult || first.clipped) alert = layout({ line: `Full report: ${verdictPath}`, name: verdictName }).text;
-    } else if (longResult || first.clipped) {
-      let pointer: Pointer;
-      try {
-        reportPath = await writeArtifact(threadId, row.project_id, reportName, reportFileBody({
-          role: row.role, title: row.title, threadId, params, verdict, action, waveLines, inlinePlans, recorded, stamp,
-        }));
-        pointer = { line: `Full report: ${reportPath}`, name: reportName };
-      } catch (error) {
-        warn(`Could not write ${threadId}'s report file: ${String(error)}`);
-        pointer = { line: `Full report: could not write ${reportName} (see the plugin log)`, name: null };
+      const current = store.get(threadId)!;
+      const action = actionLine(current);
+      const recorded = row.role === "worker" && params.state === "ready" ? await recordedCommands(threadId) : undefined;
+      const verdictName = `verdict-${seq}.md`;
+      const reportName = `report-${seq}.md`;
+      const reviewerVerdict = row.role === "reviewer" && !!verdict;
+      // Best-effort: the verdict is in the DB either way, so a failed write only loses the file.
+      let verdictPath: string | null = null;
+      const reviewedTargets = reviewerVerdict ? ledger.targets(threadId) : [];
+      if (reviewerVerdict) {
+        try {
+          const verdictBody = verdictFileBody({
+            threadId, verdict, regressionFlag, reviewedTargets, workerThreadId: row.worker_thread_id, reviewedHeadSha: row.reviewed_head_sha,
+            findingList, result: params.result, recommendation: params.recommendation,
+          });
+          verdictPath = await writeArtifact(threadId, row.project_id, verdictName, verdictBody);
+        } catch (error) {
+          warn(`Could not write ${threadId}'s verdict file: ${String(error)}`);
+        }
       }
-      alert = layout(pointer).text;
-    }
-    // Guarded by report_seq, and report_path also by result_rev: a slow write never attaches its path to a
-    // newer report, nor to a result chief_complete replaced meanwhile (even with identical text). Always runs, so a
-    // report without a verdict still clears the previous verdict_path as the main UPDATE used to.
-    store.attachReportFiles(threadId, seq, resultRev, verdictPath, reportPath);
-    const contentKey = createHash("sha1").update(alert).digest("hex").slice(0, 16);
-    return alertChief(store.get(threadId) ?? current, `report:${current.active_cycle}:${contentKey}`, alert);
+      const longResult = (params.result?.length ?? 0) > SUMMARY_MAX;
+      // A reviewer's full findings live in the verdict file: the alert carries a preview and where to read the rest.
+      const preview = reviewerVerdict && !!verdictPath && !!params.result;
+      const waveLines = plannerReady && planWaves ? planWaves.map((wave, index) => `Wave ${index + 1} of ${planWaves.length}: ${wave.path}`) : [];
+      // Optional enrichment: the state, seq and pending alert are already committed above.
+      const stamp = row.role === "researcher" || row.role === "planner" ? await reportStamp(threadId) : null;
+      const layout = reportAlert({ commands: adapters.commands, role: row.role, title: row.title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp });
+      // Long-or-clipped is decided from this first pass; the pass that follows only adds the pointer.
+      const first = layout(null);
+      let alert = first.text;
+      let reportPath: string | null = null;
+      if (reviewerVerdict) {
+        // A reviewer with a verdict never gets a report file: its verdict file is the full report.
+        if (!verdictPath) alert = layout({ line: `Full report: could not write ${verdictName} (see the plugin log)`, name: null }).text;
+        else if (longResult || first.clipped) alert = layout({ line: `Full report: ${verdictPath}`, name: verdictName }).text;
+      } else if (longResult || first.clipped) {
+        let pointer: Pointer;
+        try {
+          reportPath = await writeArtifact(threadId, row.project_id, reportName, reportFileBody({
+            role: row.role, title: row.title, threadId, params, verdict, action, waveLines, inlinePlans, recorded, stamp,
+          }));
+          pointer = { line: `Full report: ${reportPath}`, name: reportName };
+        } catch (error) {
+          warn(`Could not write ${threadId}'s report file: ${String(error)}`);
+          pointer = { line: `Full report: could not write ${reportName} (see the plugin log)`, name: null };
+        }
+        alert = layout(pointer).text;
+      }
+      // Guarded by report_seq, and report_path also by result_rev: a slow write never attaches its path to a
+      // newer report, nor to a result chief_complete replaced meanwhile (even with identical text). Always runs, so a
+      // report without a verdict still clears the previous verdict_path as the main UPDATE used to.
+      store.attachReportFiles(threadId, seq, resultRev, verdictPath, reportPath);
+      const contentKey = createHash("sha1").update(alert).digest("hex").slice(0, 16);
+      return alertChief(store.get(threadId) ?? current, `report:${current.active_cycle}:${contentKey}`, alert);
     } finally { if (guarded) planAdmissions.delete(threadId); }
   }
   return { report };
