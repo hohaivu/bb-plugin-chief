@@ -1,3 +1,4 @@
+import { readyIdle, refusal, report, setLive, tool } from "./flowHelpers";
 import { APPROVE, HEAD_SHA, REQUEST_CHANGES, chiefReview, delegate, execFileMock, ghHead, setup, start } from "./harness";
 
 // A world for tests of the review gate: a Chief, workers with a branch, and answers for the git and gh calls the gate makes
@@ -57,14 +58,8 @@ export async function gateWorld(options: { /** cleanupApproved setting: true sta
   if (options.cleanup !== undefined) await state.harness.behavior.setSettings({ cleanupApproved: options.cleanup });
   await options.before?.(state);
   const chief = (await start(state)).threadId;
-  const chiefCtx = { threadId: chief, projectId: "proj_1" };
-  const call = (name: string, params: object, ctx = chiefCtx) => state.harness.behavior.callAgentTool(name, params, ctx) as Promise<any>;
-  const asThread = (threadId: string) => ({ threadId, projectId: "proj_1" });
-  const setIdle = (threadId: string) => state.live.set(threadId, { ...state.live.get(threadId)!, status: "idle" });
-  const refusal = async (promise: Promise<unknown>) => {
-    try { await promise; } catch (error) { return (error as Error).message; }
-    throw new Error("expected a refusal");
-  };
+  const call = (name: string, params: object) => tool(state, name, params, chief);
+  const setIdle = (threadId: string) => setLive(state, threadId, "idle");
   let branches = 0;
 
   const world = {
@@ -79,18 +74,15 @@ export async function gateWorld(options: { /** cleanupApproved setting: true sta
       return { ...(await delegate(state, chief, title, { branch, ...(forge.prUrl ? { prUrl: forge.prUrl } : {}) })), branch };
     },
     /** A ready report from a worker (or fix run), then idle. */
-    async ready(threadId: string, extra: object = {}) {
-      await call("chief_report", { state: "ready", result: "Done.\n\n## Deviations from plan\nNone", ...extra }, asThread(threadId));
-      setIdle(threadId);
-    },
+    ready: (threadId: string, extra: { result?: string } = {}) => readyIdle(state, threadId, extra.result),
     /** chief_review: opens the gate (or restarts its missing sides). */
     open: (workerThreadId: string) => chiefReview(state, chief, { workerThreadId }),
     /** The reviewer's verdict through chief_report. */
-    verdict: (reviewerId: string, verdict: Verdict, extra: object = {}) => call("chief_report", {
+    verdict: (reviewerId: string, verdict: Verdict, extra: object = {}) => report(state, reviewerId, {
       state: "ready", result: verdict === "approve" ? "The change is right." : "Totals go negative.", ...(verdict === "approve" ? APPROVE : REQUEST_CHANGES), ...extra,
-    }, asThread(reviewerId)),
+    }),
     /** A blocked report. */
-    block: (threadId: string, result = "The test setup is wrong.") => call("chief_report", { state: "blocked", result, blocker: result, recommendation: "Reroute it." }, asThread(threadId)),
+    block: (threadId: string, result = "The test setup is wrong.") => report(state, threadId, { state: "blocked", result, blocker: result, recommendation: "Reroute it." }),
     complete: (threadId: string, extra: object = {}) => call("chief_complete", { threadId, ...extra }),
     /** chief_delegate of a repair (a fix run, chat fix, docs repair); threadId is the row it created. */
     async delegateTo(params: object) {
