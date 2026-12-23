@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { verdictPreview } from "../research/delegationBrief";
-import { computeImpactSlice, gitWithin, unlessDeadline, type ImpactSlice } from "./impactSlice";
+import { computeImpactSlice, gitWithin, ORIGIN_HEAD, type ImpactSlice } from "./impactSlice";
 import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
 import { helperPrompt, lensSection, loadLenses, type Lens } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
@@ -43,7 +43,6 @@ interface ReviewRow {
   replaces_thread_id: string | null;
   reject_streak: number;
   reviewed_head_sha: string | null;
-  created_at: number;
   last_report_state: string | null;
 }
 
@@ -122,7 +121,7 @@ export interface ReviewStartDeps<Row extends ReviewRow> {
 }
 
 /** One target a review covers, frozen for the attempt: its row as captured before any await and the forge head read for it. */
-interface CoveredTarget<Row> { row: Row; head: PinnedHead | null }
+interface CoveredTarget<Row> { row: Row; head: PinnedHead }
 
 /** The Review attempt module: one reviewer launch over frozen Reports and heads, with its scope, context, brief and ledger identity.
  * It owns the owner and duplicate checks, the in-flight dedupe, the pinned heads, the re-review scope, the impact slices
@@ -154,11 +153,9 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
     }
   }
 
-  const ORIGIN_HEAD = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"];
-
   /** The impact slice of the commit under review, read from the project checkout with git only (no worktree is created). */
-  async function impactSlice(row: Row, head: PinnedHead | null, projectDir: string | null, maxEntries: number): Promise<ImpactSlice> {
-    // One 30 s deadline covers the host lookup, the branch resolution and the slice itself.
+  async function impactSlice(row: Row, head: PinnedHead, projectDir: string | null, maxEntries: number): Promise<ImpactSlice> {
+    // One 30 s deadline covers the host lookup and the slice itself.
     const deadline = Date.now() + 30_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // A finished slice is final: neither the deadline nor a later failure may replace it with a skip.
@@ -170,20 +167,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       if (!projectDir) return { skipped: "no local checkout of the project on the plugin server" };
       const hostSkip = await host.checkoutSkip(row.project_id);
       if (hostSkip) return { skipped: hostSkip };
-      const options = () => ({ cwd: projectDir, env: deps.git.env(), maxEntries, deadlineMs: deadline - Date.now(), onReady: publish });
-      if (head) return await computeImpactSlice({ ...options(), sha: head.sha, baseRef: `origin/${head.base}`, fetchRef: head.branch });
-      if (!row.branch) return { skipped: "the worker has no branch and no pinned head" };
-      const run = gitWithin(projectDir, deps.git.env(), deadline);
-      const git = (args: string[]) => run(args).then((out) => out.trim() || null, unlessDeadline(null));
-      const sha = await git(["rev-parse", "--verify", "--quiet", `refs/heads/${row.branch}^{commit}`])
-        ?? await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${row.branch}^{commit}`]);
-      if (!sha) return { skipped: `branch ${row.branch} not found locally` };
-      // A stacked or branch-based plan wave is reviewed against its plan base, never origin/HEAD.
-      const pb = deps.plan.planBaseOf?.(row);
-      if (pb && "skipped" in pb) return pb;
-      const baseRef = pb ? `origin/${pb.base}` : await git(ORIGIN_HEAD);
-      if (!baseRef) return { skipped: "origin/HEAD not set" };
-      return await computeImpactSlice({ ...options(), sha, baseRef, fetchRef: row.branch });
+      return await computeImpactSlice({ cwd: projectDir, env: deps.git.env(), maxEntries, deadlineMs: deadline - Date.now(), onReady: publish, sha: head.sha, baseRef: `origin/${head.base}`, fetchRef: head.branch });
     };
     try {
       return await Promise.race([work(), ready, expired]);
@@ -194,12 +178,11 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
     }
   }
 
-  /** Writes a file for a reviewer: 3 attempts (1s, 2s backoff), then alerts Chief with the consequence. Never throws; the write's result when it landed, else null.
-   * `subject` names whom the file is for in the alert. */
-  async function writeStorage<T>(
+  /** Writes a file for the reviewer of `workerThreadId`: 3 attempts (1s, 2s backoff), then alerts Chief with the consequence. Never throws; the written path when it landed, else null. */
+  async function writeStorage(
     relPath: string, content: string, workerThreadId: string, consequence: string,
-    write: (relPath: string, content: string) => Promise<T>, subject: string,
-  ): Promise<T | null> {
+    write: (relPath: string, content: string) => Promise<string>,
+  ): Promise<string | null> {
     let error: unknown;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
@@ -208,7 +191,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       } catch (caught) { error = caught; }
     }
     const row = store.get(workerThreadId);
-    const message = `Could not write ${relPath} for ${subject} after 3 attempts: ${String(error)}. ${consequence}`;
+    const message = `Could not write ${relPath} for the review of ${workerThreadId} after 3 attempts: ${String(error)}. ${consequence}`;
     // The alert is the last resort; its own failure is logged rather than thrown after the reviewer has launched.
     if (row?.chief_thread_id) await Promise.resolve().then(() => host.alertChief(row, `${relPath.replace(/\.[^.]+$/, "")}:${workerThreadId}`, message)).catch((alertError) => host.logError(`${message} The Chief alert also failed: ${String(alertError)}`));
     else host.logError(message);
@@ -341,7 +324,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
     for (const target of covered) {
       const slice = await impactSlice(target.row, target.head, projectDir, Math.min(sliceBudget, Math.max(5, Math.floor(30 / targets.length))))
         .catch((error): { skipped: string } => ({ skipped: clip(String(error), 200) }));
-      impactSlices.push({ threadId: target.row.thread_id, branch: target.head?.branch ?? target.row.branch, ...slice });
+      impactSlices.push({ threadId: target.row.thread_id, branch: target.head.branch, ...slice });
       if (!("skipped" in slice)) sliceBudget -= slice.entries;
     }
     const hostId = await host.projectHost(worker.project_id);
@@ -391,7 +374,6 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const briefTarget = ({ row, head: pinned }: CoveredTarget<Row>): BriefTarget => ({
         threadId: row.thread_id, title: row.title, prUrl: row.pr_url, branch: row.branch, reportSeq: row.report_seq,
         hasResult: !!row.result, reportPath: row.report_path, head: pinned,
-        ...(pinned ? {} : { planBase: deps.plan.planBaseOf?.(row) ?? null }),
         kind: row.kind, lane: laneOf(row), earlier: earlier.get(row.thread_id) ?? [],
         excerpts: ["Deviations from plan", "Automated Verification"].flatMap((name) => { const text = row.result ? sectionOf(row.result, name)?.trim() : undefined; return text ? [`### ${name} (excerpt)`, clip(text, 1_500)] : []; }),
       });
@@ -435,12 +417,11 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       // Files for the reviewer go under Chief's data folder on its host, in a folder unique to this attempt, before the spawn: their absolute
       // path is rendered literally into the prompt, and the reviewer's own storage is not known until it exists.
       const folder = `review-${mine.row.report_seq}/${randomUUID().slice(0, 8)}`;
-      const subject = `the review of ${workerThreadId}`;
       const toArtifact = (relPath: string, body: string) => host.writeArtifact(workerThreadId, worker.project_id, relPath, body, hostId ?? undefined);
       // review-context.md lands before the launch, so a launched reviewer's prompt never names a file that was not written.
       const context = reviewContext(briefInput);
       const contextPath = context
-        ? await writeStorage(`${folder}/review-context.md`, context, workerThreadId, "The context is inlined into the reviewer prompt instead.", toArtifact, subject)
+        ? await writeStorage(`${folder}/review-context.md`, context, workerThreadId, "The context is inlined into the reviewer prompt instead.", toArtifact)
         : null;
       const { prompt, targets: helperTargets, helperContext, helperSlice } = reviewBrief({ ...briefInput, contextPath });
       const lenses = firstReviewer ? loadLenses() : [];
@@ -452,7 +433,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       for (;;) {
         written = [];
         for (const lens of offered) {
-          const path = await writeStorage(`${folder}/review-helper-${lens.id}.md`, helperPrompt({ targets: helperTargets, context: helperContext, slice: helperSlice, lens, offered }), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
+          const path = await writeStorage(`${folder}/review-helper-${lens.id}.md`, helperPrompt({ targets: helperTargets, context: helperContext, slice: helperSlice, lens, offered }), workerThreadId, "The reviewer reviews this lens itself.", toArtifact);
           if (path) written.push({ ...lens, path });
         }
         if (written.length === 0 || written.length === offered.length) break;

@@ -45,13 +45,16 @@ export const unlessDeadline = <T>(fallback: T) => (error: Error): T => { if (err
 
 type Fetch = (git: ReturnType<typeof gitWithin>, refs: string[]) => Promise<string>;
 
+/** The git arguments that read origin's default branch. */
+export const ORIGIN_HEAD = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"];
+
 /** Fetches `head.base` with `head.branch` in one fetch and returns `origin/<base>`, or `{ skipped }`; a git "deadline" error rethrows.
  * With no base, the branch is fetched first: on some git versions that fetch creates origin/HEAD (remote.<name>.followRemoteHEAD), so it is read only after. */
 export async function fetchRange(git: ReturnType<typeof gitWithin>, shared: Fetch | undefined, head: { branch: string; base?: string }): Promise<string | { skipped: string }> {
   const fetch = (refs: string[]) => (shared ? shared(git, refs) : git(["fetch", "--no-tags", "origin", ...refs])).then(() => true, unlessDeadline(false));
   if (head.base) return await fetch([head.base, head.branch]) ? `origin/${head.base}` : { skipped: `could not fetch origin/${head.base} and origin/${head.branch}` };
   if (!await fetch([head.branch])) return { skipped: `could not fetch origin/${head.branch}` };
-  const baseRef = (await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).catch(unlessDeadline(""))).trim();
+  const baseRef = (await git(ORIGIN_HEAD).catch(unlessDeadline(""))).trim();
   if (!baseRef) return { skipped: "origin/HEAD not set" };
   // A stale default branch would pull its newer commits into the range: a failed fetch skips the check.
   return await fetch([baseRef.replace(/^origin\//, "")]) ? baseRef : { skipped: `could not fetch ${baseRef}` };

@@ -139,7 +139,7 @@ export async function pointResearchBase(opts: { cwd: string; env: NodeJS.Process
     try {
       await fetchOriginBranch(fetchGit, base);
     } catch (error) {
-      fetchError = ((error as Error)?.message === "deadline" ? "timed out" : oneLine(error)) || "git fetch failed";
+      fetchError = skippedOf(error, "").skipped || "git fetch failed";
     }
     const sha = (await git(["rev-parse", "--verify", "-q", remote], true)).trim();
     if (!sha) return { skipped: `no origin/${base} ref` };

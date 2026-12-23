@@ -17,7 +17,6 @@ interface LedgerRow {
   thread_id: string;
   replaces_thread_id: string | null;
   report_seq: number;
-  created_at: number;
   state: string;
 }
 
