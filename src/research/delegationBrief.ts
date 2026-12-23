@@ -1,4 +1,5 @@
-import { MAX_CHAIN_HEADS, MAX_WAVES, findingLines } from "../report/reportIntake";
+import { findingLines } from "../report/reportIntake";
+import { MAX_CHAIN_HEADS, MAX_WAVES } from "../reportLimits";
 import { type WorkerKind } from "../core/roles";
 import { isWriter } from "../plan/waveSchedule";
 import type { FailEntry } from "../types";

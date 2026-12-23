@@ -1,4 +1,4 @@
-import { MAX_STORED_WAVES } from "../report/reportIntake";
+import { MAX_STORED_WAVES } from "../reportLimits";
 import { roleSchema, workerKindSchema } from "../core/roles";
 import { failEntry } from "../types";
 import { clip } from "../core/text";
