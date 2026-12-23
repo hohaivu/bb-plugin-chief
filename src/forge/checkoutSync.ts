@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { gitWithin } from "../review/impactSlice";
+import { errorLine, gitWithin, unlessDeadline } from "../review/impactSlice";
 
 // Node built-ins only and erasable types only, so `node` can import this file directly.
 // Nothing here races a git call: every call is awaited until its child exits, so a returned function leaves no git running.
@@ -10,7 +10,13 @@ export type FastForward = { from: string; to: string } | { skipped: string };
 /** The merge starts only with a full per-try git timeout left, so a deadline never kills it halfway through the working tree. */
 export const MERGE_MIN_MS = 10_000;
 
-const oneLine = (value: unknown) => String(value instanceof Error ? value.message : value).replace(/\s+/g, " ").trim().slice(0, 200);
+const oneLine = (value: unknown) => errorLine(value).slice(0, 200);
+
+/** The result of a failed run: the deadline reads as a timeout, any other error names the `step` that failed, if one did. */
+function skippedOf(error: unknown, step: string): { skipped: string } {
+  if ((error as Error)?.message === "deadline") return { skipped: "timed out" };
+  return { skipped: step ? `${step}: ${oneLine(error)}` : oneLine(error) };
+}
 
 /** Moves the checkout at `cwd` to `origin/<branch>` with `git merge --ff-only`, or leaves it as it is. `deadline` is absolute (epoch ms). Never throws. */
 export async function fastForward(opts: { cwd: string; env: NodeJS.ProcessEnv; branch: string; deadline: number }): Promise<FastForward> {
@@ -35,8 +41,7 @@ export async function fastForward(opts: { cwd: string; env: NodeJS.ProcessEnv; b
     await git(["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", remote], false, MERGE_MIN_MS);
     return { from, to };
   } catch (error) {
-    if ((error as Error)?.message === "deadline") return { skipped: "timed out" };
-    return { skipped: step ? `${step}: ${oneLine(error)}` : oneLine(error) };
+    return skippedOf(error, step);
   }
 }
 
@@ -50,7 +55,7 @@ export function isLiteralBranchName(branch: string): boolean {
 }
 
 const gitOk = (git: ReturnType<typeof gitWithin>, args: string[]) =>
-  git(args).then(() => true, (error: Error) => { if (error.message === "deadline") throw error; return false; });
+  git(args).then(() => true, unlessDeadline(false));
 
 function fetchOriginBranch(git: ReturnType<typeof gitWithin>, branch: string) {
   // --refmap= ignores configured fetch mappings, so no other local ref (e.g. +refs/heads/*:refs/heads/*) is written by this fetch.
@@ -104,8 +109,7 @@ export async function pointBranchAtOrigin(opts: { cwd: string; env: NodeJS.Proce
     await git(["update-ref", "--no-deref", local, to, from]);
     return { from: from || to, to };
   } catch (error) {
-    if ((error as Error)?.message === "deadline") return { skipped: "timed out" };
-    return { skipped: step ? `${step}: ${oneLine(error)}` : oneLine(error) };
+    return skippedOf(error, step);
   }
 }
 
@@ -145,16 +149,16 @@ export async function pointResearchBase(opts: { cwd: string; env: NodeJS.Process
       const owners = (await git(["config", "--local", "--get-all", ownerKey], true)).split("\n").map((line) => line.trim()).filter(Boolean);
       if (!owners.includes(from)) return { skipped: `local ${ref} already exists and is not managed by Chief` };
       if (await branchInUse(git, opts.env, local, deadline)) return { skipped: `local ${ref} is checked out or being rebased in a worktree` };
-      if (from === sha) return { ref, sha, ...(fetchError ? { fetchError } : {}) };
     }
-    step = "git update-ref failed";
-    await git(["update-ref", "--no-deref", local, sha, from]);
-    step = "git config failed";
-    await git(["config", "--local", "--replace-all", ownerKey, sha]);
+    if (from !== sha) {
+      step = "git update-ref failed";
+      await git(["update-ref", "--no-deref", local, sha, from]);
+      step = "git config failed";
+      await git(["config", "--local", "--replace-all", ownerKey, sha]);
+    }
     return { ref, sha, ...(fetchError ? { fetchError } : {}) };
   } catch (error) {
-    if ((error as Error)?.message === "deadline") return { skipped: "timed out" };
-    return { skipped: step ? `${step}: ${oneLine(error)}` : oneLine(error) };
+    return skippedOf(error, step);
   }
 }
 

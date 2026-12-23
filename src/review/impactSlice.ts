@@ -37,29 +37,21 @@ export function gitWithin(cwd: string, env: NodeJS.ProcessEnv, deadline: number,
   };
 }
 
-/** Whether `previousSha` is an ancestor of `head.sha` in the checkout at `cwd`, git only. Never throws: anything else is `{ skipped }`. */
-export async function reviewedAncestry(opts: { cwd: string; env: NodeJS.ProcessEnv; previousSha: string; head: { branch: string; sha: string }; deadlineMs: number }): Promise<{ ancestor: true } | { skipped: string }> {
-  try {
-    const git = gitWithin(opts.cwd, opts.env, Date.now() + opts.deadlineMs);
-    await git(["fetch", "origin", opts.head.branch]).catch(() => undefined);
-    // Exit 0 only: 1 (not an ancestor) and 128 (a commit is missing) both throw.
-    await git(["merge-base", "--is-ancestor", opts.previousSha, opts.head.sha]);
-    return { ancestor: true };
-  } catch (error) {
-    const message = String((error as Error)?.message ?? error).replace(/\s+/g, " ").trim().slice(0, 200);
-    return { skipped: `${opts.previousSha.slice(0, 12)} is not an ancestor of ${opts.head.sha.slice(0, 12)} (force-push or rebase?), or the check failed: ${message}` };
-  }
-}
+/** An error on one line; each caller cuts its own length. */
+export const errorLine = (error: unknown) => String((error as Error)?.message ?? error).replace(/\s+/g, " ").trim();
+
+/** A rejection handler: a git "deadline" error rethrows, any other error gives `fallback`. */
+export const unlessDeadline = <T>(fallback: T) => (error: Error): T => { if (error.message === "deadline") throw error; return fallback; };
 
 type Fetch = (git: ReturnType<typeof gitWithin>, refs: string[]) => Promise<string>;
 
 /** Fetches `head.base` with `head.branch` in one fetch and returns `origin/<base>`, or `{ skipped }`; a git "deadline" error rethrows.
  * With no base, the branch is fetched first: on some git versions that fetch creates origin/HEAD (remote.<name>.followRemoteHEAD), so it is read only after. */
 export async function fetchRange(git: ReturnType<typeof gitWithin>, shared: Fetch | undefined, head: { branch: string; base?: string }): Promise<string | { skipped: string }> {
-  const fetch = (refs: string[]) => (shared ? shared(git, refs) : git(["fetch", "--no-tags", "origin", ...refs])).then(() => true, (error: Error) => { if (error.message === "deadline") throw error; return false; });
+  const fetch = (refs: string[]) => (shared ? shared(git, refs) : git(["fetch", "--no-tags", "origin", ...refs])).then(() => true, unlessDeadline(false));
   if (head.base) return await fetch([head.base, head.branch]) ? `origin/${head.base}` : { skipped: `could not fetch origin/${head.base} and origin/${head.branch}` };
   if (!await fetch([head.branch])) return { skipped: `could not fetch origin/${head.branch}` };
-  const baseRef = (await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).catch((error: Error) => { if (error.message === "deadline") throw error; return ""; })).trim();
+  const baseRef = (await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).catch(unlessDeadline(""))).trim();
   if (!baseRef) return { skipped: "origin/HEAD not set" };
   // A stale default branch would pull its newer commits into the range: a failed fetch skips the check.
   return await fetch([baseRef.replace(/^origin\//, "")]) ? baseRef : { skipped: `could not fetch ${baseRef}` };
@@ -76,11 +68,11 @@ export async function docsCommits(opts: {
   /** Runs `git fetch --no-tags origin <refs>`; a completion passes its shared one so the snapshot reuses the same fetch. */
   fetch?: Fetch;
 }): Promise<{ commits: DocsCommit[]; head: string; base: string } | { skipped: string }> {
-  const { branch, sha, base } = opts.head;
+  const { branch, sha } = opts.head;
   try {
     const git = gitWithin(opts.cwd, opts.env, Date.now() + opts.deadlineMs);
-    const ok = (run: Promise<string>) => run.then(() => true, (error: Error) => { if (error.message === "deadline") throw error; return false; });
-    const read = (args: string[]) => git(args).then((out) => out.trim() || null, (error: Error) => { if (error.message === "deadline") throw error; return null; });
+    const ok = (run: Promise<string>) => run.then(() => true, unlessDeadline(false));
+    const read = (args: string[]) => git(args).then((out) => out.trim() || null, unlessDeadline(null));
     const found = await fetchRange(git, opts.fetch, opts.head);
     if (typeof found !== "string") return found;
     const baseRef = found;
@@ -102,7 +94,7 @@ export async function docsCommits(opts: {
     });
     return { commits, head: headSha, base: baseRef };
   } catch (error) {
-    return { skipped: String((error as Error)?.message ?? error).replace(/\s+/g, " ").trim().slice(0, 200) };
+    return { skipped: errorLine(error).slice(0, 200) };
   }
 }
 
@@ -192,7 +184,7 @@ export async function computeImpactSlice(opts: {
     if (!base) return { skipped: `commit ${opts.baseRef} not found locally` };
     const mb = (await git(["merge-base", base, sha])).trim();
     // A failed lookup is unknown (null), never empty; only the deadline aborts the slice.
-    const lookup = <T>(args: string[], read: (out: string) => T) => git(args).then(read, (error: Error): null => { if (error.message === "deadline") throw error; return null; });
+    const lookup = <T>(args: string[], read: (out: string) => T) => git(args).then(read, unlessDeadline(null));
     const paths = await lookup(["diff", "--name-only", "-z", "--no-renames", mb, sha], (out) => out.split("\0").filter(Boolean));
     const docsHistory = await lookup(["log", "--no-merges", "--format=%H", "-n", "1", `${mb}..${sha}`, "--", "docs/"], (out) => out.trim() !== "");
     attrDir = await mkdtemp(join(tmpdir(), "chief-slice-"));

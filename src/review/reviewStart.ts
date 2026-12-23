@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { verdictPreview } from "../research/delegationBrief";
-import { computeImpactSlice, gitWithin, reviewedAncestry, type ImpactSlice } from "./impactSlice";
+import { computeImpactSlice, gitWithin, type ImpactSlice } from "./impactSlice";
 import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
 import { helperPrompt, lensSection, loadLenses, type Lens } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
@@ -131,8 +131,8 @@ interface CoveredTarget<Row> { row: Row; head: PinnedHead | null }
  * (one 30-entry budget across the targets), the brief, the launch with its ledger identity, the review-context.md write
  * (retries, then a Chief alert) and retiring the reviews it supersedes, and it answers with the reply text.
  *
- * Impact slices and ancestry are optional enrichment: they never throw and never refuse a review, but the launch waits for them
- * (sequential, at most 30 s per slice and 20 s per ancestry check, host lookup included). Required local results
+ * Impact slices are optional enrichment: they never throw and never refuse a review, but the launch waits for them
+ * (sequential, at most 30 s per slice, host lookup included). Required local results
  * (the Report, the Chief alert) never pass through this module.
  *
  * `caller` is the active Chief's row; the handler has already checked it. */
