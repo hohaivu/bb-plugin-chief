@@ -1,5 +1,5 @@
 import { type SegmentState } from "../plan/planProgress";
-import { type ManagedRow } from "../types";
+import { type ManagedRow, terminal } from "../types";
 import { clip } from "../core/text";
 import { spawnMetadataSchema, type TodoRow } from "../tools/shapes";
 import type { Ctx } from "./context";
@@ -10,7 +10,7 @@ const MAX_DECISIONS = 8;
 const MAX_DECISION_LENGTH = 300;
 
 export function createRoster(ctx: Ctx) {
-  const { bb, db, ledger, planWavesFor, progress, sideLane, store, todosForProject } = ctx;
+  const { db, ledger, planWavesFor, progress, sideLane, store, todosForProject } = ctx;
   function rosterFor(projectId: string, includeComplete = false) {
     return store.all().filter((row) => row.project_id === projectId && (includeComplete || row.state !== "complete"));
   }
@@ -84,11 +84,10 @@ export function createRoster(ctx: Ctx) {
       .slice(0, 3);
   }
 
-  const INACTIVE_CHIEF_STATES = ["complete", "archived", "deleted"];
   /** A superseded Chief (spawnChief already marked it complete/archived/deleted and
    * handed its workers to the replacement) must not still be able to act as Chief. */
   function isActiveChief(caller: ManagedRow | undefined): caller is ManagedRow {
-    return !!caller && caller.role === "chief" && !INACTIVE_CHIEF_STATES.includes(caller.state);
+    return !!caller && caller.role === "chief" && !terminal(caller.state);
   }
 
   /** A Coordinator is a Chief row with coordinator=1 (COORD-1). Nothing clears the flag. */
@@ -100,7 +99,7 @@ export function createRoster(ctx: Ctx) {
   function liveCoordinatorId(row: ManagedRow | undefined): string | undefined {
     const link = row?.coordinator_thread_id;
     const coordinator = link ? store.get(link) : undefined;
-    return link && isCoordinator(coordinator) && !INACTIVE_CHIEF_STATES.includes(coordinator!.state) ? link : undefined;
+    return link && isCoordinator(coordinator) && !terminal(coordinator!.state) ? link : undefined;
   }
 
   /** Work moves from previous to next only when next has no live Coordinator of its own, or the same one. */
@@ -183,7 +182,6 @@ export function createRoster(ctx: Ctx) {
     return [];
   }
 
-  /** One row's full detail block, reused by chief_roster and bb chief status. */
   /** The roster's plan-review lines: a planner's review status, a revision's original, a plan advisor's planner. */
   function planReviewLines(row: ManagedRow): string[] {
     if (row.role === "advisor" && row.plan_thread_id) return [`${ctx.planReview.reviewsEpic(row) ? "reviews epic" : "reviews plan"}: ${row.plan_thread_id}`];
@@ -284,15 +282,14 @@ export function createRoster(ctx: Ctx) {
       const counts = list.flatMap((row) => eventCounts.get(row.thread_id) ?? []);
       return { approve: sum(counts.map((c) => c.approve)), request_changes: sum(counts.map((c) => c.request_changes)) };
     };
-    const terminal = ["complete", "archived", "deleted"];
     const perTask = [...groups].filter(([, list]) => list.some((row) => row.role === "planner" || row.role === "worker")).map(([key, list]) => {
       const planner = list.find((row) => row.role === "planner");
       const workers = list.filter((row) => row.role === "worker").sort((a, b) => a.created_at - b.created_at);
       const latest = workers.at(-1);
       // A worker completed before its plan's final wave means the plan stopped mid-way: dropped.
-      const status = !latest ? (planner && terminal.includes(planner.state) ? "dropped" : "open")
+      const status = !latest ? (planner && terminal(planner.state) ? "dropped" : "open")
         : latest.state === "complete" && progress.onFinalWave(latest) ? "completed"
-        : terminal.includes(latest.state) ? "dropped"
+        : terminal(latest.state) ? "dropped"
         : "open";
       const waves = key.startsWith("plan:") ? new Set(workers.map((row) => row.plan_wave)).size : 1;
       const verdicts = verdictsOf(list);
@@ -314,10 +311,10 @@ export function createRoster(ctx: Ctx) {
     });
     const times = perTask.map((task) => task.wallTimeMs).filter((ms): ms is number => ms !== null).sort((a, b) => a - b);
     const mid = times.length >> 1;
-    const statsSince = (db.prepare(`SELECT value FROM plugin_meta WHERE key='stats_since'`).get() as { value: string } | undefined)?.value;
-    const since = statsSince === undefined ? null : Number(statsSince);
-    const eventsSince = (db.prepare(`SELECT value FROM plugin_meta WHERE key='failure_events_since'`).get() as { value: string } | undefined)?.value;
-    const exactSince = eventsSince === undefined ? null : Number(eventsSince);
+    const statsSince = ctx.metaValue("stats_since");
+    const since = statsSince === null ? null : Number(statsSince);
+    const eventsSince = ctx.metaValue("failure_events_since");
+    const exactSince = eventsSince === null ? null : Number(eventsSince);
     const count = (status: string) => perTask.filter((task) => task.status === status).length;
     const todoCount = (state: TodoRow["state"]) => todos.filter((todo) => todo.state === state).length;
     const { approve, request_changes: requestChanges } = verdictsOf(rows);
@@ -471,11 +468,11 @@ export function createRoster(ctx: Ctx) {
 
   /** The Pending block exactly as chief_roster prints it. */
   function pendingBlock(chiefThreadId: string, includeWaiting = false, limit = 6_000, includeOthers = false) {
-    const rows = [...rosterForChief(chiefThreadId)].filter((row) => row.thread_id !== chiefThreadId).reverse();
+    const rows = rosterForChief(chiefThreadId).filter((row) => row.thread_id !== chiefThreadId).reverse();
     const shown = new Set(rows.map((row) => row.thread_id));
     const standalone = ctx.openEscalationsForChief(chiefThreadId).filter((e) => !e.thread_id || !shown.has(e.thread_id)).map((e) => ctx.escalationPendingLine(e, chiefThreadId));
     return clipPendingBlock(pendingLines(rows, todoLines(store.get(chiefThreadId)?.project_id, !includeWaiting, chiefThreadId, !includeOthers), standalone), limit);
   }
-  return { INACTIVE_CHIEF_STATES, belongsToChief, chiefStats, controlledTarget, controlsThread, isActiveChief, isCoordinator, isLinkedChild, compatibleSuccessor, liveCoordinatorId, pendingBlock, pendingLines, replacesCall, requireChiefCaller, rerouteSteps, resolveTarget, rosterFor, rosterForChief, rosterRowLines, statsText, taskReviews, todoLine, todoLines };
+  return { belongsToChief, chiefStats, controlledTarget, controlsThread, isActiveChief, isCoordinator, isLinkedChild, compatibleSuccessor, liveCoordinatorId, pendingBlock, pendingLines, replacesCall, requireChiefCaller, rerouteSteps, resolveTarget, rosterFor, rosterForChief, rosterRowLines, statsText, taskReviews, todoLine, todoLines };
 }
 

@@ -77,9 +77,6 @@ export function createCore(ctx: Ctx) {
   const reviewerFails = db.prepare<[string]>(
     `SELECT r.fails FROM managed_threads r JOIN review_targets t ON t.reviewer_thread_id=r.thread_id WHERE r.role='reviewer' AND t.worker_thread_id=? AND r.fails IS NOT NULL ORDER BY r.created_at DESC, r.rowid DESC`,
   );
-  const existingBranchReview = db.prepare<[string, string, string]>(
-    `SELECT * FROM managed_threads WHERE role='reviewer' AND worker_thread_id IS NULL AND chief_thread_id=? AND project_id=? AND branch=? AND state NOT IN ('complete','archived','deleted') ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-  );
   // An alert to a Chief that is complete, archived or deleted can never land (handOver
   // retargets a superseded Chief's alerts), so it must not hold one of the 100 retry slots.
   // A pending Coordinator receipt (not ended) to a dead target is still selected so deliverAlert can settle it stale; deliverAlert never sends it.
@@ -124,7 +121,7 @@ export function createCore(ctx: Ctx) {
   const upsertCooldown = db.prepare<[string, string, number, string, number]>(
     `INSERT INTO provider_cooldowns (provider_id, model, until_at, reason, updated_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(provider_id, model) DO UPDATE SET until_at=MAX(until_at, excluded.until_at), reason=excluded.reason, updated_at=excluded.updated_at`,
-  ); // set once the state the sweep reads is initialised
+  );
   // The sweep follows a reload only once pendingReady, as before the store existed.
   const store = createThreadStore<ManagedRow>(db, {
     onReload: (owner) => {
@@ -133,14 +130,11 @@ export function createCore(ctx: Ctx) {
       void ctx.sweep(owner);
     },
   });
-  const ledger = createReviewLedger<ManagedRow>(db, store.get, { busy: (status) => BUSY_STATUSES.has(status) });
+  const busy = (status: string) => BUSY_STATUSES.has(status);
+  const ledger = createReviewLedger<ManagedRow>(db, store.get, { busy });
   const schedule = createWaveSchedule<ManagedRow>(store.rows, (row) => row.plan_wave == null && store.isGateActor(row.thread_id));
-  const { planWavesFor, isDesignWave, latestWorker, latestSideWriter, specWave, reviewTargetsFor, coexists, sideLane, specWriters, taskWriters, writerPending, chainOwner, chainStarted, planBase, planBaseOf, stackSources } = schedule;
-
-  const progress = createPlanProgress<ManagedRow>(store.rows, schedule, ledger, { terminal, busy: (status) => BUSY_STATUSES.has(status) });
-  const { onSpecChain } = progress;
-  const planReview = createPlanReview<ManagedRow>(store.all, store.get, (status) => BUSY_STATUSES.has(status));
+  const progress = createPlanProgress<ManagedRow>(store.rows, schedule, ledger, { terminal, busy });
+  const planReview = createPlanReview<ManagedRow>(store.all, store.get, busy);
   const plans = createPlanLifecycle<ManagedRow>(store, schedule, ledger, (planner: ManagedRow): string | null => ctx.planReviewRefusal(planner));
-  return { activeChiefForProject, anyCooldown, chainOwner, chainStarted, planBase, planBaseOf, stackSources, chiefCountForProject, closedTodosForProject, coexists, cooldownFor, db, insertTodo, isDesignWave, latestChiefForProject, latestSideWriter, latestWorker, ledger, onSpecChain, pendingAlerts, planReview, planWavesFor, plans, progress, reviewTargetsFor, reviewerFails, roleModelPoolRows, roleModelRow, schedule, settings, sideLane, specWave, specWriters, store, taskWriters, todoById, todosForProject, updateTodo, upsertCooldown, writerPending };
+  return { ...schedule, activeChiefForProject, anyCooldown, chiefCountForProject, closedTodosForProject, cooldownFor, db, insertTodo, latestChiefForProject, ledger, onSpecChain: progress.onSpecChain, pendingAlerts, planReview, plans, progress, reviewerFails, roleModelPoolRows, roleModelRow, schedule, settings, store, todoById, todosForProject, updateTodo, upsertCooldown };
 }
-

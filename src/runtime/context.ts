@@ -110,6 +110,7 @@ export interface Ctx {
   toManaged: ReturnType<typeof createSweep>["toManaged"];
   catalogReader: ReturnType<typeof createSettingsRuntime>["catalogReader"];
   chiefForProject: ReturnType<typeof createSettingsRuntime>["chiefForProject"];
+  chiefPermissionMode: ReturnType<typeof createSettingsRuntime>["chiefPermissionMode"];
   cooldownError: ReturnType<typeof createSettingsRuntime>["cooldownError"];
   defaultHostId: ReturnType<typeof createSettingsRuntime>["defaultHostId"];
   discover: ReturnType<typeof createSettingsRuntime>["discover"];
@@ -119,6 +120,7 @@ export interface Ctx {
   hasAlternatePoolModel: ReturnType<typeof createSettingsRuntime>["hasAlternatePoolModel"];
   hostFallback: ReturnType<typeof createSettingsRuntime>["hostFallback"];
   lifecycleOwner: ReturnType<typeof createSettingsRuntime>["lifecycleOwner"];
+  metaValue: ReturnType<typeof createSettingsRuntime>["metaValue"];
   owningChief: ReturnType<typeof createSettingsRuntime>["owningChief"];
   permissionModeFor: ReturnType<typeof createSettingsRuntime>["permissionModeFor"];
   pickPoolModels: ReturnType<typeof createSettingsRuntime>["pickPoolModels"];
@@ -231,7 +233,6 @@ export interface Ctx {
   reconcile: ReturnType<typeof createLifecycle>["reconcile"];
   reconcileThread: ReturnType<typeof createLifecycle>["reconcileThread"];
   turnMissingReport: ReturnType<typeof createLifecycle>["turnMissingReport"];
-  INACTIVE_CHIEF_STATES: ReturnType<typeof createRoster>["INACTIVE_CHIEF_STATES"];
   belongsToChief: ReturnType<typeof createRoster>["belongsToChief"];
   chiefStats: ReturnType<typeof createRoster>["chiefStats"];
   controlledTarget: ReturnType<typeof createRoster>["controlledTarget"];

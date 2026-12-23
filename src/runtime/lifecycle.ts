@@ -1,5 +1,5 @@
 import { createReportIntake } from "../report/reportIntake";
-import { type ManagedRow } from "../types";
+import { type ManagedRow, terminal } from "../types";
 import { clip } from "../core/text";
 import { spawnMetadataSchema } from "../tools/shapes";
 import { transientFailure } from "./util";
@@ -147,7 +147,7 @@ export function createLifecycle(ctx: Ctx) {
     }
   }
 
-  async function lifecycle(kind: string, thread: { id: string; status?: string }, lastText?: string | null) {
+  async function lifecycle(kind: "active" | "idle" | "failed" | "archived" | "deleted", thread: { id: string; status?: string }, lastText?: string | null) {
     // Before the early returns: the blocker may be unmanaged, hidden, or already complete.
     if ((kind === "idle" || kind === "failed") && ctx.state.pendingReady) void ctx.sweep();
     const row = store.get(thread.id);
@@ -156,27 +156,20 @@ export function createLifecycle(ctx: Ctx) {
     // planner waiting on its final-wave worker still sees it complete; only a delete moves it.
     if (row.state === "complete" && kind !== "deleted") return;
     const now = Date.now();
+    if (kind === "active") {
+      // active_cycle counts turns and active_since marks the turn start, so per-turn receipts and the active stall work.
+      const enteringActive = row.state !== "active";
+      store.markActive(thread.id, thread.status ?? "active", enteringActive ? now : row.active_since ?? now, enteringActive, now);
+    } else {
+      // A worker's idle turn keeps what it reported.
+      const state = kind === "idle" && row.role !== "chief" && ["ready", "blocked", "complete"].includes(row.state) ? row.state : kind;
+      store.recordState(thread.id, state, thread.status ?? kind, now);
+    }
     if (row.role === "chief") {
-      const state = kind === "active" ? "active"
-        : kind === "idle" ? "idle"
-          : kind === "failed" ? "failed"
-            : kind === "archived" ? "archived" : "deleted";
-      if (state === "active") {
-        // active_cycle counts a Chief's turns and active_since marks the turn start, so per-turn receipts and the active stall work.
-        const enteringActive = row.state !== "active";
-        store.markActive(thread.id, thread.status ?? "active", enteringActive ? now : row.active_since ?? now, enteringActive, now);
-      } else store.recordState(thread.id, state, thread.status ?? state, now);
       ctx.alertCoordinator(store.get(thread.id)!, { kind: "state" });
       return;
     }
-    if (kind === "active") {
-      const enteringActive = row.state !== "active";
-      store.markActive(thread.id, thread.status ?? "active", enteringActive ? now : row.active_since ?? now, enteringActive, now);
-      return;
-    }
-    const observed = kind === "idle" ? "idle" : kind === "failed" ? "failed" : kind === "archived" ? "archived" : "deleted";
-    const state = observed === "idle" && ["ready", "blocked", "complete"].includes(row.state) ? row.state : observed;
-    store.recordState(thread.id, state, thread.status ?? observed, now);
+    if (kind === "active") return;
     // Parent notifications are `stuck`, so BB no longer reports a turn that ended without chief_report: Chief hears it here, once per cycle.
     if (kind === "idle" && turnMissingReport(store.get(row.thread_id)!)) {
       const text = lastText || await ctx.lastOutput(row.thread_id);
@@ -191,9 +184,7 @@ export function createLifecycle(ctx: Ctx) {
     const transient = failure && transientFailure(failure.text);
     if (!failure || !transient) {
       // ponytail: a repeated failed event while already failed is the same failure, not a second one.
-      if (row.state !== "failed") {
-        store.countError(thread.id);
-      }
+      if (row.state !== "failed") store.countError(thread.id);
       // `error:` never `failed:`, so the legacy backfill never copies a non-transient failure; the outbox dedupes per cycle.
       if (!db.prepare(`SELECT 1 FROM alert_outbox WHERE dedupe_key=?`).get(`${row.thread_id}:error:${row.active_cycle}`)) ctx.observe.event("thread_failed", row, failure?.text);
       await ctx.alertChief(row, `error:${row.active_cycle}`, [
@@ -292,9 +283,10 @@ export function registerLifecycle(ctx: Ctx) {
       // (touchCallerChief), and its next event returns it to idle or active. Alerts from
       // open work follow the work; an alert whose source is already finished is not worth
       // a new Chief the user just deleted.
-      const orphanedChiefs = store.all().filter((row) =>
-        row.role === "chief" && (row.state === "archived" || row.state === "deleted")
-        && store.all().some((child) => child.chief_thread_id === row.thread_id && !["failed", "deleted", "archived", "complete"].includes(child.state)));
+      const rows = store.all();
+      const chiefsWithOpenWork = new Set(rows.filter((child) => child.state !== "failed" && !terminal(child.state)).map((child) => child.chief_thread_id));
+      const orphanedChiefs = rows.filter((row) =>
+        row.role === "chief" && (row.state === "archived" || row.state === "deleted") && chiefsWithOpenWork.has(row.thread_id));
       if (stopped()) return;
       for (const orphaned of orphanedChiefs) {
         if (stopped()) return;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { terminal } from "../types";
 import type { Ctx } from "../runtime/context";
 
 export function registerAttachTool(ctx: Ctx) {
@@ -17,7 +18,7 @@ export function registerAttachTool(ctx: Ctx) {
           const row = store.get(id);
           if (id === caller.thread_id) return "is you";
           if (!row || row.role !== "chief") return `is not a Chief row: run \`${ctx.host.commands.chief("adopt", "--thread", id)}\` first`;
-          if (ctx.INACTIVE_CHIEF_STATES.includes(row.state)) return `is ${row.state}`;
+          if (terminal(row.state)) return `is ${row.state}`;
           if (ctx.isCoordinator(row)) return "is a Coordinator";
           if (row.coordinator_thread_id === caller.thread_id) return own;
           if (ctx.liveCoordinatorId(row)) return `already belongs to Coordinator ${row.coordinator_thread_id}`;

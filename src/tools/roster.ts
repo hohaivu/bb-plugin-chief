@@ -1,4 +1,5 @@
 import { clip } from "../core/text";
+import { terminal } from "../types";
 import { z } from "zod";
 import { type TodoRow } from "./shapes";
 import type { Ctx } from "../runtime/context";
@@ -59,7 +60,7 @@ export function registerRosterTool(ctx: Ctx) {
       const head = `Decisions: ${ctx.host.commands.storageDir}/decisions.md\n`;
       if (ctx.isCoordinator(caller)) {
         const children = store.all().filter((row) => row.role === "chief" && row.coordinator_thread_id === caller.thread_id);
-        const live = children.filter((row) => !ctx.INACTIVE_CHIEF_STATES.includes(row.state));
+        const live = children.filter((row) => !terminal(row.state));
         const share = Math.floor(4_000 / Math.max(live.length, 1));
         // An idle child with a Need you from this turn is waiting for the owner, not for work.
         const needsOwner = (child: typeof children[number]) => {

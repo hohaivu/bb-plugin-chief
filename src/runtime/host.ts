@@ -1,6 +1,7 @@
 import { type ModelRole, modelRoleSchema, workerKindSchema } from "../core/roles";
 import { rpcContract } from "../rpcContract";
 import { clip } from "../core/text";
+import { terminal } from "../types";
 import { commandValues, fill, prompt, template } from "../prompts";
 import { spawnMetadataSchema } from "../tools/shapes";
 import { BUILT_IN_RULES } from "./prompts";
@@ -61,7 +62,7 @@ export function registerHost(ctx: Ctx) {
   } = chiefInstructions(ctx.host.commands);
   bb.agents.configure((context) => {
     const row = store.get(context.thread.id);
-    if (row && ["complete", "archived", "deleted"].includes(row.state)) return { tools: [], skills: [] };
+    if (row && terminal(row.state)) return { tools: [], skills: [] };
     // insertThread only runs after threads.spawn resolves, so the very first
     // configure() call for a brand-new thread can land before that row exists. The
     // role and chief seeded into pluginMetadata at spawn time cover that gap —

@@ -13,6 +13,11 @@ const RULES_FILE = "chief.md";
 
 const MODEL_DISCOVERY_TIMEOUT_MS = 5_000;
 
+/** The project source marked default, else the first. */
+export function defaultSource<S extends { isDefault?: boolean }>(project: { sources?: S[] }): S | undefined {
+  return project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
+}
+
 export function createSettingsRuntime(ctx: Ctx) {
   const { activeChiefForProject, anyCooldown, bb, cooldownFor, db, roleModelPoolRows, roleModelRow, settings, store } = ctx;
   /** `stopped` is the abandoned supervisor tick's check: the flight it starts creates and records nothing once it reads true (a caller that joins that flight then gets the rejection). */
@@ -46,8 +51,12 @@ export function createSettingsRuntime(ctx: Ctx) {
     }
   }
 
+  function metaValue(key: string): string | null {
+    return (db.prepare(`SELECT value FROM plugin_meta WHERE key=?`).get(key) as { value: string } | undefined)?.value ?? null;
+  }
+
   function storedSectionId() {
-    return (db.prepare(`SELECT value FROM plugin_meta WHERE key='section_id'`).get() as { value: string } | undefined)?.value ?? null;
+    return metaValue("section_id");
   }
 
   /** `stopped` is the abandoned supervisor tick's check: a read already dispatched writes no cache once it reads true. */
@@ -160,10 +169,14 @@ export function createSettingsRuntime(ctx: Ctx) {
     });
   }
 
+  async function chiefPermissionMode(chiefThreadId: string): Promise<PermissionMode | null> {
+    return (await ctx.host.threads.defaults(chiefThreadId).catch(() => null))?.permissionMode ?? null;
+  }
+
   /** Chief's thread permission mode when the provider (else the project default) explicitly declares it; null otherwise. Fails closed: an unresolved host or provider, failed discovery or an undeclared capability gives null.
    * `chiefMode`, when given, is a snapshot of Chief's mode already read for this launch: one read checks several providers. */
   async function permissionModeFor(chiefThreadId: string, hostId: string | null, projectId: string, providerId: string | undefined, chiefMode?: PermissionMode | null): Promise<PermissionMode | null> {
-    const mode = chiefMode !== undefined ? chiefMode : (await ctx.host.threads.defaults(chiefThreadId).catch(() => null))?.permissionMode ?? null;
+    const mode = chiefMode !== undefined ? chiefMode : await chiefPermissionMode(chiefThreadId);
     if (!mode) return null;
     const provider = providerId ?? (await ctx.host.projects.defaults(projectId).catch(() => null))?.providerId;
     if (!hostId || !provider) return null;
@@ -246,16 +259,16 @@ export function createSettingsRuntime(ctx: Ctx) {
     }
   }
 
-  /**
-   * Spawn arguments for a role. No selection, an unknown host, or a selection
-   * the machine can no longer serve all fall through to BB's own defaults —
-   * a stale pick must not block the work.
-   */
   // Spread into child spawns only; BB cascades archive/delete from the owner.
   async function lifecycleOwner(chiefThreadId: string | null) {
     return chiefThreadId && (await settings.get()).cascadeArchive ? { lifecycleOwnerThreadId: chiefThreadId } : {};
   }
 
+  /**
+   * Spawn arguments for a role. No selection, an unknown host, or a selection
+   * the machine can no longer serve all fall through to BB's own defaults —
+   * a stale pick must not block the work.
+   */
   async function execution(role: ModelRole, hostId: string | null) {
     const fallback = MODEL_FALLBACK[role];
     const selection = hostId === null
@@ -288,11 +301,7 @@ export function createSettingsRuntime(ctx: Ctx) {
   ): Promise<Array<Partial<ModelSelection>>> {
     if (count <= 0) return [];
     const fallbackDefault = async (): Promise<Array<Partial<ModelSelection>>> => {
-      if (anyCooldown.get(Date.now())) {
-        const target = await projectDefaults(projectId);
-        const cooling = target && cooldownError(target.providerId, target.model);
-        if (cooling) throw cooling;
-      }
+      if (anyCooldown.get(Date.now())) refuseCooling(await projectDefaults(projectId));
       return Array.from({ length: count }, () => ({}));
     };
     if (!hostId) return fallbackDefault();
@@ -400,10 +409,13 @@ export function createSettingsRuntime(ctx: Ctx) {
     if (isPooledRole(role)) return (await pickPoolModels(role, hostId, projectId, 1))[0]!;
     const selection = await execution(role, hostId);
     if (!anyCooldown.get(Date.now())) return selection;
-    const target = "providerId" in selection ? selection as { providerId: string; model: string } : await projectDefaults(projectId);
+    refuseCooling("providerId" in selection ? selection as { providerId: string; model: string } : await projectDefaults(projectId));
+    return selection;
+  }
+
+  function refuseCooling(target: { providerId: string; model: string } | null) {
     const cooling = target && cooldownError(target.providerId, target.model);
     if (cooling) throw cooling;
-    return selection;
   }
 
   function cooldownError(providerId: string, model: string) {
@@ -426,8 +438,7 @@ export function createSettingsRuntime(ctx: Ctx) {
     try {
       const project = await ctx.host.projects.get(projectId);
       if (stopped?.()) return null; // an abandoned tick starts no host lookup
-      const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
-      return source?.hostId ?? await defaultHostId();
+      return defaultSource(project)?.hostId ?? await defaultHostId();
     } catch (error) {
       bb.log.warn(`Could not resolve the machine for ${projectId}: ${String(error)}`);
       return null;
@@ -443,8 +454,7 @@ export function createSettingsRuntime(ctx: Ctx) {
   async function projectPath(projectId: string) {
     try {
       const project = await ctx.host.projects.get(projectId);
-      const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
-      return source?.path ?? null;
+      return defaultSource(project)?.path ?? null;
     } catch (error) {
       bb.log.warn(`Could not resolve the checkout path for ${projectId}: ${String(error)}`);
       return null;
@@ -475,6 +485,6 @@ export function createSettingsRuntime(ctx: Ctx) {
     return { chief, projectId };
   }
 
-  return { catalogReader, chiefForProject, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hasAlternatePoolModel, hostFallback, lifecycleOwner, owningChief, permissionModeFor, pickPoolModels, projectHost, refundPoolModels, projectHostId, projectName, projectPath, readRoleModel, readRoleModelPool, readRules, spawnExecution, storedSectionId, usableSelection, writeRoleModel, writeRoleModelPool };
+  return { catalogReader, chiefForProject, chiefPermissionMode, cooldownError, defaultHostId, discover, ensureSection, environmentHostId, execution, hasAlternatePoolModel, hostFallback, lifecycleOwner, metaValue, owningChief, permissionModeFor, pickPoolModels, projectHost, refundPoolModels, projectHostId, projectName, projectPath, readRoleModel, readRoleModelPool, readRules, spawnExecution, storedSectionId, usableSelection, writeRoleModel, writeRoleModelPool };
 }
 

@@ -6,7 +6,6 @@ import type { Ctx } from "./context";
 import { retryDue, stallThresholdMs } from "./core";
 import { BUSY_STATUSES } from "./constants";
 
-/** One worker a reviewer covers: the report and PR head its verdict is bound to. */
 interface AlertRow {
   dedupe_key: string;
   target_thread_id: string;
@@ -19,6 +18,9 @@ interface AlertRow {
   last_attempt_at: number | null;
   uncertain: number;
 }
+
+/** The id on an alert's last line, which a retry looks for. */
+const alertId = (dedupeKey: string) => createHash("sha1").update(dedupeKey).digest("hex").slice(0, 10);
 
 export function createAlerts(ctx: Ctx) {
   const { bb, db, pendingAlerts, store } = ctx;
@@ -40,7 +42,7 @@ export function createAlerts(ctx: Ctx) {
   /** One outbox row, once: a repeated key adds nothing and returns false. */
   function insertAlert(sourceId: string, targetId: string | null, dedupeKey: string, message: string, label = "Chief lifecycle alert") {
     // The last line is an id a retry finds in the target's queue or events; it is never clipped.
-    const id = createHash("sha1").update(dedupeKey).digest("hex").slice(0, 10);
+    const id = alertId(dedupeKey);
     // A Chief with an open Need you gets its reminder first, so no child event reads as the owner's answer.
     const banner = label === "Chief lifecycle alert" && targetId ? ctx.escalationAlertBanner(targetId) : null;
     return db.prepare(`INSERT OR IGNORE INTO alert_outbox
@@ -123,7 +125,7 @@ export function createAlerts(ctx: Ctx) {
       if (!alert || alert.delivered_at !== null) return true;
       // Every direct caller meets the same backoff and cap as the batch; a deferred row is not sent and not counted as delivered.
       // A Coordinator receipt whose target is dead can never land: it is settled stale when it no longer applies, else left unsent.
-      const deadTarget = key.includes(":coordinator-") && ["complete", "archived", "deleted"].includes(store.get(alert.target_thread_id)?.state ?? "");
+      const deadTarget = key.includes(":coordinator-") && terminal(store.get(alert.target_thread_id)?.state ?? "");
       if (alert.attempts > 0 || alert.uncertain || deadTarget) {
         if (alert.attempts > 0 && !retryDue(alert, Date.now())) return false;
         const stale = await stillDue(alert);
@@ -136,7 +138,7 @@ export function createAlerts(ctx: Ctx) {
         // A retry matches its earlier copy by the marker line, or by exact text for a row stored before markers.
         try {
           const text = clip(alert.message);
-          const marker = `[alert ${createHash("sha1").update(key).digest("hex").slice(0, 10)}]`;
+          const marker = `[alert ${alertId(key)}]`;
           const matches = (part: { type: string; text?: string }) => part.type === "text" && !!part.text && (part.text.includes(marker) || part.text === text);
           const queued = await bounded(() => ctx.host.threads.queued(alert.target_thread_id), ALERT_CALL_MS, signal);
           const alreadySent = queued.some((message) => message.content.some(matches))
