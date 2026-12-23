@@ -184,12 +184,19 @@ export function parsePullRequestRef(input: string): { target: string; repo: stri
   return { target, repo: null, forge: null };
 }
 
+/** One forge or git call in `cwd`, the server's own directory when null. */
+const forgeCli = (cli: string, args: string[], cwd: string | null) => execFileAsync(cli, args, { cwd: cwd ?? undefined, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() });
+
+const repoArgs = (repo: string | null) => repo ? ["--repo", repo] : [];
+
+const gitlabSha = <T>(mr: { sha?: T; diff_refs?: { head_sha?: T } }) => mr.sha ?? mr.diff_refs?.head_sha;
+
 /** The checkout's origin URL, or empty when it has none or git fails. */
-export const originUrl = (cwd: string) => execFileAsync("git", ["remote", "get-url", "origin"], { cwd, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() })
+export const originUrl = (cwd: string) => forgeCli("git", ["remote", "get-url", "origin"], cwd)
   .then((result) => result.stdout.trim(), () => "");
 
 /** The forge targets a pull request reference could live on, with its number and repo. */
-export async function pullRequestForges(pullRequest: string, cwd: string | null, signal?: AbortSignal) {
+async function pullRequestForges(pullRequest: string, cwd: string | null, signal?: AbortSignal) {
   const { target, repo, forge } = parsePullRequestRef(pullRequest);
   let forges: Forge[] = forge ? [forge] : [];
   if (!forges.length) {
@@ -216,23 +223,23 @@ export async function prHead(pullRequest: string, cwd: string | null): Promise<{
   }
 }
 
-export const SHA_PATTERN = /^[0-9a-f]{7,64}$/i;
+const SHA_PATTERN = /^[0-9a-f]{7,64}$/i;
 
-export async function githubHead(target: string, repo: string | null, cwd: string | null) {
-  const args = ["pr", "view", target, "--json", "headRefName,headRefOid,baseRefName", ...(repo ? ["--repo", repo] : [])];
-  const { stdout } = await execFileAsync("gh", args, { cwd: cwd ?? undefined, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() });
+async function githubHead(target: string, repo: string | null, cwd: string | null) {
+  const args = ["pr", "view", target, "--json", "headRefName,headRefOid,baseRefName", ...repoArgs(repo)];
+  const { stdout } = await forgeCli("gh", args, cwd);
   const parsed = JSON.parse(stdout) as { headRefName?: string; headRefOid?: string; baseRefName?: string };
   return headOf(parsed.headRefName, parsed.headRefOid, parsed.baseRefName);
 }
 
-export async function gitlabHead(target: string, repo: string | null, cwd: string | null) {
-  const args = ["mr", "view", target, "-F", "json", ...(repo ? ["--repo", repo] : [])];
-  const { stdout } = await execFileAsync("glab", args, { cwd: cwd ?? undefined, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() });
+async function gitlabHead(target: string, repo: string | null, cwd: string | null) {
+  const args = ["mr", "view", target, "-F", "json", ...repoArgs(repo)];
+  const { stdout } = await forgeCli("glab", args, cwd);
   const parsed = JSON.parse(stdout) as { source_branch?: string; sha?: string; diff_refs?: { head_sha?: string }; target_branch?: string };
-  return headOf(parsed.source_branch, parsed.sha ?? parsed.diff_refs?.head_sha, parsed.target_branch);
+  return headOf(parsed.source_branch, gitlabSha(parsed), parsed.target_branch);
 }
 
-export function headOf(branch?: string, sha?: string, base?: string) {
+function headOf(branch?: string, sha?: string, base?: string) {
   const head = { branch: branch?.trim() ?? "", sha: sha?.trim().toLowerCase() ?? "", base: base?.trim() ?? "" };
   return head.branch && head.base && SHA_PATTERN.test(head.sha) ? head : null;
 }
@@ -245,10 +252,10 @@ export async function markPrReady(pullRequest: string, cwd: string | null): Prom
     const { target, repo, forges } = await pullRequestForges(pullRequest, cwd);
     for (const candidate of forges) {
       const [cli, args] = candidate === "github"
-        ? ["gh", ["pr", "ready", target, ...(repo ? ["--repo", repo] : [])]]
-        : ["glab", ["mr", "update", target, "--ready", "--yes", ...(repo ? ["--repo", repo] : [])]];
+        ? ["gh", ["pr", "ready", target, ...repoArgs(repo)]]
+        : ["glab", ["mr", "update", target, "--ready", "--yes", ...repoArgs(repo)]];
       try {
-        await execFileAsync(cli as string, args as string[], { cwd: cwd ?? undefined, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() });
+        await forgeCli(cli as string, args as string[], cwd);
         return { ready: true };
       } catch (failure) {
         error = clip(String((failure as { stderr?: unknown }).stderr || failure).trim(), 200);
@@ -274,13 +281,13 @@ export async function prMerged(pullRequest: string, cwd: string | null, signal?:
     for (const candidate of forges) {
       if (signal?.aborted) return null; // an abandoned lookup starts no further forge command
       const [cli, args] = candidate === "github"
-        ? ["gh", ["pr", "view", target, "--json", "state,headRefOid", ...(repo ? ["--repo", repo] : [])]]
-        : ["glab", ["mr", "view", target, "-F", "json", ...(repo ? ["--repo", repo] : [])]];
+        ? ["gh", ["pr", "view", target, "--json", "state,headRefOid", ...repoArgs(repo)]]
+        : ["glab", ["mr", "view", target, "-F", "json", ...repoArgs(repo)]];
       try {
-        const { stdout } = await execFileAsync(cli as string, args as string[], { cwd: cwd ?? undefined, timeout: FORGE_CLI_TIMEOUT_MS, env: forgeEnv() });
+        const { stdout } = await forgeCli(cli as string, args as string[], cwd);
         if (signal?.aborted) return null; // a lookup abandoned while its command ran accepts no answer
         const parsed = JSON.parse(stdout) as { state?: unknown; headRefOid?: unknown; sha?: unknown; diff_refs?: { head_sha?: unknown } };
-        const sha = String((candidate === "github" ? parsed.headRefOid : parsed.sha ?? parsed.diff_refs?.head_sha) ?? "").trim().toLowerCase();
+        const sha = String((candidate === "github" ? parsed.headRefOid : gitlabSha(parsed)) ?? "").trim().toLowerCase();
         return { merged: String(parsed.state).toLowerCase() === "merged", open: /^open(ed)?$/i.test(String(parsed.state)), head: SHA_PATTERN.test(sha) ? sha : null };
       } catch {
         // Try the next forge.

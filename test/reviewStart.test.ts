@@ -258,7 +258,6 @@ describe("review-context.md: written before the launch; a failed write inlines t
     await w.review.startBranchReview(w.chief, { pullRequest: pr(9) });
 
     expect(w.host.writeArtifact).not.toHaveBeenCalled();
-    expect(w.host.writeFile).not.toHaveBeenCalled();
     expect(w.reviewerLaunch()!.args.prompt).not.toMatch(ATTEMPT_CONTEXT);
     expect(w.reviewerLaunch()!.args.prompt).not.toContain("## review-context.md");
   });

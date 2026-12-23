@@ -4,7 +4,7 @@ import { ACTION_ROOM } from "../reportLimits";
 import { createReviewStart } from "../review/reviewStart";
 import { terminal, type ManagedRow } from "../types";
 import { clip } from "../core/text";
-import { isReady, isWriter, type PlanWave } from "../plan/waveSchedule";
+import { isReady, isWriter } from "../plan/waveSchedule";
 import { BUSY_STATUSES, MAX_NUDGE_LENGTH } from "./constants";
 import { bounded } from "./exec";
 import { forgeEnv, prHead } from "../forge/forge";
@@ -17,6 +17,9 @@ const REVIEW_IDLE_WAIT_MS = 60_000;
 const REVIEW_IDLE_POLL_MS = 2_000;
 
 const DESIGN_REVIEW_REFUSAL = "Design-only work is approved by the owner only: show the user the artboards and record their decision with chief_owner_approval.";
+
+/** A row's blocker as every line quotes it. */
+const blockerText = (row: ManagedRow) => clip(row.blocker ?? "", 200);
 
 /** The waiting-on-user next-action line of a planner, or null when it is not waiting. */
 function waitingLine(row: ManagedRow): string | null {
@@ -33,7 +36,7 @@ function waitingLine(row: ManagedRow): string | null {
 }
 
 export function createNextAction(ctx: Ctx) {
-  const { bb, db, ledger, onSpecChain, planReview, planWavesFor, progress, reviewTargetsFor, schedule, settings, specWriters, store } = ctx;
+  const { bb, db, ledger, onSpecChain, planReview, planWavesFor, progress, reviewTargetsFor, schedule, specWriters, store } = ctx;
   /** The plan's Spec Writer entries still owed: delegate the one missing writer or wait for a delegated one; the review gate waits for it. */
   function writersLine(planThreadId: string | null, pending: { wave: number; writer?: ManagedRow | null }[]): string {
     return pending.map(({ wave, writer }) => writer
@@ -141,7 +144,8 @@ export function createNextAction(ctx: Ctx) {
   function inGate(gate: ReviewGate, chainIds: ReadonlySet<string>, threadId: string) {
     for (const link of ledger.taskChain(threadId)) {
       if (chainIds.has(link)) return true;
-      if (store.gateFor(link) && store.gateFor(link)!.gate_key !== gate.gate_key) return false;
+      const other = store.gateFor(link);
+      if (other && other.gate_key !== gate.gate_key) return false;
     }
     return false;
   }
@@ -181,7 +185,7 @@ export function createNextAction(ctx: Ctx) {
       case "start": return gateStartLine(first);
       case "block": return decision.refusal;
       case "restart": {
-        const blocked = decision.blocked.map((side) => ` Reviewer ${side.thread_id} is blocked: ${clip(side.blocker ?? "", 200)}; fix its environment first, and escalate to the user if you cannot.`).join("");
+        const blocked = decision.blocked.map((side) => ` Reviewer ${side.thread_id} is blocked: ${blockerText(side)}; fix its environment first, and escalate to the user if you cannot.`).join("");
         return `The review gate's reviewer is missing, failed or blocked.${blocked} Run chief_review (workerThreadId: ${first}) again: it starts only the reviewer.`;
       }
       case "wait": return `The review gate is waiting on ${decision.who.map((side) => `${side.role === "reviewer" ? "reviewer" : side.kind ?? "worker"} ${side.thread_id} (${side.state})`).join(", ")}. Wait for their reports.`;
@@ -240,15 +244,15 @@ export function createNextAction(ctx: Ctx) {
     if (planReview.status(P).review.kind === "unadvised") return `The advisor review of plan ${P.thread_id} did not report: chief_consult (planThreadId: ${P.thread_id}) again, or escalate to the user.`;
     const waves = planWavesFor(P.thread_id);
     const { heads, undelegated, waiting } = schedule.undelegatedHeads(P.thread_id, waves);
-    const waitingLine = waiting.length ? ` Waves ${waiting.join(", ")} are stacked and start once their parent wave is ready.` : "";
-    if (!undelegated.length) return waiting.length ? waitingLine.trim() : null;
+    const stackedLine = waiting.length ? ` Waves ${waiting.join(", ")} are stacked and start once their parent wave is ready.` : "";
+    if (!undelegated.length) return waiting.length ? stackedLine.trim() : null;
     if (heads.length === 1) {
-      return `Delegate wave 1 now: run chief_forge_init (planThreadId: ${P.thread_id}, wave: 1), then chief_delegate (planThreadId: ${P.thread_id}, wave: 1). The plugin supplies its plan file; do not read the plan. Escalate to the user only for a genuine product or scope open question the planner named.${waitingLine}`;
+      return `Delegate wave 1 now: run chief_forge_init (planThreadId: ${P.thread_id}, wave: 1), then chief_delegate (planThreadId: ${P.thread_id}, wave: 1). The plugin supplies its plan file; do not read the plan. Escalate to the user only for a genuine product or scope open question the planner named.${stackedLine}`;
     }
-    return `Delegate wave${undelegated.length > 1 ? "s" : ""} ${undelegated.join(", ")} now, in parallel — for each wave run chief_forge_init (planThreadId: ${P.thread_id}, wave: N), then chief_delegate (planThreadId: ${P.thread_id}, wave: N), all in this turn. Each of these is an independent chain head and gets its own task title, branch, PR and worktree from its plan base (chief_forge_init derives it; omit base); its later waves continue that chain with replaces: the chain's latest worker, never a worker of another chain. The plugin supplies each plan file; do not read the plans. Escalate to the user only for a genuine product or scope open question the planner named.${waitingLine}`;
+    return `Delegate wave${undelegated.length > 1 ? "s" : ""} ${undelegated.join(", ")} now, in parallel — for each wave run chief_forge_init (planThreadId: ${P.thread_id}, wave: N), then chief_delegate (planThreadId: ${P.thread_id}, wave: N), all in this turn. Each of these is an independent chain head and gets its own task title, branch, PR and worktree from its plan base (chief_forge_init derives it; omit base); its later waves continue that chain with replaces: the chain's latest worker, never a worker of another chain. The plugin supplies each plan file; do not read the plans. Escalate to the user only for a genuine product or scope open question the planner named.${stackedLine}`;
   }
 
-  const blockedLine = (row: ManagedRow) => `Blocked: ${clip(row.blocker ?? "", 200)} — decide or escalate to the user.`;
+  const blockedLine = (row: ManagedRow) => `Blocked: ${blockerText(row)} — decide or escalate to the user.`;
 
   /** Every planner and plan-advisor row's line (an epic planner's own route first). planReview.owner names the chain's one owner: only it renders a line in Pending, any chain row renders the owner's line in an alert.
    * A busy owner waits; a held result (deliver, consult or complete route) comes before the missing-Report recovery. */
@@ -293,7 +297,7 @@ export function createNextAction(ctx: Ctx) {
       case "revising":
       case "advising":
         if (owner.state === "blocked") {
-          return chain.kind === "revising" ? `Blocked: ${clip(owner.blocker ?? "", 200)} — decide or escalate to the user, then chief_plan (revises: ${owner.replaces_thread_id}) with the decision in context; it gets no review.` : blockedLine(owner);
+          return chain.kind === "revising" ? `Blocked: ${blockerText(owner)} — decide or escalate to the user, then chief_plan (revises: ${owner.replaces_thread_id}) with the decision in context; it gets no review.` : blockedLine(owner);
         }
         return ctx.turnMissingReport(owner) ? missingReportLine(owner) : null;
       case "revise": {
@@ -301,7 +305,7 @@ export function createNextAction(ctx: Ctx) {
         const { decider } = chain;
         if (!line) return null;
         return decider?.last_report_state === "blocked"
-          ? `Plan advisor blocked: ${clip(decider.blocker ?? "", 200)}. That was the plan's one review: escalate to the user if it names a product decision, then ${line}`
+          ? `Plan advisor blocked: ${blockerText(decider)}. That was the plan's one review: escalate to the user if it names a product decision, then ${line}`
           : line;
       }
       case "consult":
@@ -331,13 +335,13 @@ export function createNextAction(ctx: Ctx) {
       return shows ? gateLine(gated.gate, gated.decision) : null;
     }
     // A chat fix run gets no review: its own green run completes it.
-    if (row.fix_run === "chat" && row.state === "blocked") return `Chat fix run ${row.thread_id} is blocked: ${clip(row.blocker ?? "", 200)}. Escalate to the user.`;
+    if (row.fix_run === "chat" && row.state === "blocked") return `Chat fix run ${row.thread_id} is blocked: ${blockerText(row)}. Escalate to the user.`;
     if (row.fix_run === "chat" && row.state === "ready") return `Chat fix run ${row.thread_id} is ready. Complete it: chief_complete (threadId: ${row.thread_id}); it marks the pull request ready. No review.`;
     if (row.state === "blocked" && row.role === "worker") {
       if (isWriter(row.kind)) {
-        return `Spec Writer blocked: ${clip(row.blocker ?? "", 200)}. ${inPlaceLine(row)} Retry it with the fix: chief_delegate (replaces: ${row.thread_id}, kind: spec-writer); a docs/ fold conflict on the branch takes the same route${schedule.sideLane(row) ? ` (the retry gets a fresh worktree from ${row.branch})` : ""}. ${row.plan_thread_id && schedule.sideLane(row) ? "The retry gets this wave's `## Docs needed` items with the blocker; one repair per wave, not separate fix and fold writers. " : ""}If the Spec delta cannot be written: start a fresh chief_plan with ${row.plan_thread_id ? `the plan files (${planWavesFor(row.plan_thread_id).map((wave) => wave.path).join(", ")}), ` : ""}this blocked report (${ctx.host.commands.chief("inspect", row.thread_id)}), branch ${row.branch ?? "none"} and the done work in context, then delegate its wave 1 with replaces: ${row.thread_id}, kind: spec-writer.`;
+        return `Spec Writer blocked: ${blockerText(row)}. ${inPlaceLine(row)} Retry it with the fix: chief_delegate (replaces: ${row.thread_id}, kind: spec-writer); a docs/ fold conflict on the branch takes the same route${schedule.sideLane(row) ? ` (the retry gets a fresh worktree from ${row.branch})` : ""}. ${row.plan_thread_id && schedule.sideLane(row) ? "The retry gets this wave's `## Docs needed` items with the blocker; one repair per wave, not separate fix and fold writers. " : ""}If the Spec delta cannot be written: start a fresh chief_plan with ${row.plan_thread_id ? `the plan files (${planWavesFor(row.plan_thread_id).map((wave) => wave.path).join(", ")}), ` : ""}this blocked report (${ctx.host.commands.chief("inspect", row.thread_id)}), branch ${row.branch ?? "none"} and the done work in context, then delegate its wave 1 with replaces: ${row.thread_id}, kind: spec-writer.`;
       }
-      if (onSpecChain(row)) return `Blocked: ${clip(row.blocker ?? "", 200)} — decide or escalate to the user. ${inPlaceLine(row)} ${specRoutes(row)}`;
+      if (onSpecChain(row)) return `Blocked: ${blockerText(row)} — decide or escalate to the user. ${inPlaceLine(row)} ${specRoutes(row)}`;
     }
     if (row.role === "researcher") {
       const line = researcherNextLine(row);
@@ -411,7 +415,6 @@ export function createNextAction(ctx: Ctx) {
       },
       projectPath: ctx.projectPath,
       projectHost: ctx.projectHost,
-      environmentHost: ctx.environmentHostId,
       commands: ctx.host.commands,
       localPath: async (environmentId) => {
         try {
@@ -425,7 +428,6 @@ export function createNextAction(ctx: Ctx) {
       },
       checkoutSkip: (...a) => ctx.checkoutHostSkip(...a),
       recordedCommands: (...a) => ctx.recordedCommands(...a),
-      writeFile: (...a) => ctx.writeStorageFile(...a),
       writeArtifact: (...a) => ctx.writeArtifact(...a),
       alertChief: (...a) => ctx.alertChief(...a),
       logError: (message) => bb.log.error(message),

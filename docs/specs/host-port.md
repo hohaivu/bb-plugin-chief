@@ -66,7 +66,7 @@ Reason: not stated in the code.
 ### Review host
 
 - `ReviewHost<Row>` in `src/review/reviewStart.ts` holds what one review attempt asks of the host and the plugin server.
-- Its members are `settledLive`, `projectPath`, `projectHost`, `environmentHost`, `localPath`, `checkoutSkip`, `recordedCommands`, `writeFile`, `writeArtifact`, `alertChief`, `logError` and `commands`.
+- Its members are `settledLive`, `projectPath`, `projectHost`, `localPath`, `checkoutSkip`, `recordedCommands`, `writeArtifact`, `alertChief`, `logError` and `commands`.
 - `ReviewHost` stays a separate narrow port. Its host reads go through `ctx.host`. Reason: not stated in the code.
 
 ## Port Groups

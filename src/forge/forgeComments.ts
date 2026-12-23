@@ -2,19 +2,18 @@
 // Owns the durable outbox (table, attempts, retry, marker scan, drain) and the gh/glab adapters.
 // Never blocks or fails its caller: a comment is an extra copy of the local record. Nothing here reads a comment into an agent.
 
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { promisify } from "node:util";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { clip, clipMiddle } from "../core/text";
-
-const execFileAsync = promisify(execFile);
+import { execFileAsync } from "../runtime/exec";
 
 const FORGE_COMMENT_TIMEOUT_MS = 30_000;
 /** GitHub's comment limit is 65,536; this leaves room for the header, mention and marker. */
 const BODY_BUDGET = 60_000;
 const MAX_LIST_PAGES = 50;
+/** A plain login: the only handle a comment mentions. */
+const LOGIN = /^[A-Za-z0-9_.-]+$/;
 
 export type ForgeTarget = { forge: "github" | "gitlab"; host: string; repo: string; kind: "pull" | "issue"; number: number };
 
@@ -74,7 +73,7 @@ function composeComment(input: {
 
 /** Puts the owner's @handle on its own line before the marker. A handle that is not a plain login is dropped. */
 function withMention(body: string, handle: string | null) {
-  if (!handle || !/^[A-Za-z0-9_.-]+$/.test(handle)) return body;
+  if (!handle || !LOGIN.test(handle)) return body;
   const at = body.lastIndexOf("\n\n<!-- chief:");
   return at < 0 ? body : `${body.slice(0, at)}\n\n@${handle}${body.slice(at)}`;
 }
@@ -172,7 +171,7 @@ export function createForgeComments(deps: {
     if (cached) return cached;
     try {
       const login = await adapters[target.forge].login(target);
-      if (!/^[A-Za-z0-9_.-]+$/.test(login)) return null;
+      if (!LOGIN.test(login)) return null;
       handles.set(target.host, login);
       return login;
     } catch {

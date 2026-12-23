@@ -63,14 +63,10 @@ export function world({ realPlan = false, projectPath = null, heads = {}, waves 
     settledLive: vi.fn(async (row: ManagedRow) => ({ status: "idle", deletedAt: null, archivedAt: null, environmentId: `env_${row.thread_id}` }) as any),
     projectPath: vi.fn(async (_projectId: string) => projectPath),
     localPath: vi.fn(async (environmentId: string): Promise<string | null> => `/repo/builder/${environmentId}`),
-    heavyPath: vi.fn(async (_hostId: string): Promise<string | null> => null),
     projectHost: vi.fn(async (_projectId: string) => "host_proj"),
-    environmentHost: vi.fn(async (_environmentId: string) => "host_env" as string | null),
     commands: bbCommands,
-    reusableEnvironment: vi.fn(async (_threadId: string): Promise<{ environmentId: string; hostId: string } | null> => null),
     checkoutSkip: vi.fn(async (_projectId: string): Promise<string | null> => null),
     recordedCommands: vi.fn(async (_threadId: string) => []),
-    writeFile: vi.fn(async (_threadId: string, relPath: string, _content: string): Promise<unknown> => { events.push(`storage:${relPath}`); }),
     /** Chief's data folder: <that host's data dir>/chief/<project>/<thread>/<name>. Answers the absolute path on the host it was asked to write on;
      * with no host it is the thread's own host, `host_worker`, which is never a reviewer host in these fixtures. */
     writeArtifact: vi.fn(async (threadId: string, projectId: string, name: string, _content: string, hostId?: string): Promise<string> => {

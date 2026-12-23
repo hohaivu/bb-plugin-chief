@@ -1,6 +1,5 @@
 import { REVIEW_ONLY } from "../core/roles";
-import { recordedLines } from "../core/text";
-import { isWriter } from "../plan/waveSchedule";
+import { isWriter, type Lane } from "../plan/waveSchedule";
 import { commandValues, fill, prompt, template } from "../prompts";
 import type { HostCommands } from "../host/port";
 
@@ -91,10 +90,10 @@ export interface BriefTarget {
   kind?: "designer" | "spec-writer" | null;
   /** side: a Spec Writer that works in its own side worktree and folds docs/ onto the chain branch; its own commits are its Fold base..Fold head range.
    * Absent or implementation: every other worker, checked from its Base commit. */
-  lane?: "side" | "implementation";
+  lane?: Lane;
   /** The earlier implementation-lane workers of its replaces: chain that reported, newest first (at most 4); a side-lane writer is a target of its own and
    * is never listed here (a side writer's own target lists its replaced writers). recorded is set for a single-target review. */
-  earlier?: { threadId: string; kind: "designer" | "spec-writer" | null; reportPath: string | null; lane?: "side" | "implementation"; recorded?: string[] }[];
+  earlier?: { threadId: string; kind: "designer" | "spec-writer" | null; reportPath: string | null; lane?: Lane; recorded?: string[] }[];
 }
 
 export interface ReviewBriefInput {
@@ -183,10 +182,11 @@ function contextSections(input: ReviewBriefInput) {
     ...chain.map((n) => `Wave ${n} of ${wavePaths.length}: ${wavePaths[n - 1]}`),
   ] : [];
   const slices = input.impactSlices ?? [];
+  const branchHeading = (slice: { branch: string | null; threadId: string }) => many ? [`### ${slice.branch ?? "no branch"} (worker ${slice.threadId})`] : [];
   const sliceSection = slices.length ? [
     "## Impact slice",
     ...slices.flatMap((slice) => [
-      ...(many ? [`### ${slice.branch ?? "no branch"} (worker ${slice.threadId})`] : []),
+      ...branchHeading(slice),
       ...(slice.lines ?? [`Skipped: ${slice.skipped}.`]),
     ]),
   ] : [];
@@ -194,17 +194,18 @@ function contextSections(input: ReviewBriefInput) {
   const guidelineSection = listed.length ? [
     "## Guideline files",
     ...listed.flatMap((slice) => [
-      ...(many ? [`### ${slice.branch ?? "no branch"} (worker ${slice.threadId})`] : []),
+      ...branchHeading(slice),
       ...slice.guidelines!,
     ]),
   ] : [];
+  const reportAt = (writer: { threadId: string; reportPath: string | null }) => `${writer.reportPath ? `Full report: ${writer.reportPath}; ` : ""}${input.commands.chief("inspect", writer.threadId)}`;
   const withEarlier = (many ? targets : [worker]).filter((target) => target.earlier?.length);
   const earlierSection = withEarlier.length ? [
     "## Earlier workers on this branch",
     ...withEarlier.flatMap((target) => [
       ...(many ? [`### Before worker ${target.threadId}`] : []),
       ...target.earlier!.flatMap((earlier) => [
-        `- ${earlier.kind ?? "worker"} ${earlier.threadId}: ${earlier.reportPath ? `Full report: ${earlier.reportPath}; ` : ""}${input.commands.chief("inspect", earlier.threadId)}`,
+        `- ${earlier.kind ?? "worker"} ${earlier.threadId}: ${reportAt(earlier)}`,
         ...(earlier.recorded ?? []).map((line) => `  ${line}`),
       ]),
     ]),
@@ -212,7 +213,7 @@ function contextSections(input: ReviewBriefInput) {
   const specWaiverSection = specWaiverLines.length ? ["## Bypassed Spec Writer steps", ...specWaiverLines] : [];
   const sideWriterSection = sideWriters.length ? [
     "## Side-lane Spec Writers",
-    ...sideWriters.map((writer) => `- wave ${writer.wave} Spec Writer ${writer.threadId}: ${writer.reportPath ? `Full report: ${writer.reportPath}; ` : ""}${input.commands.chief("inspect", writer.threadId)}`),
+    ...sideWriters.map((writer) => `- wave ${writer.wave} Spec Writer ${writer.threadId}: ${reportAt(writer)}`),
   ] : [];
   const sections = [briefSection, recordedSection, reportSection, earlierSection, previousSection, planSection, sideWriterSection, specWaiverSection, sliceSection, guidelineSection].filter((lines) => lines.length);
   return { briefSection, recordedSection, reportSection, earlierSection, withEarlier, helperSlice: sliceSection.length > 0,
@@ -230,7 +231,7 @@ export function reviewContext(input: ReviewBriefInput): string {
 /** The prompt a worker's reviewer starts from, plus the context it names (review-context.md, written before the launch),
  * and the lens helper parts: `targets` (one line per pull request or branch, without fetch/checkout steps) and `helperContext` (the impact slice and guideline files only) and `helperSlice` (whether that holds an impact slice section). Pure. */
 export function reviewBrief(input: ReviewBriefInput): { prompt: string; context: string; targets: string; helperContext: string; helperSlice: boolean } {
-  const { worker, targets, wavePaths, chain, contractLines, criteriaLines = [], criteriaMissing = [], previous, specWaiverLines = [], specWaves = [], sideWriters = [], writers = [], specUnplanned = false, specBaseline = false, contextPath = null, docs = true } = input;
+  const { worker, targets, wavePaths, contractLines, criteriaLines = [], criteriaMissing = [], previous, specWaiverLines = [], specWaves = [], writers = [], specUnplanned = false, specBaseline = false, contextPath = null, docs = true } = input;
   const specGate = specWaves.length > 0 || specUnplanned;
   const head = worker.head;
   const many = targets.length > 1;
@@ -239,7 +240,7 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
   const { briefSection, recordedSection, reportSection, earlierSection, withEarlier, context, helperContext, helperSlice } = contextSections(input);
   const slices = input.impactSlices ?? [];
   const scopeText = (pinned: PinnedHead) => `\`git diff origin/${pinned.base}...${pinned.sha}\``;
-  const kindName = (target: BriefTarget) => target.kind === "spec-writer" ? (target.lane === "side" ? "side-lane Spec Writer" : "Spec Writer") : target.kind ?? "worker";
+  const kindName = (target: BriefTarget) => isWriter(target.kind) ? (target.lane === "side" ? "side-lane Spec Writer" : "Spec Writer") : target.kind ?? "worker";
   // One line per pull request (pinned) or per branch (not pinned), naming every worker under it.
   const groups = new Map<string, BriefTarget[]>();
   for (const target of targets) {
@@ -264,7 +265,7 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
   const pinnedGroups = [...groups.values()].filter((group) => group[0]!.head && group[0]!.prUrl).length;
   const branchGroups = groups.size - pinnedGroups;
   const anyPr = Boolean(worker.prUrl) || targets.some((target) => target.prUrl);
-  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const count = (n: number, one: string, other: string) => `${n} ${n === 1 ? one : other}`;
   const groupCount = !branchGroups ? count(pinnedGroups, "pull request", "pull requests")
     : !pinnedGroups ? count(branchGroups, "branch", "branches")
       : `${count(pinnedGroups, "pull request", "pull requests")} and ${count(branchGroups, "branch", "branches")} without a pinned pull request`;
@@ -320,9 +321,7 @@ export function reviewBrief(input: ReviewBriefInput): { prompt: string; context:
         `A side-lane Spec Writer works in its own worktree and changes only docs/: check its Fold base..Fold head range (git diff <Fold base>..<Fold head> --stat); any path outside docs/ in it is scope drift.${many ? ` Side-lane Spec Writers here: ${sideWriterTargets.map((target) => target.threadId).join(", ")}.` : ""}`,
       ] : []),
       ...(earlierScoped.length ? [
-        specGate
-          ? `Check each earlier worker on its own commits only: from the Base commit its report names to the Head commit it names, else to the Base commit the next newer worker's report names. Never attribute a later worker's commits to it. A Spec Writer's path outside docs/ is scope drift. Earlier here: ${[...new Set(earlierScoped.map((earlier) => `${earlier.kind ?? "worker"} ${earlier.threadId}`))].join(", ")}.`
-          : `Check each earlier Spec Writer on its own commits only: from the Base commit its report names to the Head commit it names, else to the Base commit the next newer worker's report names. Never attribute a later worker's commits to it. A Spec Writer's path outside docs/ is scope drift. Earlier here: ${[...new Set(earlierScoped.map((earlier) => `${earlier.kind} ${earlier.threadId}`))].join(", ")}.`,
+        `Check each earlier ${specGate ? "worker" : "Spec Writer"} on its own commits only: from the Base commit its report names to the Head commit it names, else to the Base commit the next newer worker's report names. Never attribute a later worker's commits to it. A Spec Writer's path outside docs/ is scope drift. Earlier here: ${[...new Set(earlierScoped.map((earlier) => `${earlier.kind ?? "worker"} ${earlier.threadId}`))].join(", ")}.`,
       ] : []),
       ...(docs ? [
         "", "## Docs ownership",

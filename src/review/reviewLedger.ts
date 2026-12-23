@@ -1,5 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
+/** One worker a reviewer covers: the report and PR head its verdict is bound to. */
 export interface ReviewTarget {
   reviewer_thread_id: string;
   worker_thread_id: string;
@@ -16,7 +17,6 @@ interface LedgerRow {
   thread_id: string;
   replaces_thread_id: string | null;
   report_seq: number;
-  created_at: number;
   state: string;
 }
 
@@ -58,17 +58,8 @@ export function createReviewLedger<Row extends LedgerRow>(
     return chain;
   }
 
-  /** Every open review of these workers' task chains, newest first; inFlight is the first one still busy. */
-  function openReviews(workerThreadIds: string[]) {
-    const open = [...new Set(workerThreadIds.flatMap(taskChain))]
-      .flatMap((id) => { const review = openReview(id); return review ? [review] : []; })
-      .filter((review, index, all) => all.findIndex((other) => other.thread_id === review.thread_id) === index)
-      .sort((a, b) => b.created_at - a.created_at);
-    return { open, previous: open[0] as Row | undefined, inFlight: open.find((review) => states.busy(review.state)) };
-  }
-
   /** The first still-busy open review down the worker's own task chain, own review first, not newest first: chief_complete
-   * names this one when it refuses skipReview. reviewStart's openReviews.inFlight orders by age instead. */
+   * names this one when it refuses skipReview. */
   const busyReview = (workerThreadId: string) => taskChain(workerThreadId).map(openReview).find((review) => review && states.busy(review.state));
 
   /** One review_targets row per covered worker, bound to the head and report the review was started for. */
@@ -118,15 +109,6 @@ export function createReviewLedger<Row extends LedgerRow>(
     return (db.prepare(`SELECT reviewer_thread_id FROM reviewer_verdicts WHERE worker_thread_id IN (${threadIds.map(() => "?").join(",")}) AND at <= ? ORDER BY id DESC LIMIT 1`).get(...threadIds, at) as { reviewer_thread_id: string } | undefined)?.reviewer_thread_id;
   }
 
-  /** The newest verdict on the worker's task chain, with the report it covered; undefined when none was recorded. */
-  function newestVerdict(worker: { thread_id: string }) {
-    const chain = taskChain(worker.thread_id);
-    return db.prepare(`SELECT v.verdict, v.head_sha, v.worker_thread_id, COALESCE(v.worker_report_seq, r.reviewed_report_seq) AS reviewed_report_seq
-      FROM reviewer_verdicts v LEFT JOIN managed_threads r ON r.thread_id = v.reviewer_thread_id
-      WHERE v.worker_thread_id IN (${chain.map(() => "?").join(",")}) ORDER BY v.id DESC LIMIT 1`).get(...chain) as
-      { verdict: string; head_sha: string | null; worker_thread_id: string | null; reviewed_report_seq: number | null } | undefined;
-  }
-
   /** Read-only. How many approve and request_changes events each given reviewer gave. One event is one report
    * (reviewer_thread_id, report_seq), however many target rows it wrote. A reviewer with history uses only its
    * history; one from before reviewer_verdicts existed has none, so its current verdict counts once (null adds
@@ -148,5 +130,5 @@ export function createReviewLedger<Row extends LedgerRow>(
     return counts;
   }
 
-  return { targets, openReview, openReviews, busyReview, covering, isCurrent, taskChain, addTargets, recordVerdict, newestVerdict, newestVerdictAt, newestVerdictReviewer, verdictReviewerAt, reviewersWithVerdict, eventCounts };
+  return { targets, openReview, busyReview, covering, isCurrent, taskChain, addTargets, recordVerdict, newestVerdictAt, newestVerdictReviewer, verdictReviewerAt, reviewersWithVerdict, eventCounts };
 }
