@@ -241,6 +241,35 @@ describe("skipReview docs/ ownership gate", () => {
     });
   });
 
+  describe("a chat fix run runs the same docs/ check on its ready report", () => {
+    /** A worker completed through a passed gate, then the ready chat fix run that replaces it, on an open pull request whose head `forge` controls. */
+    async function chatFix() {
+      const forge = { head: "", unreadable: false };
+      const w = await world({ ghHead: (args) => args.includes("state,headRefOid") ? JSON.stringify({ state: "OPEN", headRefOid: forge.head })
+        : forge.unreadable ? new Error("gh: HTTP 502") : JSON.stringify({ headRefName: "task", headRefOid: forge.head, baseRefName: "main" }) });
+      const first = await w.worker("Fix checkout totals", { prUrl: PR });
+      forge.head = await w.headSha();
+      await passGate(w.state, w.chief.threadId, first);
+      await w.call("chief_complete", { threadId: first });
+      const id = await w.worker("Change the label", { replaces: first, kind: "worker", prUrl: PR });
+      const offending = await w.commit("docs/specs/totals.md", "docs: totals by a worker");
+      forge.head = await w.headSha();
+      return { w, id, offending, forge };
+    }
+    test("an unowned docs/ commit refuses it with the skipReview text", async () => {
+      const { w, id, offending } = await chatFix();
+      const message = await refusal(w.call("chief_complete", { threadId: id }));
+      expect(message).toContain(`Refusing to complete ${id}: the branch has docs/ commits no Spec Writer of this task is recorded on: ${offending.slice(0, 9)}`);
+      expect(w.rowState(id)).not.toBe("complete");
+    });
+    test("an unreadable docs history completes it with no refusal", async () => {
+      const { w, id, forge } = await chatFix();
+      forge.unreadable = true;
+      await w.call("chief_complete", { threadId: id });
+      expect(w.rowState(id)).toBe("complete");
+    });
+  });
+
   describe("C9: a passed gate, override and CLI override run no docs check", () => {
     test("override", async () => {
       const w = await world();

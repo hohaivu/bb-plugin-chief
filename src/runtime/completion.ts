@@ -9,6 +9,8 @@ import type { Ctx } from "./context";
 import { isWriter } from "../plan/waveSchedule";
 import { gateActorIds } from "../db/threadStore";
 
+type Cleanup = "queued" | "override" | "unapproved" | "off" | null;
+
 export function createCompletion(ctx: Ctx) {
   const { bb, chainOwner, isDesignWave, ledger, planBaseOf, planWavesFor, sideLane, store, taskWriters } = ctx;
   /** Why a worker, or a gate's reviewer, may not complete yet, or null when its review gate passed.
@@ -17,24 +19,24 @@ export function createCompletion(ctx: Ctx) {
     if (isDesignWave(row)) {
       return row.owner_approval ? null : `${row.thread_id} is design-only work, which only the owner approves: show the user its artboards and record their decision with chief_owner_approval (workerThreadId: ${row.thread_id}), or pass override with a reason to complete anyway.`;
     }
-    // A chat fix run has no gate and no review unless chief_review opened or joined one for it: its own ready report and a clean docs/ history complete it.
-    if (row.fix_run === "chat" && !ctx.gateOf(row)) {
-      if (row.last_report_state !== "ready") return `chat fix run ${row.thread_id} has no ready report yet: wait for it, or pass override with a reason.`;
-      let docs: string | null = null;
-      await docsGate(row, (why) => { docs = why; throw new Error(why); }, reads).catch(() => undefined);
-      return docs;
-    }
     const gated = ctx.gateOf(row);
+    // A chat fix run has no gate and no review unless chief_review opened or joined one for it: its own ready report and a clean docs/ history complete it.
+    if (row.fix_run === "chat" && !gated) {
+      if (row.last_report_state !== "ready") return `chat fix run ${row.thread_id} has no ready report yet: wait for it, or pass override with a reason.`;
+      // An unexpected error is ignored here; only a refusal holds a chat fix run.
+      const docs = await docsGate(row, reads).catch(() => null);
+      return docs && "refusal" in docs ? docs.refusal : null;
+    }
     if (!gated) return `${row.thread_id} has no review gate. Start the review gate: chief_review (workerThreadId: ${row.thread_id}${row.plan_thread_id ? "; on a plan it covers every branch, once every wave is ready" : ""}), complete it without one with skipReview (your reason), or pass override with a reason to complete anyway.`;
     if (gated.decision.kind === "pass") return null;
     return gateRefusal(gated);
   }
   const gateRefusal = (gated: NonNullable<ReturnType<Ctx["gateOf"]>>) => `the review gate ${gated.gate.gate_key} has not passed (${gated.decision.kind}). ${ctx.gateLine(gated.gate, gated.decision)}`;
 
-  /** The skipReview docs/ check: refuses when the pushed branch has a docs/ commit no Spec Writer of this task is recorded on (Chief-Spec-Writer trailer).
+  /** The skipReview docs/ check: returns a refusal when the pushed branch has a docs/ commit no Spec Writer of this task is recorded on (Chief-Spec-Writer trailer).
    * Fail open: when the history cannot be read the skip proceeds and the returned note says so. Null when clean. */
-  async function docsGate(row: ManagedRow, refuse: (why: string) => never, reads: CompletionReads): Promise<string | null> {
-    const skipped = (reason: string) => `docs/ check skipped: ${reason}; skipReview proceeded without it.`;
+  async function docsGate(row: ManagedRow, reads: CompletionReads): Promise<{ refusal: string } | { note: string } | null> {
+    const skipped = (reason: string) => ({ note: `docs/ check skipped: ${reason}; skipReview proceeded without it.` });
     const path = await ctx.projectPath(row.project_id);
     if (!path) return skipped("no local checkout of the project on the plugin server");
     const hostSkip = await ctx.checkoutHostSkip(row.project_id);
@@ -65,7 +67,7 @@ export function createCompletion(ctx: Ctx) {
     const owner = row.plan_thread_id && row.plan_wave != null ? chainOwner(row.plan_thread_id, planWavesFor(row.plan_thread_id), row.plan_wave) : undefined;
     const route = `chief_delegate (${row.plan_thread_id && owner ? `planThreadId: ${row.plan_thread_id}, wave: ${owner.plan_wave}, ` : ""}replaces: ${owner?.thread_id ?? row.thread_id}, kind: spec-writer)`;
     const shown = offending.slice(0, 10).map((commit) => `${commit.sha.slice(0, 9)} ${clip(commit.subject, 80)} (${commit.paths.slice(0, 5).join(", ")})`).join("; ");
-    return refuse(`the branch has docs/ commits no Spec Writer of this task is recorded on: ${shown}${offending.length > 10 ? `; …${offending.length - 10} more` : ""}. A missing Chief-Spec-Writer trailer means unknown ownership (legacy Spec Writer commits have none). History stays as it is. Routes: chief_review (workerThreadId: ${row.thread_id}) — the reviewer attributes legacy writer commits by their reported range and accepts a Spec Writer's adopted correction; to correct the docs first, ${route} naming these commits in its mission, then follow its ready alert; or override with your reason.`);
+    return { refusal: `the branch has docs/ commits no Spec Writer of this task is recorded on: ${shown}${offending.length > 10 ? `; …${offending.length - 10} more` : ""}. A missing Chief-Spec-Writer trailer means unknown ownership (legacy Spec Writer commits have none). History stays as it is. Routes: chief_review (workerThreadId: ${row.thread_id}) — the reviewer attributes legacy writer commits by their reported range and accepts a Spec Writer's adopted correction; to correct the docs first, ${route} naming these commits in its mission, then follow its ready alert; or override with your reason.` };
   }
 
   /** override is the one bypass of a worker's review requirement; its reason is recorded in the stored result.
@@ -111,7 +113,9 @@ export function createCompletion(ctx: Ctx) {
       const busyActor = gate && gateActorIds(gate)
         .map((id) => store.get(id)).find((actor) => actor && BUSY_STATUSES.has(actor.state));
       if (busyActor) refuse(`review gate ${gate!.gate_key} is still running ${busyActor.thread_id}; wait for its report.`);
-      docsNote = await docsGate(row, refuse, reads);
+      const docs = await docsGate(row, reads);
+      if (docs && "refusal" in docs) refuse(docs.refusal);
+      else docsNote = docs?.note ?? null;
       reviewSkipped = reason.data!;
     } else if (row.role === "worker" || (row.role === "reviewer" && store.gateFor(threadId))) {
       const refusal = await completionRefusal(row, reads);
@@ -143,7 +147,7 @@ export function createCompletion(ctx: Ctx) {
     if (reviewSkipped) ctx.observe.event("review_skipped", completed, reviewSkipped);
     if (overrideReason) ctx.observe.event("override", completed, overrideReason);
     ctx.enqueueCompletionComment(completed, overrideReason);
-    const cleanup: "queued" | "override" | "unapproved" | "off" | null = row.role !== "worker" ? null
+    const cleanup: Cleanup = row.role !== "worker" ? null
       : overrideNote !== null || reviewSkipped !== null ? "override" : !approved ? "unapproved" : ctx.state.cleanupActive ? "queued" : "off";
     return { row: completed, overridden: overrideNote !== null, skipped: reviewSkipped !== null, cleanup, docsNote };
   }
@@ -163,7 +167,7 @@ export function createCompletion(ctx: Ctx) {
   }
 
   /** The line chief_complete and the CLI add for a worker's cleanup outcome; non-workers have none. */
-  const cleanupLine = (cleanup: "queued" | "override" | "unapproved" | "off" | null) => cleanup === null ? "" : {
+  const cleanupLine = (cleanup: Cleanup) => cleanup === null ? "" : {
     queued: "\nCleanup queued: a background cleanup worker archives this task's threads (worker, reviewers, advisors, and the planner after its last wave) once nothing else would be archived with them, deletes their bb/ worktree branches after bb removes the worktree and only when origin holds every commit, and clears their thread storage unless Chief's evidence is stored there; any failure alerts you.",
     override: "\nNo cleanup: completed without the gate.",
     unapproved: "\nNo cleanup: the review gate did not pass.",

@@ -71,6 +71,7 @@ export function registerCli(ctx: Ctx) {
       const json = args.bool("json");
       const ok = (data: unknown, text: string) => ({ exitCode: 0, stdout: clip(json ? JSON.stringify(data, null, 2) : text, 64_000) + "\n" });
       const fail = (message: string) => ({ exitCode: 1, stderr: `${message}\n\n${usage}\n` });
+      const invalid = (what: string, error: { issues: { message: string }[] }) => fail(`Invalid ${what}: ${error.issues[0]?.message ?? "check the arguments"}`);
       try {
         if (!command || command === "help" || command === "--help") return ok({}, usage);
         // The CLI cannot prove who is calling (BB_THREAD_ID is only forwarded), so no caller may start a review from it.
@@ -153,7 +154,7 @@ export function registerCli(ctx: Ctx) {
             revises: args.one("revises"), branch: args.one("branch"),
             mode: args.one("mode"),
           });
-          if (!parsed.success) return fail(`Invalid plan brief: ${parsed.error.issues[0]?.message ?? "check the arguments"}`);
+          if (!parsed.success) return invalid("plan brief", parsed.error);
           const result = await ctx.startPlan(parsed.data, context.threadId);
           return ok(result, `Started planner “${result.title}” in ${result.threadId}.${result.warning ? `\n${result.warning}` : ""}`);
         }
@@ -162,7 +163,7 @@ export function registerCli(ctx: Ctx) {
             title: args.one("title"), mission: args.one("mission"), context: args.one("context"),
             planThreadId: args.one("plan-thread"), workerThreadId: args.one("worker-thread"), branch: args.one("branch"),
           });
-          if (!parsed.success) return fail(`Invalid consult brief: ${parsed.error.issues[0]?.message ?? "check the arguments"}`);
+          if (!parsed.success) return invalid("consult brief", parsed.error);
           const result = await ctx.startConsult(parsed.data, context.threadId);
           return ok(result, `Started advisor “${result.title}” in ${result.threadId}.`);
         }
@@ -179,7 +180,7 @@ export function registerCli(ctx: Ctx) {
             // undefined, not false: an absent flag must not override replaces: inheritance.
             verifyCommand: args.one("verify"),
           });
-          if (!parsed.success) return fail(`Invalid delegate brief: ${parsed.error.issues[0]?.message ?? "check the arguments"}`);
+          if (!parsed.success) return invalid("delegate brief", parsed.error);
           const result = await ctx.delegate(parsed.data, context.threadId);
           return ok(result, `Started worker “${result.title}” in ${result.threadId}.`);
         }
@@ -203,7 +204,7 @@ export function registerCli(ctx: Ctx) {
         }
         if (command === "stop") {
           const parsed = stopParams.safeParse({ threadId: args.positional[0], reason: args.one("reason") });
-          if (!parsed.success) return fail(`Invalid stop target: ${parsed.error.issues[0]?.message ?? "check the arguments"}`);
+          if (!parsed.success) return invalid("stop target", parsed.error);
           await scoped(parsed.data.threadId);
           const row = await ctx.stopThread(parsed.data.threadId, parsed.data.reason);
           return ok(ctx.toManaged(row), `Stopped “${row.title}”. ${row.recommendation}`);

@@ -1,5 +1,5 @@
 import { createManagedSpawn } from "../research/managedSpawn";
-import { type ManagedRow } from "../types";
+import { ended, type ManagedRow } from "../types";
 import type { Ctx } from "./context";
 
 const PENDING_HANDOVER = "pending_handover:";
@@ -35,7 +35,7 @@ export function createChiefs(ctx: Ctx) {
     ].join("\n");
     // The new Chief runs in the spawning thread's permission mode; unknown (no caller, lookup fails) keeps the project default.
     const permissionMode = handoff
-      ? (await ctx.host.threads.defaults(handoff.fromChiefThreadId).catch(() => null))?.permissionMode
+      ? await ctx.chiefPermissionMode(handoff.fromChiefThreadId)
       : undefined;
     abandoned();
     const hostId = await ctx.projectHostId(target, stopped);
@@ -114,13 +114,12 @@ export function createChiefs(ctx: Ctx) {
     const markers = db.prepare(`SELECT key, value FROM plugin_meta WHERE key LIKE ?`).all(`${PENDING_HANDOVER}%`) as { key: string; value: string }[];
     // The cache may predate the old generation's late commit: read both rows from persisted state (no reload, so no sweep) before judging a marker.
     if (markers.length) store.refresh();
-    const dead = ["failed", "deleted", "archived", "complete"];
     for (const marker of markers) {
       if (stopped()) return;
       const nextId = marker.key.slice(PENDING_HANDOVER.length);
       const drop = () => db.prepare(`DELETE FROM plugin_meta WHERE key=?`).run(marker.key);
       const candidate = store.get(nextId);
-      if (candidate?.role === "chief" && !dead.includes(candidate.state)) {
+      if (candidate?.role === "chief" && !ended(candidate.state)) {
         // The insert recorded `starting`: an archive or delete that raced it was missed by the events and by reconcile (the row was not cached then), so read the live thread.
         const read = await ctx.reconcileThread(candidate, await ctx.ensureSection(stopped), signal);
         if (stopped()) return;
@@ -128,7 +127,7 @@ export function createChiefs(ctx: Ctx) {
       }
       const next = store.get(nextId);
       const previous = store.get(marker.value);
-      if (next && previous && next.role === "chief" && !dead.includes(next.state)
+      if (next && previous && next.role === "chief" && !ended(next.state)
         && previous.state !== "complete" && !ctx.isCoordinator(previous) && !ctx.isCoordinator(next) && ctx.compatibleSuccessor(previous, next)) {
         // handOver nests its own batch inside this one: the outermost reloads once, and owns the signal.
         store.batch(() => { handOver(previous.thread_id, next.thread_id, previous.project_id); drop(); }, signal);
@@ -184,7 +183,7 @@ export function createChiefs(ctx: Ctx) {
         await ctx.reconcileThread(existing, await ctx.ensureSection(stopped), signal);
         if (stopped()) throw new Error("abandoned");
         const reconciled = store.get(existing.thread_id);
-        if (reconciled && !["failed", "deleted", "archived", "complete"].includes(reconciled.state)) {
+        if (reconciled && !ended(reconciled.state)) {
           return { threadId: existing.thread_id, created: false };
         }
       }

@@ -10,10 +10,7 @@ export function registerConsultTool(ctx: Ctx) {
     description: "Start one read-only advisor: to review a plan (planThreadId; optional; forge init and delegation wait while it runs), to review an epic planner's epic.md (also planThreadId; required once it reports epicReview), or to diagnose a stuck, looping, blocked or failed worker (workerThreadId; advice only, it never gates chief_delegate replaces: or chief_complete). It may read code and run commands, never edits, and reports its advice to you.",
     parameters: consultParams,
     async execute(params, context) {
-      const caller = context.threadId ? store.get(context.threadId) : undefined;
-      if (!ctx.isActiveChief(caller)) {
-        throw new Error("chief_consult requires an active registered Chief thread.");
-      }
+      const caller = ctx.chiefCaller(context.threadId, "chief_consult requires an active registered Chief thread.");
       ctx.touchCallerChief(caller);
       const result = await ctx.startConsult(params, context.threadId);
       const next = params.workerThreadId

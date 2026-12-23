@@ -731,3 +731,26 @@ describe("legacy test wave cutover", () => {
     expect(admit({ ...planned, wave: 2, prior: "t", kind: "worker", resolvedKind: "worker" })).toMatchObject({ kind: "worker", lane: "implementation" });
   });
 });
+
+// Regression: the parse memo keyed on the planner alone, so a waiver or a revised report never reaches the schedule.
+test("the schedule reads the planner's present stored waves", () => {
+  const { rows } = world({ [P]: [{ path: "w1" }] });
+  const schedule = createWaveSchedule(() => rows);
+  expect(schedule.planWavesFor(P)).toEqual([{ path: "w1" }]);
+  rows.get(P)!.plan_waves = JSON.stringify([{ path: "w1", specsSkipped: "no docs" }]);
+  expect(schedule.planWavesFor(P)).toEqual([{ path: "w1", specsSkipped: "no docs" }]);
+});
+
+// Regression: the public readers handed out the cached parse, so a caller's edit showed up in every later read.
+test.each(["planWavesFor", "rawWaves"] as const)("a caller's edits to %s never reach a later read", (reader) => {
+  const stored: PlanWave[] = [{ path: "w1" }, { path: "w2", dependsOn: [1] }];
+  const { rows } = world({ [P]: stored });
+  const schedule = createWaveSchedule(() => rows);
+  schedule.laneOf(base("w", { plan_thread_id: P, plan_wave: 1 })); // an internal read fills the cache first
+  const read = schedule[reader](P);
+  read[0]!.path = "changed";
+  read[1]!.dependsOn!.push(2);
+  read.pop();
+  expect(schedule.planWavesFor(P)).toEqual(stored);
+  expect(schedule.rawWaves(P)).toEqual(stored);
+});

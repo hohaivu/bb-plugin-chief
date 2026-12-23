@@ -6,7 +6,7 @@ import type { ChiefHost, HostCommands, HostSpawnEnvironment, HostThread, Permiss
 import type { ThreadInsert } from "../db/threadStore";
 import { type ManagedRow, type ModelSelection } from "../types";
 import { READ_ONLY } from "../core/roles";
-import { commandValues, fill, prompt, template } from "../prompts";
+import { commandValues, fill, template } from "../prompts";
 
 export { modelSelectionSchema, type ModelSelection } from "../types";
 

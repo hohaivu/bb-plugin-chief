@@ -569,6 +569,25 @@ describe("Chief backend", () => {
     expect(state.spawned).toHaveLength(1);
   });
 
+  test("of two terminal Chiefs, replaces only the one whose workers are not all ended", async () => {
+    const state = await setup();
+    const open = await start(state);
+    const worker = await delegate(state, open.threadId);
+    const ended = await start(state, "proj_2");
+    const failed = await delegate(state, ended.threadId);
+    await state.harness.behavior.emitThreadEvent("thread.failed", { thread: state.live.get(failed.threadId)! });
+    state.live.set(failed.threadId, { ...state.live.get(failed.threadId)!, status: "error" });
+    for (const chief of [open, ended]) {
+      state.live.set(chief.threadId, { ...state.live.get(chief.threadId)!, archivedAt: Date.now() });
+      await state.harness.behavior.emitThreadEvent("thread.archived", { thread: state.live.get(chief.threadId)! });
+    }
+    await state.supervisorCycle();
+    const rows = (await status(state)).threads;
+    const successors = rows.filter((row) => row.role === "chief" && row.threadId !== open.threadId && row.threadId !== ended.threadId);
+    expect(successors).toHaveLength(1);
+    expect(rows.find((row) => row.threadId === worker.threadId)?.chiefThreadId).toBe(successors[0]!.threadId);
+  });
+
   test("does not auto-spawn Chief on startup or settings change by default", async () => {
     const state = await setup();
     await state.harness.behavior.setSettings({ chiefProject: "proj_1" });

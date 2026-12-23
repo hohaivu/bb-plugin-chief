@@ -2,7 +2,7 @@
 // artifacts.ts publishes the script and the capacity file, delegationBrief.ts tells agents to use it.
 
 /** The wait chunk stays under about 9 minutes so an agent's Bash tool does not background the call. */
-export const HEAVY_LIMITS = { waitSeconds: 480, beatSeconds: 15, pollSeconds: 2 };
+const HEAVY_LIMITS = { waitSeconds: 480, beatSeconds: 15, pollSeconds: 2 };
 
 /** The heavySlots setting: an integer string 1 to 8, anything else means 2 (like stallThresholdMs). */
 export function heavySlotCount(values: { heavySlots?: string }): number {

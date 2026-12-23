@@ -1,20 +1,19 @@
 import { DOCS_WORK_FILE, advisorBrief, plannerBrief, resolveDelegation, workerBrief } from "../research/delegationBrief";
-import { MAX_CARRIED_FAILS, sectionOf } from "../report/reportIntake";
-import { isWriter } from "../plan/waveSchedule";
+import { failKey, sectionOf } from "../report/reportIntake";
+import { MAX_CARRIED_FAILS } from "../reportLimits";
+import { isReady, isSettled, isWriter } from "../plan/waveSchedule";
 import { neverReported } from "../plan/planProgress";
 import { worktreeEnvironment } from "../research/managedSpawn";
 import { heavySlotCount } from "../research/heavySlots";
-import { isReady, isSettled } from "../plan/waveSchedule";
 import { repairTarget, type ReviewGate } from "../db/threadStore";
 import { CONTINUE_REMINDERS, EPIC_ONLY, planAdmissions, planOnly } from "../core/roles";
 import { type FailEntry, type ManagedRow, type ModelSelection, type ReportFinding, terminal } from "../types";
 import { clip } from "../core/text";
 import { isEpicPlan, loadEpicRules, parseEpic } from "../plan/epic";
-import { MAX_RESULT_LENGTH } from "./constants";
 import { prMerged } from "../forge/forge";
 import { z } from "zod";
 import { consultParams, delegateParams, logParams, planParams } from "../tools/shapes";
-import { BUSY_STATUSES, MAX_NUDGE_LENGTH } from "./constants";
+import { BUSY_STATUSES, MAX_NUDGE_LENGTH, MAX_RESULT_LENGTH } from "./constants";
 import type { HostSpawnEnvironment, HostThread } from "../host/port";
 import type { Ctx } from "./context";
 
@@ -23,8 +22,11 @@ const MAX_STALL_RESETS = 2;
 
 const MAX_LOG_READ = 30;
 
+/** `title` under "<prefix> · ", not doubled when it already has it. */
+const withPrefix = (prefix: "Epic" | "Plan" | "Consult", title: string) => `${prefix} · ${title.replace(new RegExp(`^${prefix} · `), "")}`;
+
 export function createDelegation(ctx: Ctx) {
-  const { bb, coexists, db, latestSideWriter, latestWorker, ledger, planWavesFor, plans, progress, reviewerFails, schedule, store } = ctx;
+  const { bb, coexists, db, latestSideWriter, latestWorker, ledger, planWavesFor, plans, reviewerFails, schedule, store } = ctx;
   /** A read-only role's environment: a fresh worktree on `branch` when it names one, else the project default. */
   async function readerEnvironment(projectId: string, branch?: string) {
     return branch ? worktreeEnvironment(await ctx.projectHost(projectId), branch) : { type: "project-default" as const };
@@ -34,7 +36,7 @@ export function createDelegation(ctx: Ctx) {
    * With `research`, the helpers run on the explicit Research helper pick (cooldown-checked) when one is stored, else on the role's own `execution`.
    * Without `inheritChiefMode` (an unverified caller, e.g. the CLI) every launch keeps the project default permission mode. */
   async function launchModes(chiefThreadId: string, hostId: string | null, projectId: string, execution: Partial<ModelSelection>, research = true, inheritChiefMode = true) {
-    const chiefMode = inheritChiefMode ? (await ctx.host.threads.defaults(chiefThreadId).catch(() => null))?.permissionMode ?? null : null;
+    const chiefMode = inheritChiefMode ? await ctx.chiefPermissionMode(chiefThreadId) : null;
     const permissionMode = await ctx.permissionModeFor(chiefThreadId, hostId, projectId, execution.providerId, chiefMode);
     const picked = research && hostId && ctx.readRoleModel(hostId, "research-helper") ? await ctx.spawnExecution("research-helper", hostId, projectId) : null;
     const helperExecution: Partial<ModelSelection> = picked ?? execution;
@@ -43,9 +45,8 @@ export function createDelegation(ctx: Ctx) {
     return { permissionMode, helperExecution, helperPermissionMode };
   }
 
-  /** A plan is read-only work in the project-default environment — its own worktree in projects whose default is a worktree, else the project checkout; with a branch, a fresh worktree on it. Nothing is implemented until Chief delegates. */
-
-  /** `verifiedChief`: only the chief_plan tool, which verified the caller as the active Chief, lends the planner Chief's permission mode. */
+  /** A plan is read-only work in the project-default environment — its own worktree in projects whose default is a worktree, else the project checkout; with a branch, a fresh worktree on it. Nothing is implemented until Chief delegates.
+   * `verifiedChief`: only the chief_plan tool, which verified the caller as the active Chief, lends the planner Chief's permission mode. */
   async function startPlan(params: z.infer<typeof planParams>, callerThreadId?: string | null, verifiedChief = false) {
     const { chief, projectId } = await ctx.owningChief(callerThreadId);
     const epicRules = params.mode === "epic" ? loadEpicRules() : undefined;
@@ -68,7 +69,7 @@ export function createDelegation(ctx: Ctx) {
     const prepared = await ctx.managedSpawn.prepare(projectId, { role: "planner", hostId });
     // A revision runs no research, so its helpers (none) keep the planner's execution.
     const { permissionMode, helperExecution, helperPermissionMode } = await launchModes(chief.thread_id, hostId, projectId, prepared.execution, !revision, verifiedChief);
-    const title = epicRules !== undefined ? `Epic · ${params.title.replace(/^Epic · /, "")}` : `Plan · ${params.title.replace(/^Plan · /, "")}`;
+    const title = withPrefix(epicRules !== undefined ? "Epic" : "Plan", params.title);
     const prompt = plannerBrief({
       title: params.title, chiefThreadId: chief.thread_id, mission: params.mission, context: params.context,
       revision, branch, ...(epicRules !== undefined ? { epic: { rules: epicRules, maxResultLength: MAX_RESULT_LENGTH } } : {}), commands: ctx.host.commands, helperExecution, helperPermissionMode,
@@ -229,7 +230,7 @@ export function createDelegation(ctx: Ctx) {
       const branch = params.branch ?? targetBranch ?? undefined;
       const hostId = reused ? await ctx.environmentHostId(reused) : await ctx.projectHostId(projectId);
       const prepared = await ctx.managedSpawn.prepare(projectId, { role: "advisor", hostId });
-      const title = `Consult · ${params.title.replace(/^Consult · /, "")}`;
+      const title = withPrefix("Consult", params.title);
       const prompt = advisorBrief({ commands: ctx.host.commands, title: params.title, chiefThreadId, mission: params.mission, context: params.context, branch, ...("worker" in input ? { worker: input.worker } : input) });
       const environment: HostSpawnEnvironment = reused ? { type: "reuse", environmentId: reused } : await readerEnvironment(projectId, branch);
       const thread = await ctx.managedSpawn.launch(prepared, { projectId, environment, title, prompt },
@@ -284,7 +285,7 @@ export function createDelegation(ctx: Ctx) {
     const seen = new Set<string>();
     const out: FailEntry[] = [];
     for (const entry of all) {
-      const key = `${entry.scope}\u0000${entry.text}`;
+      const key = failKey(entry);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({ text: clip(entry.text, 400), scope: clip(entry.scope, 120), basis: clip(entry.basis, 200) });
@@ -295,7 +296,7 @@ export function createDelegation(ctx: Ctx) {
 
   /** The unplanned gate whose docs repair a Spec Writer replacing `prior` is: the gate decision is docsRepair and names exactly that row. Undefined for any other delegation. */
   function docsRepairGate(prior: ManagedRow | undefined, kind: string | undefined): ReviewGate | undefined {
-    const gated = prior && kind === "spec-writer" ? ctx.gateOf(prior) : null;
+    const gated = prior && isWriter(kind) ? ctx.gateOf(prior) : null;
     return gated && !gated.gate.plan_thread_id && gated.decision.kind === "docsRepair" && gated.decision.replaces.thread_id === prior!.thread_id ? gated.gate : undefined;
   }
 
@@ -316,7 +317,7 @@ export function createDelegation(ctx: Ctx) {
       return { run: "gate", gate: gate!, branch, required: decision.required, findings: owed.findings, reviewer: decision.reviewer };
     };
     const chain = gated?.chains.find((candidate) => candidate.threadId === prior.thread_id);
-    if (gate && chain && kind !== "spec-writer") {
+    if (gate && chain && !isWriter(kind)) {
       const fixerId = gate.fixers.get(chain.branch);
       const fixer = fixerId ? store.get(fixerId) : undefined;
       if (fixer && neverReported(fixer)) throw new Error(`Fix run ${fixer.thread_id} stopped before it reported and its environment holds its partial work: chief_delegate (replaces: ${fixer.thread_id}, kind: worker).`);
@@ -381,7 +382,7 @@ export function createDelegation(ctx: Ctx) {
     // An open review gate pinned its targets: fixes go through the gate's fix run.
     const gate = prior ? store.gateFor(prior.thread_id) : params.planThreadId ? store.gate(`plan:${params.planThreadId}`) : undefined;
     if (!fix && gate?.targets.some((target) => store.get(target.threadId)?.state !== "complete")) {
-      if (prior && gate.targets.some((target) => target.threadId === prior.thread_id) && params.kind !== "spec-writer") {
+      if (prior && gate.targets.some((target) => target.threadId === prior.thread_id) && !isWriter(params.kind)) {
         const gated = ctx.gateOf(prior)!;
         const owner = gated.chains.find((chain) => chain.branch === prior.branch) ?? repairTarget(gate);
         throw new Error(`The review gate pinned ${prior.thread_id}; fixes go through the gate's fix run on its branch's fix chain target ${owner.threadId}. ${ctx.gateLine(gate, gated.decision)}`);

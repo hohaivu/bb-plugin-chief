@@ -4,7 +4,16 @@ import { clip } from "../core/text";
 import { bounded } from "./exec";
 import { BUSY_STATUSES } from "./constants";
 import { forgeEnv } from "../forge/forge";
+import { defaultSource } from "./settings";
 import type { Ctx } from "./context";
+
+const REMOTE_CHECKOUT = "the project checkout is on a remote host, not the plugin server";
+
+/** An error as a skip reason: both deadline messages read "timed out". */
+function failureReason(error: unknown) {
+  const message = String((error as Error)?.message ?? error);
+  return message === "timed out" || message === "deadline passed" ? "timed out" : message;
+}
 
 export function createCheckout(ctx: Ctx) {
   const { bb, store } = ctx;
@@ -15,9 +24,9 @@ export function createCheckout(ctx: Ctx) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const project = await ctx.host.projects.get(projectId);
-        const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
+        const source = defaultSource(project);
         if (!source?.hostId) break;
-        return source.hostId === (await ctx.host.machines.primaryId()) ? null : "the project checkout is on a remote host, not the plugin server";
+        return source.hostId === (await ctx.host.machines.primaryId()) ? null : REMOTE_CHECKOUT;
       } catch (error) { lookupError = error; }
     }
     return `could not confirm which host holds the project checkout (${clip(String(lookupError), 200)})`;
@@ -51,8 +60,7 @@ export function createCheckout(ctx: Ctx) {
       if (environment.hostId !== (await read(() => ctx.host.machines.primaryId()))) return { path, skipped: "the checkout is on a remote host, not the plugin server" };
       return { path, branch: environment.defaultBranch, environmentId };
     } catch (error) {
-      const message = String((error as Error)?.message ?? error);
-      return { path, skipped: message === "timed out" || message === "deadline passed" ? "timed out" : clip(message, 200) };
+      return { path, skipped: clip(failureReason(error), 200) };
     }
   }
 
@@ -122,22 +130,21 @@ export function createCheckout(ctx: Ctx) {
   async function primaryProjectPath(projectId: string, read: ReturnType<typeof stageRead>, targetHostId?: string): Promise<{ path: string } | { skipped: string }> {
     try {
       const project = await read(() => ctx.host.projects.get(projectId));
-      const defaultSource = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
-      if (!defaultSource?.hostId) return { skipped: "no source host recorded" };
+      const main = defaultSource(project);
+      if (!main?.hostId) return { skipped: "no source host recorded" };
       const primaryId = await read(() => ctx.host.machines.primaryId());
       if (targetHostId && targetHostId !== primaryId) return { skipped: "the worktree host is on a remote host, not the plugin server" };
       const source = targetHostId
-        ? (project.sources?.find((candidate) => candidate.hostId === targetHostId && candidate.isDefault) ?? project.sources?.find((candidate) => candidate.hostId === targetHostId))
-        : defaultSource;
+        ? defaultSource({ sources: project.sources?.filter((candidate) => candidate.hostId === targetHostId) })
+        : main;
       if (!source?.hostId) {
-        return { skipped: defaultSource.hostId !== primaryId ? "the project checkout is on a remote host, not the plugin server" : `no project source recorded on worktree host ${targetHostId}` };
+        return { skipped: main.hostId !== primaryId ? REMOTE_CHECKOUT : `no project source recorded on worktree host ${targetHostId}` };
       }
-      if (source.hostId !== primaryId) return { skipped: "the project checkout is on a remote host, not the plugin server" };
+      if (source.hostId !== primaryId) return { skipped: REMOTE_CHECKOUT };
       if (!source.path) return { skipped: "no checkout path" };
       return { path: source.path };
     } catch (error) {
-      const message = String((error as Error)?.message ?? error);
-      return { skipped: message === "timed out" || message === "deadline passed" ? "timed out" : message };
+      return { skipped: failureReason(error) };
     }
   }
 

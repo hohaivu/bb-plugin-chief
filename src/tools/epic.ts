@@ -14,8 +14,7 @@ export function registerEpicTool(ctx: Ctx) {
       planThreadId: z.string().trim().min(1).describe("The ready epic planner whose approved epic.md becomes issues."),
     }),
     async execute({ planThreadId }, context) {
-      const caller = context.threadId ? store.get(context.threadId) : undefined;
-      if (!ctx.isActiveChief(caller)) throw new Error("chief_epic requires an active registered Chief thread.");
+      const caller = ctx.chiefCaller(context.threadId, "chief_epic requires an active registered Chief thread.");
       const planner = store.get(planThreadId);
       if (!planner || !isEpicPlan(planner) || !ctx.controlsThread(planner, caller.thread_id)) {
         throw new Error(`No managed epic planner ${planThreadId} for this Chief.`);

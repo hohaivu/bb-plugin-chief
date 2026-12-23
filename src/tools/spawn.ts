@@ -13,17 +13,14 @@ const spawnParams = z.object({
 }).transform(titled((v) => v.request));
 
 export function registerSpawnTool(ctx: Ctx) {
-  const { bb, db, store, todoById } = ctx;
+  const { db, store, todoById } = ctx;
   ctx.registerChiefTool({
     name: "chief_spawn",
     presentation: { label: { pending: "Starting new Chief…", completed: "Started new Chief" } },
     description: "Hand one task to a new Chief for this project when the user asks for a new Chief to do it. It never takes over your managed threads: hand over only a task with no unfinished worker (every worker on it complete; chief_stop and a ready report do not release a worker's branch); otherwise keep the task.",
     parameters: spawnParams,
     async execute(params, context) {
-      const caller = context.threadId ? store.get(context.threadId) : undefined;
-      if (!ctx.isActiveChief(caller)) {
-        throw new Error("chief_spawn requires an active registered Chief thread.");
-      }
+      const caller = ctx.chiefCaller(context.threadId, "chief_spawn requires an active registered Chief thread.");
       // Validated before spawning, so a refused todo, project or caller leaves no thread and no row.
       const coordinator = ctx.isCoordinator(caller);
       if (params.projectId !== undefined && !coordinator) throw new Error("projectId is for a Coordinator only: a Chief starts new Chiefs in its own project.");
@@ -54,11 +51,11 @@ export function registerSpawnTool(ctx: Ctx) {
         lines.push(moved ? `Todo #${todo.id} moved to it.` : `Todo #${todo.id} was not moved because it changed in the meantime.`);
       }
       // Not persistBrief: its failure only reaches the log, and this one must show in the calling Chief's turn.
-      let error: unknown;
       try {
         await ctx.retryWhileProvisioning(() => ctx.writeStorageFile(threadId, "brief.md", ctx.handoffSection(handoff)));
-      } catch (caught) { error = caught; }
-      if (error !== undefined) lines.push(`brief.md not saved (${String(error)}); the handoff is only in its first message.`);
+      } catch (error) {
+        lines.push(`brief.md not saved (${String(error)}); the handoff is only in its first message.`);
+      }
       return lines.join("\n");
     },
   });}

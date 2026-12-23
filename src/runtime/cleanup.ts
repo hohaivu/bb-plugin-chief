@@ -4,6 +4,7 @@ import { bounded } from "./exec";
 import { BUSY_STATUSES } from "./constants";
 import { forgeEnv, prMerged } from "../forge/forge";
 import type { HostEnvironment } from "../host/port";
+import { defaultSource } from "./settings";
 import type { Ctx } from "./context";
 
 export function createCleanup(ctx: Ctx) {
@@ -53,12 +54,19 @@ export function createCleanup(ctx: Ctx) {
     step_at: number; archived_at: number | null; attempts: number; last_error: string | null; outcome: string | null; created_at: number; updated_at: number;
   }
   /** Where a step's third failure lands: the safe outcome (nothing destructive follows a failed archive) and what the alert tells Chief. */
-  const CLEANUP_FAILURE: Record<Exclude<CleanupStep, "done">, { next: "storage" | "done"; outcome: string; left: string }> = {
-    archive: { next: "done", outcome: "kept: archive failed", left: "the thread, its branch and its storage are untouched" },
-    teardown: { next: "storage", outcome: "branch kept: environment unreadable", left: "the bb/ branch (bb's worktree state is unknown)" },
-    branch: { next: "storage", outcome: "branch kept: lookup or git failed", left: "the local bb/ branch" },
-    storage: { next: "done", outcome: "storage kept", left: "the thread storage" },
+  const CLEANUP_FAILURE: Record<Exclude<CleanupStep, "done">, { next: "storage" | "done"; outcome: string; left: string; recover: (job: CleanupJob, detail: string) => string }> = {
+    archive: { next: "done", outcome: "kept: archive failed", left: "the thread, its branch and its storage are untouched",
+      recover: (job) => ctx.host.commands.archive(job.thread_id) },
+    teardown: { next: "storage", outcome: "branch kept: environment unreadable", left: "the bb/ branch (bb's worktree state is unknown)",
+      recover: (job) => ctx.host.commands.envShow(job.environment_id ?? "<environment id>") },
+    branch: { next: "storage", outcome: "branch kept: lookup or git failed", left: "the local bb/ branch",
+      recover: (job) => `git branch -D ${job.branch ?? "<branch>"} (only after confirming origin holds its commits)` },
+    storage: { next: "done", outcome: "storage kept", left: "the thread storage",
+      recover: (job, detail) => `${ctx.host.commands.clearStorage(job.thread_id)}${/plugin|method/i.test(detail) && /not found|unknown|not installed|disabled/i.test(detail) ? " (enable the storage-retention plugin first)" : ""}` },
   };
+
+  const deliver = (key: string, signal?: AbortSignal) =>
+    void ctx.deliverAlert(key, signal).catch((error) => bb.log.warn(`Cleanup alert ${key} will be retried: ${String(error)}`));
 
   /** Moves a job to its next step in one UPDATE, with the alert that goes with the move in the same transaction. Delivery is
    * not awaited: the outbox row is durable and retryAlerts re-sends it. */
@@ -71,7 +79,7 @@ export function createCleanup(ctx: Ctx) {
       );
       return alert ? ctx.writeAlert(store.get(job.thread_id)!, alert.key, alert.message) : null;
     })();
-    if (key) void ctx.deliverAlert(key, signal).catch((error) => bb.log.warn(`Cleanup alert ${key} will be retried: ${String(error)}`));
+    if (key) deliver(key, signal);
   }
 
   /** Counts a failed attempt; the third moves the job to the step's safe outcome and tells Chief, in one transaction. */
@@ -83,10 +91,7 @@ export function createCleanup(ctx: Ctx) {
       return;
     }
     const failure = CLEANUP_FAILURE[job.step];
-    const recover = job.step === "archive" ? ctx.host.commands.archive(job.thread_id)
-      : job.step === "teardown" ? ctx.host.commands.envShow(job.environment_id ?? "<environment id>")
-      : job.step === "branch" ? `git branch -D ${job.branch ?? "<branch>"} (only after confirming origin holds its commits)`
-      : `${ctx.host.commands.clearStorage(job.thread_id)}${/plugin|method/i.test(detail) && /not found|unknown|not installed|disabled/i.test(detail) ? " (enable the storage-retention plugin first)" : ""}`;
+    const recover = failure.recover(job, detail);
     cleanupMove(signal, job, failure.next, { outcome: failure.outcome }, {
       key: `cleanup-${job.step}-failed:alert`,
       message: `Cleanup of ${job.thread_id} failed at the ${job.step} step after ${CLEANUP_ATTEMPTS} attempts: ${clip(detail, 200)}. Left in place: ${failure.left}. Recover by hand: ${recover}.`,
@@ -219,7 +224,7 @@ export function createCleanup(ctx: Ctx) {
         const extra = archived.archivedThreadIds.filter((other) => other !== id);
         if (extra.length) {
           const key = ctx.enqueueAlert(row, "cleanup-scope-extra:alert", `Cleaning up ${label} archived ${extra.length} other thread(s) with it: ${extra.join(", ")}. Restore each with: ${extra.map((other) => ctx.host.commands.unarchive(other)).join("; ")}.`);
-          void ctx.deliverAlert(key, signal).catch((error) => bb.log.warn(`Cleanup alert ${key} will be retried: ${String(error)}`));
+          deliver(key, signal);
         }
         const after = await bounded(() => ctx.host.threads.get(id), CLEANUP_READ_MS, signal);
         if (after.archivedAt === null) throw new Error("the archive call returned but the thread is not archived");
@@ -285,7 +290,7 @@ export function createCleanup(ctx: Ctx) {
         bounded(() => ctx.host.projects.get(job.project_id), CLEANUP_READ_MS, signal),
         bounded(() => ctx.host.machines.primaryId(), CLEANUP_READ_MS, signal),
       ]);
-      const source = project.sources?.find((candidate) => candidate.isDefault) ?? project.sources?.[0];
+      const source = defaultSource(project);
       const kept = (reason: string, alert = false) => cleanupMove(signal, job, "storage", { outcome: `branch kept: ${reason}` }, alert ? {
         key: "cleanup-branch-kept:alert",
         message: `Cleanup of ${label} kept its bb/ branch ${job.branch}: ${reason}. Left in place: the local branch. Delete it yourself with git branch -D ${job.branch} once you have confirmed origin holds its commits.`,
@@ -305,7 +310,7 @@ export function createCleanup(ctx: Ctx) {
     }
 
     // storage
-    const since = Number((db.prepare(`SELECT value FROM plugin_meta WHERE key='artifact_fallbacks_since'`).get() as { value: string } | undefined)?.value);
+    const since = Number(ctx.metaValue("artifact_fallbacks_since") ?? NaN); // Number(null) is 0: a missing key must fail closed
     const fallback = db.prepare(`SELECT 1 FROM artifact_fallbacks WHERE thread_id=?`).get(id);
     // A fallback leaves Chief's artifacts in this storage; before tracking began the history is unknown, so that fails closed too.
     if (fallback || !(row.created_at >= since)) {

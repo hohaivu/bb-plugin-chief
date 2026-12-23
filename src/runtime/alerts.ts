@@ -5,8 +5,8 @@ import { bounded } from "./exec";
 import type { Ctx } from "./context";
 import { retryDue, stallThresholdMs } from "./core";
 import { BUSY_STATUSES } from "./constants";
+import { requestHash } from "./escalations";
 
-/** One worker a reviewer covers: the report and PR head its verdict is bound to. */
 interface AlertRow {
   dedupe_key: string;
   target_thread_id: string;
@@ -19,6 +19,9 @@ interface AlertRow {
   last_attempt_at: number | null;
   uncertain: number;
 }
+
+/** The id on an alert's last line, which a retry looks for. */
+const alertId = (dedupeKey: string) => createHash("sha1").update(dedupeKey).digest("hex").slice(0, 10);
 
 export function createAlerts(ctx: Ctx) {
   const { bb, db, pendingAlerts, store } = ctx;
@@ -40,7 +43,7 @@ export function createAlerts(ctx: Ctx) {
   /** One outbox row, once: a repeated key adds nothing and returns false. */
   function insertAlert(sourceId: string, targetId: string | null, dedupeKey: string, message: string, label = "Chief lifecycle alert") {
     // The last line is an id a retry finds in the target's queue or events; it is never clipped.
-    const id = createHash("sha1").update(dedupeKey).digest("hex").slice(0, 10);
+    const id = alertId(dedupeKey);
     // A Chief with an open Need you gets its reminder first, so no child event reads as the owner's answer.
     const banner = label === "Chief lifecycle alert" && targetId ? ctx.escalationAlertBanner(targetId) : null;
     return db.prepare(`INSERT OR IGNORE INTO alert_outbox
@@ -123,7 +126,7 @@ export function createAlerts(ctx: Ctx) {
       if (!alert || alert.delivered_at !== null) return true;
       // Every direct caller meets the same backoff and cap as the batch; a deferred row is not sent and not counted as delivered.
       // A Coordinator receipt whose target is dead can never land: it is settled stale when it no longer applies, else left unsent.
-      const deadTarget = key.includes(":coordinator-") && ["complete", "archived", "deleted"].includes(store.get(alert.target_thread_id)?.state ?? "");
+      const deadTarget = key.includes(":coordinator-") && terminal(store.get(alert.target_thread_id)?.state ?? "");
       if (alert.attempts > 0 || alert.uncertain || deadTarget) {
         if (alert.attempts > 0 && !retryDue(alert, Date.now())) return false;
         const stale = await stillDue(alert);
@@ -136,7 +139,7 @@ export function createAlerts(ctx: Ctx) {
         // A retry matches its earlier copy by the marker line, or by exact text for a row stored before markers.
         try {
           const text = clip(alert.message);
-          const marker = `[alert ${createHash("sha1").update(key).digest("hex").slice(0, 10)}]`;
+          const marker = `[alert ${alertId(key)}]`;
           const matches = (part: { type: string; text?: string }) => part.type === "text" && !!part.text && (part.text.includes(marker) || part.text === text);
           const queued = await bounded(() => ctx.host.threads.queued(alert.target_thread_id), ALERT_CALL_MS, signal);
           const alreadySent = queued.some((message) => message.content.some(matches))
@@ -196,7 +199,7 @@ export function createAlerts(ctx: Ctx) {
   }
 
   /** The managed rows a Chief owns. */
-  const ownedRows = (chief: ManagedRow) => store.all().filter((row) => row.chief_thread_id === chief.thread_id);
+  const ownedRows = (chief: ManagedRow) => store.ownedBy(chief.thread_id);
 
   /** A linked child Chief is done when it is idle, owns no open row or todo and owns a completed row. Returns the newest completed row: it keys the alert, so a later round alerts again and a repeat adds nothing. */
   function childDone(child: ManagedRow) {
@@ -260,7 +263,7 @@ export function createAlerts(ctx: Ctx) {
       const label = `Child Chief “${clip(child.title, 120)}” (${child.thread_id}, project ${child.project_id})`;
       const now = Date.now();
       const kind = alert.kind === "state" ? (ended ? "ended" : child.state === "idle" ? "done" : "failed") : alert.kind;
-      const rest = alert.kind === "need-you" ? `${createHash("sha1").update(alert.request).digest("hex").slice(0, 12)}:${child.active_cycle}`
+      const rest = alert.kind === "need-you" ? `${requestHash(alert.request)}:${child.active_cycle}`
         : kind === "ended" ? child.state
         : receiptRest[kind as keyof typeof receiptRest](child, alert.kind === "stalled" ? alert.thresholdMs : 0, now);
       if (!rest) return;
