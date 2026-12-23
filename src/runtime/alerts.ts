@@ -199,7 +199,7 @@ export function createAlerts(ctx: Ctx) {
   }
 
   /** The managed rows a Chief owns. */
-  const ownedRows = (chief: ManagedRow) => store.all().filter((row) => row.chief_thread_id === chief.thread_id);
+  const ownedRows = (chief: ManagedRow) => store.ownedBy(chief.thread_id);
 
   /** A linked child Chief is done when it is idle, owns no open row or todo and owns a completed row. Returns the newest completed row: it keys the alert, so a later round alerts again and a repeat adds nothing. */
   function childDone(child: ManagedRow) {

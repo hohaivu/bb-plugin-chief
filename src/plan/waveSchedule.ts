@@ -93,29 +93,40 @@ export type Lane = "side" | "implementation";
  * decisions, never sentences. rows reads the server's live row cache, which is reloaded after writes.
  * gateActor: a review gate's fix run (or a legacy tester) row; wave scheduling never sees it. */
 export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<string, Row>, gateActor: (row: Row) => boolean = () => false) {
-  /** A worker's linked planner's persisted wave schedule, or [] when unlinked. A legacy test wave no worker was ever
-   * delegated on is marked absent, so the graph helpers skip it; one with rows is an ordinary wave. */
-  function planWavesFor(planThreadId: string | null): PlanWave[] {
-    return rawWaves(planThreadId).map((wave, index) => {
+  /** A legacy test wave no worker was ever delegated on is marked absent, so the graph helpers skip it; one with rows is an ordinary wave. */
+  function markAbsent(planThreadId: string | null, waves: PlanWave[]): PlanWave[] {
+    return waves.map((wave, index) => {
       return (wave as { test?: boolean }).test && !laneRows(planThreadId!, index + 1).length ? { ...wave, absent: true } : wave;
     });
   }
 
-  // Lane helpers ask once per row, so a parse is reused while the stored text is the same. Callers only read what they get.
+  const storedText = (planThreadId: string | null) => planThreadId ? rows().get(planThreadId)?.plan_waves : undefined;
+
+  /** The planner's persisted waves with absent never set (the graph helpers' raw input), or [] when unlinked. The caller owns them. */
+  function rawWaves(planThreadId: string | null): PlanWave[] {
+    const text = storedText(planThreadId);
+    return text ? JSON.parse(text) as PlanWave[] : [];
+  }
+
+  /** A worker's linked planner's persisted wave schedule, or [] when unlinked. The caller owns it. */
+  const planWavesFor = (planThreadId: string | null) => markAbsent(planThreadId, rawWaves(planThreadId));
+
+  // Lane helpers ask once per row, so their parse is reused while the stored text is the same. Read-only: never return these from this module.
   const parsed = new Map<string, { text: string; waves: PlanWave[] }>();
 
-  /** The planner's persisted waves with absent never set (the graph helpers' raw input), or [] when unlinked. */
-  function rawWaves(planThreadId: string | null): PlanWave[] {
-    const text = planThreadId ? rows().get(planThreadId)?.plan_waves : undefined;
+  function cachedWaves(planThreadId: string | null): PlanWave[] {
+    const text = storedText(planThreadId);
     if (!text) return [];
     let hit = parsed.get(planThreadId!);
     if (hit?.text !== text) parsed.set(planThreadId!, hit = { text, waves: JSON.parse(text) as PlanWave[] });
     return hit.waves;
   }
 
+  const knownWaves = (planThreadId: string | null) => markAbsent(planThreadId, cachedWaves(planThreadId));
+
   /** True for a worker delegated on a plan wave marked design: true. */
   function isDesignWave(row: Row): boolean {
-    return row.role === "worker" && !!row.plan_thread_id && row.plan_wave != null && !!planWavesFor(row.plan_thread_id)[row.plan_wave - 1]?.design;
+    return row.role === "worker" && !!row.plan_thread_id && row.plan_wave != null && !!knownWaves(row.plan_thread_id)[row.plan_wave - 1]?.design;
   }
 
   /** Wave n's Spec delta goes to docs: an implementation wave marked spec, not bypassed; the plan's one Spec Writer covers it after the last wave. */
@@ -149,7 +160,7 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
 
   function laneOf(row: Row): Lane {
     if (row.role !== "worker" || !row.plan_thread_id || row.plan_wave == null) return "implementation";
-    return laneFor(rawWaves(row.plan_thread_id), row.plan_wave, row.kind, row.replaces_thread_id ? rows().get(row.replaces_thread_id) : undefined);
+    return laneFor(cachedWaves(row.plan_thread_id), row.plan_wave, row.kind, row.replaces_thread_id ? rows().get(row.replaces_thread_id) : undefined);
   }
 
   function sideLane(row: Row): boolean {
@@ -182,7 +193,7 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
   /** The non-writer implementation rows a side-lane Spec Writer on wave n owns docs for, oldest first per wave: every wave of the plan for
    * the plan's Spec Writer; for a legacy per-wave writer, wave n and the later waves of its chain before the next spec wave. */
   function ownedWorkers(planThreadId: string, n: number): Row[] {
-    const waves = planWavesFor(planThreadId);
+    const waves = knownWaves(planThreadId);
     if (n === planWriterWave(waves)) return waves.flatMap((_, i) => waveWorkers(planThreadId, i + 1)).filter((row) => !isWriter(row.kind));
     const later = chainOf(waves, n).filter((m) => m > n);
     const end = later.findIndex((m) => waves[m - 1]?.spec);
@@ -222,7 +233,7 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
    * row's plan chain, in any state. Never a writer of another plan, chain or task: a fresh plan's recovery replaces: chain reaches the old plan's writer, which stays excluded. */
   function taskWriters(row: Row, chainIds: string[]): Row[] {
     const planThreadId = row.plan_thread_id;
-    const chainWaves = planThreadId && row.plan_wave != null ? chainOf(rawWaves(planThreadId), row.plan_wave) : [];
+    const chainWaves = planThreadId && row.plan_wave != null ? chainOf(cachedWaves(planThreadId), row.plan_wave) : [];
     const found = [
       ...chainIds.flatMap((id) => rows().get(id) ?? []).filter((other) => isWriter(other.kind)
         && other.plan_thread_id === planThreadId && (!planThreadId || (other.plan_wave != null && chainWaves.includes(other.plan_wave)))),
@@ -268,7 +279,7 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
    * wave k's chain implementation owner (a side-lane Spec Writer alone does not count), else the planner's recorded branch, else null
    * (project default). Readiness (live): a stackOn head waits until wave k's latest implementation worker is ready or complete. */
   function planBase(planThreadId: string, n: number): PlanBase | null {
-    const waves = rawWaves(planThreadId);
+    const waves = cachedWaves(planThreadId);
     const head = chainOf(waves, n)[0]!;
     const k = waves[head - 1]?.stackOn;
     if (k !== undefined) {
@@ -286,7 +297,7 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
 
   /** The threads a stacked head's base is cut from: wave k's chain owner and latest worker. [] for a head that stacks on nothing. */
   function stackSources(planThreadId: string, n: number): string[] {
-    const waves = rawWaves(planThreadId);
+    const waves = cachedWaves(planThreadId);
     const k = waves[chainOf(waves, n)[0]! - 1]?.stackOn;
     return k === undefined ? [] : [chainOwner(planThreadId, waves, k)?.thread_id, latestWorker(planThreadId, k)?.thread_id].filter((id): id is string => !!id);
   }
@@ -316,7 +327,7 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
    * (only a legacy plan's stacked waves, each with its own PR, are covered wave by wave). A worker with no plan link covers
    * only itself. Assumes reviewRefusal passed. */
   function reviewTargetsFor(worker: Row): Row[] {
-    const waves = planWavesFor(worker.plan_thread_id);
+    const waves = knownWaves(worker.plan_thread_id);
     if (!waves.length || worker.plan_wave == null) return [worker];
     const keep = (latest: Row | undefined) => latest && !isDesignWave(latest) && (latest.thread_id === worker.thread_id || latest.state !== "complete") ? [latest] : [];
     const implementation = waves.flatMap((_, index) => keep(latestWorker(worker.plan_thread_id!, index + 1)));
@@ -346,7 +357,7 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
   function onFinalWave(worker: Row): boolean {
     if (!worker.plan_thread_id) return true;
     if (sideLane(worker)) return false;
-    const waves = planWavesFor(worker.plan_thread_id);
+    const waves = knownWaves(worker.plan_thread_id);
     if (worker.plan_wave == null || !waves.length || successorOf(waves, worker.plan_wave) !== null) return false;
     return tips(waves).every((tip) => ["ready", "complete"].includes(latestWorker(worker.plan_thread_id!, tip)?.state ?? ""));
   }

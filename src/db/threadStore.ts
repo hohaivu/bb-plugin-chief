@@ -145,6 +145,7 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
     }
     if (resort) rows = new Map([...rows].sort(([a], [b]) => (before(keys.get(a)!, keys.get(b)!) ? -1 : 1)));
   };
+  const ownedIds = db.prepare(`SELECT thread_id FROM managed_threads WHERE chief_thread_id=? ORDER BY created_at ASC, rowid ASC`);
   const allGates = db.prepare(`SELECT *, ${GATE_FIXERS} AS fixers_json FROM review_gates ORDER BY created_at ASC, rowid ASC`);
   const loadGates = (): ReviewGate[] => (allGates.all() as GateRow[]).map((gate) => ({ ...gate, targets: JSON.parse(gate.targets) as GateTarget[], fixers: new Map(Object.entries(JSON.parse(gate.fixers_json) as Record<string, string>)) }));
   let rows = load();
@@ -256,6 +257,8 @@ export function createThreadStore<Row extends { thread_id: string; role: string;
     /** The live cache, every row finished ones included: updated in place on reload, so read it again each time rather than holding it. */
     rows: () => rows,
     all: () => [...rows.values()],
+    /** A Chief's cached rows in all()'s order, by an indexed lookup: the supervisor asks once per Chief, so it must not pass over every row. */
+    ownedBy: (chiefId: string) => (ownedIds.all(chiefId) as { thread_id: string }[]).flatMap((owned) => rows.get(owned.thread_id) ?? []),
     reload,
     refresh,
     batch,

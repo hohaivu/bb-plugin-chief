@@ -61,9 +61,9 @@ const hasHeading = (text: string, name: string) => new RegExp(`^[ \\t]*#{1,6}[ \
 const reportFrom = (role: Role, title: string, threadId: string) => `${role[0]!.toUpperCase()}${role.slice(1)} report from ${title} (${threadId})`;
 
 /** A JSON-encoded string decoded; anything else, or a string that does not parse, as it is (checkReport refuses it). */
-function decodeJson<T>(value: T): T {
+function decodeJson(value: unknown): unknown {
   if (typeof value !== "string") return value;
-  try { return JSON.parse(value) as T; } catch { return value; }
+  try { return JSON.parse(value); } catch { return value; }
 }
 
 /** Allowed finding `source` values. */
@@ -104,7 +104,7 @@ export function hasSpecBaseline(body: string): boolean {
 }
 
 /** Every reason a report cannot be saved, one line per failing field: the field, its actual size or value, the limit, and the fix. */
-export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & { plan_mode?: string | null }, params: ReportParams, plan: string | unknown[] | undefined): string[] {
+export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & { plan_mode?: string | null }, params: Omit<ReportParams, "fails" | "findings"> & { fails?: unknown; findings?: unknown }, plan: string | unknown[] | undefined): string[] {
   const errors: string[] = [];
   const ready = params.state === "ready";
   const tooLong = (field: string, value: string | undefined, max: number, fix: string) => {
@@ -153,7 +153,7 @@ export function checkReport(row: Pick<ManagedRow, "role" | "plan_thread_id"> & {
   // The report intake decodes a JSON string first, so a string left here is not an array.
   if (params.fails !== undefined && !Array.isArray(params.fails)) {
     errors.push("fails: send an array of {text, scope, basis}.");
-  } else if (params.fails?.length) {
+  } else if (Array.isArray(params.fails) && params.fails.length) {
     if (row.role !== "worker" && row.role !== "reviewer") errors.push(`fails is only for a worker's or reviewer's report (role is ${row.role}); remove it.`);
     if (params.fails.length > MAX_REPORT_FAILS) errors.push(`fails has ${params.fails.length} entries; max ${MAX_REPORT_FAILS}. Keep the ${MAX_REPORT_FAILS} most useful dead ends.`);
     params.fails.forEach((entry, index) => {
