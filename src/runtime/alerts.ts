@@ -5,6 +5,7 @@ import { bounded } from "./exec";
 import type { Ctx } from "./context";
 import { retryDue, stallThresholdMs } from "./core";
 import { BUSY_STATUSES } from "./constants";
+import { requestHash } from "./escalations";
 
 interface AlertRow {
   dedupe_key: string;
@@ -262,7 +263,7 @@ export function createAlerts(ctx: Ctx) {
       const label = `Child Chief “${clip(child.title, 120)}” (${child.thread_id}, project ${child.project_id})`;
       const now = Date.now();
       const kind = alert.kind === "state" ? (ended ? "ended" : child.state === "idle" ? "done" : "failed") : alert.kind;
-      const rest = alert.kind === "need-you" ? `${createHash("sha1").update(alert.request).digest("hex").slice(0, 12)}:${child.active_cycle}`
+      const rest = alert.kind === "need-you" ? `${requestHash(alert.request)}:${child.active_cycle}`
         : kind === "ended" ? child.state
         : receiptRest[kind as keyof typeof receiptRest](child, alert.kind === "stalled" ? alert.thresholdMs : 0, now);
       if (!rest) return;

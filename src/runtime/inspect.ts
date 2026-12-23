@@ -44,7 +44,7 @@ export function createInspect(ctx: Ctx) {
     try {
       const [event] = await ctx.host.threads.events(threadId, { types: ["provider/error", "system/error"], order: "desc", limit: "1" });
       if (event?.type !== "provider/error" && event?.type !== "system/error") return null;
-      const text = providerErrorText(event.type === "provider/error" ? event.data : { message: event.data.message, detail: event.data.detail });
+      const text = providerErrorText(event.type, event.data);
       return { text, at: event.createdAt };
     } catch (error) {
       bb.log.warn(`Could not read the last provider error for ${threadId}: ${String(error)}`);

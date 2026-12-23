@@ -22,6 +22,8 @@ export type ModelPoolEntry = z.infer<typeof modelPoolEntrySchema>;
 
 export const TERMINAL_STATES = ["complete", "archived", "deleted"] as const;
 export const terminal = (state: string) => (TERMINAL_STATES as readonly string[]).includes(state);
+/** Failed or terminal. */
+export const ended = (state: string) => state === "failed" || terminal(state);
 
 /** A reviewer's structured judgement. Chief routes on this field instead of
  * parsing a ship-or-fix opinion out of the report prose. */

@@ -38,6 +38,9 @@ export function escalationSummary(request: string, limit = 140): string {
 
 const resolveCall = (id: number) => `chief_roster (decision: { escalationId: ${id}, text: "<owner's answer>" })`;
 
+/** The stored identity of a Need you's request text. */
+export const requestHash = (request: string) => createHash("sha1").update(request).digest("hex").slice(0, 12);
+
 export function createEscalations(ctx: Ctx) {
   const { db, store } = ctx;
   const fromRows = (sql: string, ...args: (string | number)[]) => (db.prepare(sql).all(...args) as EscalationRow[]).filter(isActiveEscalation);
@@ -49,13 +52,13 @@ export function createEscalations(ctx: Ctx) {
 
   /** Records the Need you, or returns the open row for the same (Chief, thread, request): a repeat adds nothing. */
   function openEscalation(caller: ManagedRow, request: string, concerned?: ManagedRow): EscalationRow {
-    const requestHash = createHash("sha1").update(request).digest("hex").slice(0, 12);
+    const hash = requestHash(request);
     const existing = db.prepare(`SELECT * FROM chief_escalations WHERE chief_thread_id=? AND state='open' AND request_hash=? AND thread_id IS ?`)
-      .get(caller.thread_id, requestHash, concerned?.thread_id ?? null) as EscalationRow | undefined;
+      .get(caller.thread_id, hash, concerned?.thread_id ?? null) as EscalationRow | undefined;
     if (existing) return existing;
     const plannerWaiting = concerned?.role === "planner" && concerned.waiting_on_user === 1 ? 1 : 0;
     const { lastInsertRowid } = db.prepare(`INSERT INTO chief_escalations (project_id, chief_thread_id, thread_id, request_hash, request, planner_waiting, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .run(caller.project_id, caller.thread_id, concerned?.thread_id ?? null, requestHash, request, plannerWaiting, Date.now());
+      .run(caller.project_id, caller.thread_id, concerned?.thread_id ?? null, hash, request, plannerWaiting, Date.now());
     return db.prepare(`SELECT * FROM chief_escalations WHERE id=?`).get(Number(lastInsertRowid)) as EscalationRow;
   }
 

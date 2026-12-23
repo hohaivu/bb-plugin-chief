@@ -135,7 +135,7 @@ export function createCheckout(ctx: Ctx) {
       const primaryId = await read(() => ctx.host.machines.primaryId());
       if (targetHostId && targetHostId !== primaryId) return { skipped: "the worktree host is on a remote host, not the plugin server" };
       const source = targetHostId
-        ? (project.sources?.find((candidate) => candidate.hostId === targetHostId && candidate.isDefault) ?? project.sources?.find((candidate) => candidate.hostId === targetHostId))
+        ? defaultSource({ sources: project.sources?.filter((candidate) => candidate.hostId === targetHostId) })
         : main;
       if (!source?.hostId) {
         return { skipped: main.hostId !== primaryId ? REMOTE_CHECKOUT : `no project source recorded on worktree host ${targetHostId}` };

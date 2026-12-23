@@ -1,4 +1,4 @@
-import { chainOf, heads, isReady, isSettled, isWriter, successorOf, tips, type PlanWave } from "./waveSchedule";
+import { chainOf, heads, isSettled, isWriter, successorOf, tips, type PlanWave } from "./waveSchedule";
 import { repairTarget, type GateTarget, type ReviewGate } from "../db/threadStore";
 import type { ReportFinding } from "../types";
 import type { createWaveSchedule } from "./waveSchedule";
@@ -94,7 +94,7 @@ export function gateDecision<Row extends ProgressRow>(input: {
   const reviewer = advisoryOpen ? input.settledReviewer : named;
   // Legacy tester_thread_id and corrector_thread_id are never read: the reviewer alone holds the gate.
   if (!reviewer || ["failed", "blocked", "archived", "deleted"].includes(reviewer.state)) return { kind: "restart", sides: ["reviewer"], blocked: reviewer?.state === "blocked" ? [reviewer] : [] };
-  if (!isReady(reviewer) && reviewer.state !== "complete") return { kind: "wait", who: [reviewer] };
+  if (!isSettled(reviewer)) return { kind: "wait", who: [reviewer] };
   // Docs findings go only to a Spec Writer repair created after the verdict.
   const isDocs = (entry: ReportFinding) => entry.file.startsWith("docs/");
   const blocking = (from: Row) => (from.findings ? JSON.parse(from.findings) as ReportFinding[] : []).filter((entry) => entry.severity === "blocking");
@@ -108,7 +108,6 @@ export function gateDecision<Row extends ProgressRow>(input: {
   // A finding names no owner, so several writers' docs findings never auto-pass: Chief checks every repair, then completes with override.
   const multiDocs = !!docsFindings.length && gateWriters.length > 1;
   const docsSettled = !docsFindings.length || (!multiDocs && !!repairs.length && repairs.every(isSettled));
-  const done = (fixRow: Row) => isReady(fixRow) || fixRow.state === "complete";
   // A fix run that stopped before it reported is absent: the gate asks for its fix run again.
   const fixerOf = (branch: string) => { const fixRow = actor(gate.fixers.get(branch) ?? null); return fixRow && !neverReported(fixRow) ? fixRow : undefined; };
   // Code fixes are owed by the original verdict alone: a later advisory re-review's findings stay on its row for display.
@@ -125,7 +124,7 @@ export function gateDecision<Row extends ProgressRow>(input: {
   if (uncarried) return { kind: "escalate", why: `a blocking code finding is on a branch no implementation worker carries (${uncarried.file}:${uncarried.line}): the gate has no code fix run for it` };
   const unfixed = input.chains.filter((chain) => routed.has(chain.branch) && !fixerOf(chain.branch));
   if (unfixed.length) return { kind: "fix", codeFindings: code.length, required: routed.size, reviewer: original, chains: unfixed.map((chain) => ({ branch: chain.branch, replaces: gate.fixers.get(chain.branch) ?? chain.threadId, findings: routed.get(chain.branch)! })) };
-  const unfinished = liveFixers.filter((fixRow) => !done(fixRow));
+  const unfinished = liveFixers.filter((fixRow) => !isSettled(fixRow));
   if (unfinished.length) return { kind: "wait", who: unfinished };
   if (docsSettled) return { kind: "pass" };
   // A blocked repair already reported: waiting on it would wait for a report it sent. Its blocker is answered in place, or escalated.

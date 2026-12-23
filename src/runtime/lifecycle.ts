@@ -1,5 +1,5 @@
 import { createReportIntake } from "../report/reportIntake";
-import { type ManagedRow, terminal } from "../types";
+import { ended, type ManagedRow } from "../types";
 import { clip } from "../core/text";
 import { spawnMetadataSchema } from "../tools/shapes";
 import { transientFailure } from "./util";
@@ -169,7 +169,6 @@ export function createLifecycle(ctx: Ctx) {
       ctx.alertCoordinator(store.get(thread.id)!, { kind: "state" });
       return;
     }
-    if (kind === "active") return;
     // Parent notifications are `stuck`, so BB no longer reports a turn that ended without chief_report: Chief hears it here, once per cycle.
     if (kind === "idle" && turnMissingReport(store.get(row.thread_id)!)) {
       const text = lastText || await ctx.lastOutput(row.thread_id);
@@ -284,7 +283,7 @@ export function registerLifecycle(ctx: Ctx) {
       // open work follow the work; an alert whose source is already finished is not worth
       // a new Chief the user just deleted.
       const rows = store.all();
-      const chiefsWithOpenWork = new Set(rows.filter((child) => child.state !== "failed" && !terminal(child.state)).map((child) => child.chief_thread_id));
+      const chiefsWithOpenWork = new Set(rows.filter((child) => !ended(child.state)).map((child) => child.chief_thread_id));
       const orphanedChiefs = rows.filter((row) =>
         row.role === "chief" && (row.state === "archived" || row.state === "deleted") && chiefsWithOpenWork.has(row.thread_id));
       if (stopped()) return;

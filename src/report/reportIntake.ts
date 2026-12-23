@@ -510,7 +510,10 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
     // checkReport proved the shape: a wave array here is {body, dependsOn, design?, spec?, feature?, reshape?}[], with bodies not yet trimmed if JSON-decoded.
     // Project onto the validated planner fields: a JSON-decoded wave may carry unknown keys (e.g. `absent`) the graph would obey; `contracts` always comes from the body.
     const waveList: WaveInput[] | undefined = Array.isArray(plan)
-      ? (plan as WaveInput[]).map(({ body, dependsOn, stackOn, design, spec, feature, reshape }) => Object.fromEntries(Object.entries({ body: body.trim(), contracts: contractsOf(body.trim()), dependsOn, stackOn, design, spec, feature, reshape }).filter(([, value]) => value !== undefined)) as WaveInput)
+      ? (plan as WaveInput[]).map(({ body, dependsOn, stackOn, design, spec, feature, reshape }) => {
+          const text = body.trim();
+          return Object.fromEntries(Object.entries({ body: text, contracts: contractsOf(text), dependsOn, stackOn, design, spec, feature, reshape }).filter(([, value]) => value !== undefined)) as WaveInput;
+        })
       : undefined;
     // checkPlan has capped the planner's waves at MAX_WAVES; the Simplify passes follow them, so the stored list holds up to MAX_STORED_WAVES.
     const extras = waveList ? simplifyWaves(waveList, row.branch ? `origin/${row.branch}` : "origin/HEAD") : [];

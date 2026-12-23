@@ -120,9 +120,9 @@ export async function providerThreadId(host: Ctx["host"], threadId: string): Pro
   return identity?.data.providerThreadId ?? null;
 }
 
-/** The joined fields of a provider error. A system/error event counts only its message and detail: pass just those. */
-export function providerErrorText(data: Record<string, any>) {
-  const info = data.errorInfo;
+/** The joined fields of a provider or system error event; only provider/error carries errorInfo. */
+export function providerErrorText(type: string, data: Record<string, any>) {
+  const info = type === "provider/error" ? data.errorInfo : undefined;
   return [info?.category, info?.httpStatusCode, data.message, data.detail].filter(Boolean).join(" ");
 }
 
@@ -141,8 +141,8 @@ const bbThreads: Adapter = async (env) => {
         for (const event of problems) {
           const data = event.data;
           if (event.type === "thread/compacted") add("compaction", event.createdAt, "context compacted");
-          else if (event.type === "provider/error") add("provider_error", event.createdAt, providerErrorText(data));
-          else if (event.type === "system/error") add("system_error", event.createdAt, providerErrorText({ message: data.message, detail: data.detail }));
+          else if (event.type === "provider/error") add("provider_error", event.createdAt, providerErrorText(event.type, data));
+          else if (event.type === "system/error") add("system_error", event.createdAt, providerErrorText(event.type, data));
           else if (event.type === "provider/warning") add("provider_warning", event.createdAt, String(data.message ?? "provider warning"));
           else add("watchdog", event.createdAt, String(data.message ?? data.reason ?? data.kind ?? "provider turn watchdog"));
         }
