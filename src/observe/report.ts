@@ -4,7 +4,7 @@ import { normalize, scrub } from "./scrub";
 import { ACTIVITY_KINDS, ADAPTERS, type Adapter, collectSources, type Item, type Section } from "./sources";
 
 export const REPORT_MAX_CHARS = 60_000;
-export const LEDGER_RETENTION_MS = 90 * 86_400_000;
+const LEDGER_RETENTION_MS = 90 * 86_400_000;
 const DAY_MS = 86_400_000;
 const TRIAGE = "Triage: read the report, then plan any fix as normal work (chief_plan).";
 

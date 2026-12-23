@@ -261,6 +261,7 @@ export interface Ctx {
   noteCooldown: ReturnType<typeof createInspect>["noteCooldown"];
   recordedCommands: ReturnType<typeof createInspect>["recordedCommands"];
   research: ReturnType<typeof createResearchWiring>["research"];
+  chiefCaller: ReturnType<typeof createToolRegistry>["chiefCaller"];
   registerChiefTool: ReturnType<typeof createToolRegistry>["registerChiefTool"];
   touchCallerChief: ReturnType<typeof createToolRegistry>["touchCallerChief"];
 }

@@ -2,7 +2,6 @@ import { z } from "zod";
 import type { Ctx } from "../runtime/context";
 
 export function registerOwnerApprovalTool(ctx: Ctx) {
-  const { store } = ctx;
   ctx.registerChiefTool({
     name: "chief_owner_approval",
     presentation: { label: { pending: "Recording approval…", completed: "Recorded approval" } },
@@ -12,8 +11,7 @@ export function registerOwnerApprovalTool(ctx: Ctx) {
       approval: z.string().trim().min(1).max(2_000).describe("The user's own words approving the artboards, verbatim."),
     }),
     async execute({ workerThreadId, approval }, context) {
-      const caller = context.threadId ? store.get(context.threadId) : undefined;
-      if (!ctx.isActiveChief(caller)) throw new Error(`No managed worker ${workerThreadId} for this Chief.`);
+      const caller = ctx.chiefCaller(context.threadId, `No managed worker ${workerThreadId} for this Chief.`);
       const target = await ctx.controlledTarget(workerThreadId, caller);
       ctx.touchCallerChief(caller);
       return ctx.recordOwnerApproval(target, approval);

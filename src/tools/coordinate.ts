@@ -12,8 +12,7 @@ export function registerCoordinateTool(ctx: Ctx) {
       goal: z.string().trim().min(1).max(4000).optional().describe("The owner's words asking for coordination, verbatim; saved to brief.md."),
     }),
     async execute({ goal }, context) {
-      const caller = context.threadId ? store.get(context.threadId) : undefined;
-      if (!ctx.isActiveChief(caller)) throw new Error("chief_coordinate requires an active registered Chief thread.");
+      const caller = ctx.chiefCaller(context.threadId, "chief_coordinate requires an active registered Chief thread.");
       if (ctx.isCoordinator(caller)) return "Already a Coordinator.";
       if (ctx.isLinkedChild(caller)) throw new Error(`This Chief is a child of Coordinator ${caller.coordinator_thread_id}: a child cannot become a Coordinator.`);
       const title = caller.title.replace(/^Chief(?= ·)/, "Coordinator");

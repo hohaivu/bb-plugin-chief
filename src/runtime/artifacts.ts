@@ -7,7 +7,7 @@ import { heavyScript } from "../research/heavySlots";
 import type { HostSpawnEnvironment } from "../host/port";
 import type { Ctx } from "./context";
 
-  export type ThreadInput = ThreadInsert<ManagedRow["role"], ManagedRow["state"]>;
+export type ThreadInput = ThreadInsert<ManagedRow["role"], ManagedRow["state"]>;
 
 // shortcut: the host's message text is how we detect a missing file (see cleanup.ts MISSING); upgrade when the SDK exposes a status.
 const MISSING_FILE = /not found|404|ENOENT|no such file/i;
@@ -93,9 +93,8 @@ export function createArtifacts(ctx: Ctx) {
   }
 
   /** The content lands under a temp name and is moved into place, so a failed write never leaves a partial file under
-   * the final name. An existing file at the path is replaced (remove, then move): a reader may briefly see it missing,
-   * and a failed second move loses the old version. */
-  async function atomicWrite(hostId: string, path: string, content: string) {
+   * the final name. `onExists` decides what an existing file at the path means; it throws to fail the write. */
+  async function writeThenMove(hostId: string, path: string, content: string, onExists: (tmp: string, error: unknown) => Promise<void>) {
     const tmp = `${path}.tmp-${randomUUID()}`;
     try {
       await ctx.host.files.write(hostId, tmp, content, { createParents: true });
@@ -104,8 +103,7 @@ export function createArtifacts(ctx: Ctx) {
       } catch (error) {
         // shortcut: the host's message text is how we detect an existing destination; upgrade when FileMoveArgs gets an overwrite flag.
         if (!/already exists/i.test(String((error as Error)?.message ?? error))) throw error;
-        await ctx.host.files.remove(hostId, path);
-        await ctx.host.files.move(hostId, tmp, path);
+        await onExists(tmp, error);
       }
     } catch (error) {
       await ctx.host.files.remove(hostId, tmp).catch(() => undefined);
@@ -114,13 +112,26 @@ export function createArtifacts(ctx: Ctx) {
     return path;
   }
 
+  /** An existing file at the path is replaced (remove, then move): a reader may briefly see it missing,
+   * and a failed second move loses the old version. */
+  async function atomicWrite(hostId: string, path: string, content: string) {
+    return writeThenMove(hostId, path, content, async (tmp) => {
+      await ctx.host.files.remove(hostId, path);
+      await ctx.host.files.move(hostId, tmp, path);
+    });
+  }
+
+  async function requireDataDir(hostId: string) {
+    const { dir, reason } = await hostDataDir(hostId);
+    if (!dir) throw new Error(`Host ${hostId}'s BB data dir is unavailable (${reason})`);
+    return dir;
+  }
+
   /** Prepares the host-wide heavy-command slots under <BB data dir>/chief/heavy/ and returns the wrapper's path. Writes the capacity
    * file `slots` when its text differs. The wrapper is immutable: an existing path is never removed or rewritten, a different
    * file there throws. Throws when the data dir is unknown. */
   async function publishHeavy(hostId: string, slots: number) {
-    const { dir: dataDir, reason } = await hostDataDir(hostId);
-    if (!dataDir) throw new Error(`Host ${hostId}'s BB data dir is unavailable (${reason})`);
-    const heavy = join(dataDir, "chief", "heavy");
+    const heavy = join(await requireDataDir(hostId), "chief", "heavy");
     const read = (path: string) => readFile(hostId, path).catch(() => null);
     if ((await read(join(heavy, "slots"))) !== `${slots}\n`) await atomicWrite(hostId, join(heavy, "slots"), `${slots}\n`);
     const content = heavyScript();
@@ -128,25 +139,17 @@ export function createArtifacts(ctx: Ctx) {
     const existing = await read(path);
     if (existing === content) return path;
     if (existing !== null) throw new Error(`${path} exists with other content; not overwriting it`);
-    const tmp = `${path}.tmp-${randomUUID()}`;
-    try {
-      await ctx.host.files.write(hostId, tmp, content, { createParents: true });
-      await ctx.host.files.move(hostId, tmp, path);
-    } catch (error) {
+    // An existing destination is a concurrent publish: fine when it is the same script.
+    return writeThenMove(hostId, path, content, async (tmp, error) => {
+      if ((await read(path)) !== content) throw error;
       await ctx.host.files.remove(hostId, tmp).catch(() => undefined);
-      // shortcut: the host's message text is how we detect an existing destination (a concurrent publish of the same script); see atomicWrite.
-      if (/already exists/i.test(String((error as Error)?.message ?? error)) && (await read(path)) === content) return path;
-      throw error;
-    }
-    return path;
+    });
   }
 
   /** Publishes the command guard under <BB data dir>/chief/guard/ and returns that folder. Stable names, overwritten when the text differs
    * (a guard runs for milliseconds, unlike the immutable heavy wrapper). Throws when the data dir is unknown. */
   async function publishGuard(hostId: string) {
-    const { dir: dataDir, reason } = await hostDataDir(hostId);
-    if (!dataDir) throw new Error(`Host ${hostId}'s BB data dir is unavailable (${reason})`);
-    const guard = join(dataDir, "chief", "guard");
+    const guard = join(await requireDataDir(hostId), "chief", "guard");
     const files = { "guard.sh": guardShim(), "guard.mjs": guardScript(), "pi-extension.ts": piExtension(join(guard, "guard.sh")), "install.sh": installScript(guard) };
     for (const [name, content] of Object.entries(files)) {
       if ((await readFile(hostId, join(guard, name)).catch(() => null)) !== content) await atomicWrite(hostId, join(guard, name), content);
@@ -156,9 +159,7 @@ export function createArtifacts(ctx: Ctx) {
 
   /** Marks a Chief worker thread for the command guard: the file `threads/<threadId>` beside guard.sh. Throws when the data dir is unknown. */
   async function markGuarded(hostId: string, threadId: string) {
-    const { dir: dataDir, reason } = await hostDataDir(hostId);
-    if (!dataDir) throw new Error(`Host ${hostId}'s BB data dir is unavailable (${reason})`);
-    return atomicWrite(hostId, join(dataDir, "chief", "guard", "threads", threadId), `${threadId}\n`);
+    return atomicWrite(hostId, join(await requireDataDir(hostId), "chief", "guard", "threads", threadId), `${threadId}\n`);
   }
 
   /** After a planner or Researcher launch: publishes the guard and marks the thread read-only (`read-only/threads/<thread id>` beside guard.sh).

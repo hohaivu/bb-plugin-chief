@@ -10,8 +10,7 @@ export function registerSkipSpecsTool(ctx: Ctx) {
     description: "Go without the plan's one Spec Writer, by your own judgment, until it was delegated. Your reason is recorded on every spec: true wave and shown in chief_roster, chief_inspect and the review; no Spec Writer can be delegated on those waves afterwards, and the review judges the work against its plan. Refused for a plan with no spec: true implementation wave, or once its Spec Writer was delegated (fix its docs with chief_delegate (replaces: the writer, kind: spec-writer), or re-plan with a fresh chief_plan). A repeat call changes nothing.",
     parameters: z.object({ planThreadId: z.string(), reason: overrideSchema.describe("Why this plan goes without its Spec Writer.") }),
     async execute({ planThreadId, reason }, context) {
-      const caller = context.threadId ? store.get(context.threadId) : undefined;
-      if (!ctx.isActiveChief(caller)) throw new Error(`No managed planner ${planThreadId} for this Chief.`);
+      const caller = ctx.chiefCaller(context.threadId, `No managed planner ${planThreadId} for this Chief.`);
       const planner = store.get(planThreadId);
       if (!planner || planner.role !== "planner" || !ctx.controlsThread(planner, caller.thread_id)) throw new Error(`No managed planner ${planThreadId} for this Chief.`);
       if (!reason) throw new Error("reason is required: why this plan goes without its Spec Writer.");

@@ -30,7 +30,7 @@ export interface Env {
 export type Adapter = (env: Env) => Promise<{ status: SectionStatus; note?: string; items: Item[] }>;
 
 export const MAX_ITEMS = 200;
-export const EXCERPT_CHARS = 300;
+const EXCERPT_CHARS = 300;
 const ADAPTER_DEADLINE_MS = 120_000;
 const MAX_RAW = 5_000;
 /** Kinds that describe activity, not a failure: a pattern of these is no problem. */
@@ -120,6 +120,12 @@ export async function providerThreadId(host: Ctx["host"], threadId: string): Pro
   return identity?.data.providerThreadId ?? null;
 }
 
+/** The joined fields of a provider error. A system/error event counts only its message and detail: pass just those. */
+export function providerErrorText(data: Record<string, any>) {
+  const info = data.errorInfo;
+  return [info?.category, info?.httpStatusCode, data.message, data.detail].filter(Boolean).join(" ");
+}
+
 const bbThreads: Adapter = async (env) => {
   const { host } = env.ctx;
   const raws: Raw[] = [];
@@ -135,10 +141,8 @@ const bbThreads: Adapter = async (env) => {
         for (const event of problems) {
           const data = event.data;
           if (event.type === "thread/compacted") add("compaction", event.createdAt, "context compacted");
-          else if (event.type === "provider/error") {
-            const info = data.errorInfo;
-            add("provider_error", event.createdAt, [info?.category, info?.httpStatusCode, data.message, data.detail].filter(Boolean).join(" "));
-          } else if (event.type === "system/error") add("system_error", event.createdAt, [data.message, data.detail].filter(Boolean).join(" "));
+          else if (event.type === "provider/error") add("provider_error", event.createdAt, providerErrorText(data));
+          else if (event.type === "system/error") add("system_error", event.createdAt, providerErrorText({ message: data.message, detail: data.detail }));
           else if (event.type === "provider/warning") add("provider_warning", event.createdAt, String(data.message ?? "provider warning"));
           else add("watchdog", event.createdAt, String(data.message ?? data.reason ?? data.kind ?? "provider turn watchdog"));
         }

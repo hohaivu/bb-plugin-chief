@@ -28,6 +28,12 @@ export function createToolRegistry(ctx: Ctx) {
       store.reactivate(caller.thread_id);
     }
   }
-  return { registerChiefTool, touchCallerChief };
+  /** The calling thread's row when it is an active Chief; otherwise throws `refusal`. */
+  function chiefCaller(threadId: string | undefined, refusal: string) {
+    const caller = threadId ? store.get(threadId) : undefined;
+    if (!ctx.isActiveChief(caller)) throw new Error(refusal);
+    return caller;
+  }
+  return { chiefCaller, registerChiefTool, touchCallerChief };
 }
 

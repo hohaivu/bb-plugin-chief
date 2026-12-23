@@ -28,10 +28,7 @@ export function registerForgeInitTool(ctx: Ctx) {
       constraints: z.string().trim().max(12_000).optional().describe("As text, one per line."),
     }),
     async execute({ planThreadId, wave, mission, successCriteria, constraints, ...params }, context) {
-      const caller = context.threadId ? store.get(context.threadId) : undefined;
-      if (!ctx.isActiveChief(caller)) {
-        throw new Error("chief_forge_init requires an active registered Chief thread.");
-      }
+      const caller = ctx.chiefCaller(context.threadId, "chief_forge_init requires an active registered Chief thread.");
       if ((planThreadId === undefined) !== (wave === undefined)) {
         throw new Error("Pass planThreadId and wave together, or neither.");
       }

@@ -5,7 +5,7 @@ import { overrideSchema, type TodoRow } from "./shapes";
 import type { Ctx } from "../runtime/context";
 
 export function registerCompleteTool(ctx: Ctx) {
-  const { store, todosForProject } = ctx;
+  const { todosForProject } = ctx;
   ctx.registerChiefTool({
     name: "chief_complete",
     presentation: { label: { pending: "Completing work…", completed: "Completed work" } },
@@ -13,8 +13,7 @@ export function registerCompleteTool(ctx: Ctx) {
     parameters: z.object({ threadId: z.string(), result: z.string().trim().max(MAX_RESULT_LENGTH).optional(), override: overrideSchema.describe("Reason for completing a worker even though no approve covers its pull request head (or current report); recorded in its result."),
       skipReview: overrideSchema.describe("Your reason for completing a worker without a review (your judgment); shown in chief_roster, chief_inspect and on the pull request. Refused only while a review of the task is running, without a ready report, on a design wave (needs chief_owner_approval), together with override, for an implementation-lane Spec Writer, or when the branch has a docs/ commit that no Spec Writer of this task is recorded on (Chief-Spec-Writer trailer); when that check cannot run, the reply says so.") }),
     async execute({ threadId, result, override, skipReview }, context) {
-      const caller = context.threadId ? store.get(context.threadId) : undefined;
-      if (!ctx.isActiveChief(caller)) throw new Error(`No managed thread ${threadId} for this Chief.`);
+      const caller = ctx.chiefCaller(context.threadId, `No managed thread ${threadId} for this Chief.`);
       await ctx.controlledTarget(threadId, caller);
       ctx.touchCallerChief(caller);
       const { row, overridden, skipped, cleanup, docsNote } = await ctx.markComplete(threadId, result, override, skipReview);

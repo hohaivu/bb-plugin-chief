@@ -29,8 +29,7 @@ export function registerRosterTool(ctx: Ctx) {
       }).optional().describe("Records an owner answer (given in chat or relayed to you) or a sequencing agreement in your decisions file. Only escalationId closes an open Need-you escalation."),
     }),
     async execute({ includeComplete, includeWaiting, includeOthers, todo, decision }, context) {
-      const caller = context.threadId ? store.get(context.threadId) : undefined;
-      if (!ctx.isActiveChief(caller)) throw new Error("chief_roster requires an active registered Chief thread.");
+      const caller = ctx.chiefCaller(context.threadId, "chief_roster requires an active registered Chief thread.");
       ctx.touchCallerChief(caller);
       let note = "";
       if (decision?.todoId !== undefined && !todoById.get(decision.todoId, caller.project_id)) throw new Error(`No todo #${decision.todoId} in this project.`);
