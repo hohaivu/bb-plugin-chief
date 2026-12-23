@@ -3,7 +3,7 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { MIGRATIONS } from "../src/db/migrations";
 import { createReviewLedger } from "../src/review/reviewLedger";
 
-// Contract: reviewLedger answers its questions as data (which open reviews exist and which is in flight, what each reviewer
+// Contract: reviewLedger answers its questions as data (which open reviews exist, what each reviewer
 // verdict recorded, how many events a reviewer gave). It counts no rejections (plan-2). The caller oracle owns sentences
 // and bytes; this file owns each rule once.
 // Real SQLite with the plugin's real migrations; rows are seeded with minimal SQL. Nothing of the ledger is mocked.
@@ -50,71 +50,14 @@ function world(busy: (status: string) => boolean = (status) => status === "worki
   return { ledger, db, worker, reviewer, verdict, insert };
 }
 
-describe("openReviews: the open reviews of workers' task chains", () => {
-  test("one review covering several workers of a chain is listed once", () => {
-    const { ledger, worker, reviewer } = world();
-    worker("w1");
-    worker("w2", { replaces: "w1" });
-    reviewer("plan-review", ["w1", "w2"]);
-    const { open, previous } = ledger.openReviews(["w2"]);
-    expect(open.map((review) => review.thread_id)).toEqual(["plan-review"]);
-    expect(previous?.thread_id).toBe("plan-review");
-    expect(ledger.openReviews(["w1", "w2"]).open.map((review) => review.thread_id)).toEqual(["plan-review"]);
-  });
-
-  test("reviews come newest first, and previous is the newest", () => {
-    const { ledger, worker, reviewer } = world();
-    worker("w1");
-    worker("w2", { replaces: "w1" });
-    reviewer("old", ["w1"], { created_at: 100, state: "ready" });
-    reviewer("new", ["w2"], { created_at: 200, state: "ready" });
-    const { open, previous } = ledger.openReviews(["w2"]);
-    expect(open.map((review) => review.thread_id)).toEqual(["new", "old"]);
-    expect(previous?.thread_id).toBe("new");
-  });
-
-  test("inFlight is decided by the injected busy predicate, not by a built-in status list", () => {
-    const { ledger, worker, reviewer } = world((status) => status === "working");
-    worker("w1");
-    worker("w2", { replaces: "w1" });
-    reviewer("old", ["w1"], { created_at: 100, state: "working" });
-    reviewer("new", ["w2"], { created_at: 200, state: "ready" });
-    // "working" is busy under this predicate and the newest review is idle: inFlight is the older one.
-    expect(ledger.openReviews(["w2"]).inFlight?.thread_id).toBe("old");
-  });
-
-  test("idle and ready reviews are not in flight", () => {
-    const { ledger, worker, reviewer } = world((status) => status === "working");
-    worker("w1");
-    reviewer("r1", ["w1"], { state: "ready" });
-    expect(ledger.openReviews(["w1"]).inFlight).toBeUndefined();
-    const second = world((status) => status === "working");
-    second.worker("w1");
-    second.reviewer("r1", ["w1"], { state: "idle" });
-    expect(second.ledger.openReviews(["w1"]).inFlight).toBeUndefined();
-  });
-
-  test("a state the predicate rejects is not in flight even when it is busy elsewhere", () => {
-    const { ledger, worker, reviewer } = world((status) => status === "working");
-    worker("w1");
-    reviewer("r1", ["w1"], { state: "active" });
-    expect(ledger.openReviews(["w1"])).toMatchObject({ previous: { thread_id: "r1" }, inFlight: undefined });
-  });
-
+describe("openReview: the newest open review of one worker", () => {
   test("completed, archived and deleted reviewers are excluded", () => {
     const { ledger, worker, reviewer } = world(() => true);
     worker("w1");
     reviewer("done", ["w1"], { state: "complete" });
     reviewer("gone", ["w1"], { state: "archived" });
     reviewer("deleted", ["w1"], { state: "deleted" });
-    expect(ledger.openReviews(["w1"])).toEqual({ open: [], previous: undefined, inFlight: undefined });
-  });
-
-  test("workers with no review give empty data", () => {
-    const { ledger, worker } = world();
-    worker("w1");
-    expect(ledger.openReviews(["w1"])).toEqual({ open: [], previous: undefined, inFlight: undefined });
-    expect(ledger.openReviews([])).toEqual({ open: [], previous: undefined, inFlight: undefined });
+    expect(ledger.openReview("w1")).toBeUndefined();
   });
 });
 
@@ -131,8 +74,6 @@ describe("busyReview: the busy open review chief_complete names when it refuses 
     reviewer("r2", ["w2"], { created_at: 100, state: "working" });
     reviewer("r1", ["w1"], { created_at: 200, state: "working" });
     expect(ledger.busyReview("w2")?.thread_id).toBe("r2");
-    // openReviews orders by age (reviewStart's rule): the same data gives the other answer there.
-    expect(ledger.openReviews(["w2"]).inFlight?.thread_id).toBe("r1");
   });
 
   test("an idle own review is skipped: the next busy review down the chain is named", () => {

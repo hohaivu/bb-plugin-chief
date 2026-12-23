@@ -81,7 +81,6 @@ describe("one gate per plan", () => {
     for (const launch of w.launches) {
       expect(launch.args.environment).toEqual({ type: "host", hostId: "host_proj", workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "feature/one" } } });
     }
-    expect(w.host.reusableEnvironment).not.toHaveBeenCalled();
     expect(w.managedSpawn.prepare.mock.calls.map(([, pick]) => (pick as any).role)).toEqual(["reviewer"]);
   });
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { verdictPreview } from "../research/delegationBrief";
-import { computeImpactSlice, gitWithin, type ImpactSlice } from "./impactSlice";
+import { computeImpactSlice, gitWithin, unlessDeadline, type ImpactSlice } from "./impactSlice";
 import { worktreeEnvironment, type ManagedSpawn } from "../research/managedSpawn";
 import { helperPrompt, lensSection, loadLenses, type Lens } from "./lenses";
 import type { createReviewLedger } from "./reviewLedger";
@@ -13,7 +13,7 @@ import { terminal, type ModelSelection } from "../types";
 import type { HostCommands, HostThread, PermissionMode } from "../host/port";
 import { repairTarget, type GateTarget, type ReviewGate, type ThreadStore } from "../db/threadStore";
 import { branchReviewBrief, reviewBrief, reviewContext, type BriefTarget, type PinnedHead, type ReviewBriefInput } from "./reviewBrief";
-import { chainOf, isReady, isWriter, type PlanWave } from "../plan/waveSchedule";
+import { chainOf, isReady, isWriter, type Lane, type PlanWave } from "../plan/waveSchedule";
 
 type Database = ReturnType<BbPluginApi["storage"]["database"]>;
 
@@ -65,13 +65,11 @@ export interface ReviewHost<Row> {
   projectPath: (projectId: string) => Promise<string | null>;
   /** The machine the project's reviewer runs on. */
   projectHost: (projectId: string) => Promise<string>;
-  environmentHost: (environmentId: string) => Promise<string | null>;
   /** The checkout path of an environment when it is on the plugin server's host, else null. Never throws; bounded. */
   localPath: (environmentId: string) => Promise<string | null>;
   /** Why the project's checkout cannot be read here, or null. Never throws. */
   checkoutSkip: (projectId: string) => Promise<string | null>;
   recordedCommands: (threadId: string) => Promise<RecordedCommand[] | null>;
-  writeFile: (threadId: string, relPath: string, content: string) => Promise<unknown>;
   /** Writes `name` (may name a subfolder) under Chief's data folder for `threadId` and returns the absolute path. Works before the reviewer exists.
    * `hostId` writes on that host instead of the thread's own. */
   writeArtifact: (threadId: string, projectId: string, name: string, content: string, hostId?: string) => Promise<string>;
@@ -156,6 +154,8 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
     }
   }
 
+  const ORIGIN_HEAD = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"];
+
   /** The impact slice of the commit under review, read from the project checkout with git only (no worktree is created). */
   async function impactSlice(row: Row, head: PinnedHead | null, projectDir: string | null, maxEntries: number): Promise<ImpactSlice> {
     // One 30 s deadline covers the host lookup, the branch resolution and the slice itself.
@@ -174,14 +174,14 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       if (head) return await computeImpactSlice({ ...options(), sha: head.sha, baseRef: `origin/${head.base}`, fetchRef: head.branch });
       if (!row.branch) return { skipped: "the worker has no branch and no pinned head" };
       const run = gitWithin(projectDir, deps.git.env(), deadline);
-      const git = (args: string[]) => run(args).then((out) => out.trim() || null, (error: Error) => { if (error.message === "deadline") throw error; return null; });
+      const git = (args: string[]) => run(args).then((out) => out.trim() || null, unlessDeadline(null));
       const sha = await git(["rev-parse", "--verify", "--quiet", `refs/heads/${row.branch}^{commit}`])
         ?? await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${row.branch}^{commit}`]);
       if (!sha) return { skipped: `branch ${row.branch} not found locally` };
       // A stacked or branch-based plan wave is reviewed against its plan base, never origin/HEAD.
       const pb = deps.plan.planBaseOf?.(row);
       if (pb && "skipped" in pb) return pb;
-      const baseRef = pb ? `origin/${pb.base}` : await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+      const baseRef = pb ? `origin/${pb.base}` : await git(ORIGIN_HEAD);
       if (!baseRef) return { skipped: "origin/HEAD not set" };
       return await computeImpactSlice({ ...options(), sha, baseRef, fetchRef: row.branch });
     };
@@ -195,11 +195,10 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
   }
 
   /** Writes a file for a reviewer: 3 attempts (1s, 2s backoff), then alerts Chief with the consequence. Never throws; the write's result when it landed, else null.
-   * `write` defaults to the reviewer's own storage; `subject` names whom the file is for in the alert. */
-  async function writeStorage<T = unknown>(
-    threadId: string, relPath: string, content: string, workerThreadId: string, consequence: string,
-    write: (relPath: string, content: string) => Promise<T> = (path, body) => host.writeFile(threadId, path, body) as Promise<T>,
-    subject = `reviewer ${threadId}`,
+   * `subject` names whom the file is for in the alert. */
+  async function writeStorage<T>(
+    relPath: string, content: string, workerThreadId: string, consequence: string,
+    write: (relPath: string, content: string) => Promise<T>, subject: string,
   ): Promise<T | null> {
     let error: unknown;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -208,16 +207,17 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         return await write(relPath, `${content}\n`);
       } catch (caught) { error = caught; }
     }
-    // The worker's row names the same Chief, for when the reviewer's own row cannot be read.
-    const row = [store.get(threadId), store.get(workerThreadId)].find((candidate) => candidate?.chief_thread_id);
+    const row = store.get(workerThreadId);
     const message = `Could not write ${relPath} for ${subject} after 3 attempts: ${String(error)}. ${consequence}`;
     // The alert is the last resort; its own failure is logged rather than thrown after the reviewer has launched.
-    if (row) await Promise.resolve().then(() => host.alertChief(row, `${relPath.replace(/\.[^.]+$/, "")}:${threadId}`, message)).catch((alertError) => host.logError(`${message} The Chief alert also failed: ${String(alertError)}`));
+    if (row?.chief_thread_id) await Promise.resolve().then(() => host.alertChief(row, `${relPath.replace(/\.[^.]+$/, "")}:${workerThreadId}`, message)).catch((alertError) => host.logError(`${message} The Chief alert also failed: ${String(alertError)}`));
     else host.logError(message);
     return null;
   }
 
   const startedReply = (created: boolean, title: string, threadId: string) => `${created ? "Started" : "Using existing"} “${title}” in thread ${threadId}.`;
+
+  const modelNote = (execution: Partial<ModelSelection>) => execution.providerId && execution.model ? ` Model: ${formatModelSelection(execution)}.` : "";
 
   /** Opens, or resumes, the review gate of W's plan (or unplanned task): pins every target's head once, then starts
    * one reviewer in a fresh worktree. Only a missing, failed or blocked reviewer is launched again;
@@ -293,10 +293,9 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       const reviewer = await launchReviewer(gate, worker, focus, acceptedGaps, projectDir, previous, firstReviewer).catch((error: unknown) => {
         throw new Error(`Review gate ${gateKey} could not start its reviewer: ${String(error)}. Call chief_review again to retry.`);
       });
-      const modelNote = reviewer.execution.providerId && reviewer.execution.model ? ` Model: ${formatModelSelection(reviewer.execution)}.` : "";
       return {
         threadId: reviewer.id, title: reviewer.title, created: true,
-        reply: `Review gate ${gateKey} pinned ${gate.targets.map((target) => `${target.threadId} at ${target.headSha.slice(0, 12)}`).join(", ")}. Started reviewer ${reviewer.id}.${modelNote}`,
+        reply: `Review gate ${gateKey} pinned ${gate.targets.map((target) => `${target.threadId} at ${target.headSha.slice(0, 12)}`).join(", ")}. Started reviewer ${reviewer.id}.${modelNote(reviewer.execution)}`,
       };
     });
   }
@@ -311,7 +310,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
     if (!sha) throw new Error(`Cannot pin ${target.thread_id}: branch ${target.branch} is not on origin. chief_continue (threadId: ${target.thread_id}) to push it, or run chief_forge_init.`);
     const pb = plan.planBaseOf?.(target);
     if (pb && "skipped" in pb) throw new Error(`Cannot pin ${target.thread_id}: its plan base is unresolved (${pb.skipped}).`);
-    const base = pb?.base ?? (await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).catch(() => "")).trim().replace(/^origin\//, "");
+    const base = pb?.base ?? (await git(ORIGIN_HEAD).catch(() => "")).trim().replace(/^origin\//, "");
     if (!base) throw new Error(`Cannot pin ${target.thread_id}: origin/HEAD is not set.`);
     return { branch: target.branch!, sha: sha.toLowerCase(), base };
   }
@@ -331,8 +330,8 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
 
   /** Starts the gate's reviewer in a fresh worktree on the repair target's branch, over the pinned heads. Returns its id and title. */
   async function launchReviewer(gate: ReviewGate, worker: Row, focus: string | undefined, acceptedGaps: string | undefined, projectDir: string | null, previous: ReviewBriefInput["previous"], firstReviewer: boolean) {
-    const targets = gate.targets.map((target) => store.get(target.threadId)!);
     const covered: CoveredTarget<Row>[] = gate.targets.map((target) => ({ row: store.get(target.threadId)!, head: { branch: target.branch, sha: target.headSha, base: target.base } }));
+    const targets = covered.map((target) => target.row);
     const mine = covered.find((target) => target.row.thread_id === worker.thread_id) ?? covered.find((target) => target.row.thread_id === repairTarget(gate).threadId)!;
     const workerThreadId = mine.row.thread_id;
     const planReview = targets.length > 1 || (!!worker.plan_thread_id && worker.plan_wave != null && plan.planWavesFor(worker.plan_thread_id).length > 0);
@@ -367,10 +366,11 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       // Side-lane Spec Writers of the reviewed spec waves, any state: their fold ranges are exempt from the docs/ scope rule.
       const sideRows = (worker.plan_thread_id ? plan.specWriters?.(worker.plan_thread_id) ?? [] : []).filter((row) => specWaves.includes(row.plan_wave!));
       const sideIds = new Set(sideRows.map((row) => row.thread_id));
-      const laneOf = (row: Row): "side" | "implementation" => sideIds.has(row.thread_id) ? "side" : "implementation";
+      const laneOf = (row: Row): Lane => sideIds.has(row.thread_id) ? "side" : "implementation";
       // Each target's earlier reported workers on its branch.
       const earlier = new Map<string, NonNullable<BriefTarget["earlier"]>>();
-      for (const target of new Set([worker, ...targets])) {
+      const reviewed = new Set([worker, ...targets]);
+      for (const target of reviewed) {
         // A side-lane writer is a target of its own: an implementation row's earlier list never holds one.
         const reported = ledger.taskChain(target.thread_id).slice(1).flatMap((id) => { const row = store.get(id); return row?.result && (laneOf(target) === "side" || laneOf(row) !== "side") ? [row] : []; });
         // Every review keeps every Spec Writer report (a legacy writer's range has no trailer). The 4-row cap applies to the others.
@@ -383,7 +383,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         }))));
       }
       const writerRows = new Map<string, Row>();
-      for (const target of new Set([worker, ...targets])) {
+      for (const target of reviewed) {
         const chainIds = ledger.taskChain(target.thread_id);
         const found = plan.taskWriters?.(target, chainIds) ?? chainIds.flatMap((id) => store.get(id) ?? []).filter((row) => isWriter(row.kind));
         for (const row of found) writerRows.set(row.thread_id, row);
@@ -402,9 +402,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       // Git listings of each covered target's slice; a skipped or missing slice, or a failed lookup, is unknown and keeps the rule.
       const sliceOf = (target: CoveredTarget<Row>) => impactSlices.find((slice) => slice.threadId === target.row.thread_id);
       const changedPaths = covered.flatMap((target) => sliceOf(target)?.changed ?? []);
-      const pathsUnknown = covered.some((target) => !sliceOf(target)?.changed);
-      const historyUnknown = covered.some((target) => sliceOf(target)?.docsHistory == null);
-      const docs = historyUnknown || covered.some((target) => sliceOf(target)?.docsHistory === true) || changedPaths.some((path) => path.startsWith("docs/"))
+      const docs = covered.some((target) => sliceOf(target)?.docsHistory !== false) || changedPaths.some((path) => path.startsWith("docs/"))
         || specChain || writerRows.size > 0 || sideRows.length > 0;
       const briefInput: ReviewBriefInput = {
         commands: host.commands,
@@ -442,7 +440,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       // review-context.md lands before the launch, so a launched reviewer's prompt never names a file that was not written.
       const context = reviewContext(briefInput);
       const contextPath = context
-        ? await writeStorage(workerThreadId, `${folder}/review-context.md`, context, workerThreadId, "The context is inlined into the reviewer prompt instead.", toArtifact, subject)
+        ? await writeStorage(`${folder}/review-context.md`, context, workerThreadId, "The context is inlined into the reviewer prompt instead.", toArtifact, subject)
         : null;
       const { prompt, targets: helperTargets, helperContext, helperSlice } = reviewBrief({ ...briefInput, contextPath });
       const lenses = firstReviewer ? loadLenses() : [];
@@ -454,7 +452,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
       for (;;) {
         written = [];
         for (const lens of offered) {
-          const path = await writeStorage(workerThreadId, `${folder}/review-helper-${lens.id}.md`, helperPrompt({ targets: helperTargets, context: helperContext, slice: helperSlice, lens, offered }), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
+          const path = await writeStorage(`${folder}/review-helper-${lens.id}.md`, helperPrompt({ targets: helperTargets, context: helperContext, slice: helperSlice, lens, offered }), workerThreadId, "The reviewer reviews this lens itself.", toArtifact, subject);
           if (path) written.push({ ...lens, path });
         }
         if (written.length === 0 || written.length === offered.length) break;
@@ -556,11 +554,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
         const permissionMode = await deps.permissionModeFor?.(chiefThreadId, hostId, projectId, prepared.execution.providerId) ?? null;
         const thread = await managedSpawn.launch(prepared, {
           projectId,
-          environment: {
-            type: "host",
-            hostId,
-            workspace: { type: "managed-worktree", baseBranch: { kind: "named" as const, name: branch } },
-          },
+          environment: worktreeEnvironment(hostId, branch),
           title, prompt,
           extra: permissionMode ? { permissionMode } : {},
         }, { role: "reviewer", chiefThreadId, branch, prUrl: pullRequestRef }, (threadId) => {
@@ -569,8 +563,7 @@ export function createReviewStart<Row extends ReviewRow>(deps: ReviewStartDeps<R
             JSON.stringify({ reviewer: formatModelSelection(prepared.execution) }),
           );
         });
-        const modelNote = prepared.execution.providerId && prepared.execution.model ? ` Model: ${formatModelSelection(prepared.execution)}.` : "";
-        return { threadId: thread.id, title, created: true, reply: `${startedReply(true, title, thread.id)}${modelNote}` };
+        return { threadId: thread.id, title, created: true, reply: `${startedReply(true, title, thread.id)}${modelNote(prepared.execution)}` };
       } catch (error) {
         deps.refundPoolModels?.([prepared.execution]);
         throw error;
