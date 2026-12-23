@@ -547,7 +547,6 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
           await step(`bb chief ${command} ${json.join(" ")} operator ${row.project_id}`, () => cli([command, "--project", row.project_id, ...json], { projectId: row.project_id }));
         }
       }
-      await step(`rpc pending ${row.thread_id}`, () => rpc("pending", { threadId: row.thread_id }));
     }
     for (const row of all) await step(`rpc role ${row.thread_id}`, () => rpc("role", { threadId: row.thread_id }));
 
@@ -588,18 +587,44 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
     // the user, and only an approve ends it. Every step records its text, alerts, and the three tables.
     begin("e1b-reject-ladder");
     const one = (sql: string, ...bind: unknown[]) => database.prepare(sql).get(...bind) as any;
-    // Only this scenario's rows: the fixture workers, and every thread the ladder spawned (the copy's own rows are in section f).
-    const spawnedBefore = spawnIndex;
-    const mine = (column: string) => `(${column} LIKE 'thr_fx_lad_%' OR ${column}='thr_fx_plain' OR (${column} LIKE 'thr_snap_%' AND CAST(substr(${column}, 10) AS INTEGER) > ${spawnedBefore}))`;
-    const tables = () => [["managed_threads", "thread_id", "thread_id"], ["reviewer_verdicts", "reviewer_thread_id", "id"], ["review_targets", "reviewer_thread_id", "reviewer_thread_id, worker_thread_id"]]
-      .map(([table, column, order]) => `${table}\n${(database.prepare(`SELECT * FROM ${table} WHERE ${mine(column!)} ORDER BY ${order}`).all() as object[]).map(stable).join("\n")}`).join("\n");
-    // Like step, but the three tables follow the outcome, a refusal included.
-    const ladderStep = (label: string, fn: () => unknown) => step(label, async () => {
-      let outcome: string;
-      try { outcome = show(await fn()); } catch (error) { outcome = `ERR ${error instanceof Error ? error.message : String(error)}`; }
-      return `${outcome}\n${tables()}`;
-    });
-    const reviewerOf = (workerId: string) => one(`SELECT r.thread_id FROM managed_threads r JOIN review_targets t ON t.reviewer_thread_id=r.thread_id WHERE r.role='reviewer' AND t.worker_thread_id=? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, workerId)?.thread_id as string | undefined;
+    // The tables a scenario dumps: the column its rows are selected by, and their order.
+    const TABLES: Record<string, [column: string, order: string]> = {
+      managed_threads: ["thread_id", "thread_id"],
+      reviewer_verdicts: ["reviewer_thread_id", "id"],
+      review_targets: ["reviewer_thread_id", "reviewer_thread_id, worker_thread_id"],
+      alert_outbox: ["source_thread_id", "rowid"],
+    };
+    const dumpRows = (table: string, where: string, order: string, ...bind: unknown[]) =>
+      `${table}\n${(database.prepare(`SELECT * FROM ${table} WHERE ${where} ORDER BY ${order}`).all(...bind) as object[]).map(stable).join("\n")}`;
+    // One scenario's view. `mine` matches only its rows: its fixtures (`own`) and every thread spawned from here on
+    // (the copy's own rows are in section f). Its `step` is like step, but the tables follow the outcome, a refusal included.
+    const scenario = (prefix: string, own: (column: string) => string, names: string[], more: () => string[] = () => []) => {
+      const spawnedBefore = spawnIndex;
+      const mine = (column: string) => `(${own(column)} OR (${column} LIKE 'thr_snap_%' AND CAST(substr(${column}, 10) AS INTEGER) > ${spawnedBefore}))`;
+      const tables = () => [...names.map((table) => dumpRows(table, mine(TABLES[table]![0]), TABLES[table]![1])), ...more()].join("\n");
+      const run = (label: string, fn: () => unknown) => step(`${prefix}${label}`, async () => {
+        let outcome: string;
+        try { outcome = show(await fn()); } catch (error) { outcome = `ERR ${error instanceof Error ? error.message : String(error)}`; }
+        return `${outcome}\n${tables()}`;
+      });
+      return { mine, step: run };
+    };
+    // The newest reviewer of a worker.
+    const reviewerOf = (workerId: string | undefined) => (workerId ? one(`SELECT r.thread_id FROM managed_threads r JOIN review_targets t ON t.reviewer_thread_id=r.thread_id WHERE r.role='reviewer' AND t.worker_thread_id=? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, workerId)?.thread_id as string | undefined : undefined);
+    const tick = async (h: typeof harness = harness) => {
+      const run = h.runService("supervisor");
+      run.controller.abort(); // the first pass runs to its wait, which the abort ends
+      await run.done;
+      return "supervisor pass done";
+    };
+    // A lifecycle event on a thread, its live view set to match.
+    const EVENT_STATUS = { "thread.active": "active", "thread.idle": "idle", "thread.failed": "error", "thread.archived": "idle", "thread.deleted": "idle" } as const;
+    const fire = async (kind: keyof typeof EVENT_STATUS, id: string, h: typeof harness = harness) => {
+      overrides.set(id, { status: EVENT_STATUS[kind] });
+      const result = await h.emitThreadEvent(kind, { thread: storedThread(id)! } as never);
+      return `${kind} ${id}: ${result.errors.length} errors`;
+    };
+    const ladderStep = scenario("", (column) => `${column} LIKE 'thr_fx_lad_%' OR ${column}='thr_fx_plain'`, ["managed_threads", "reviewer_verdicts", "review_targets"]).step;
     const successorOf = (workerId: string) => one(`SELECT thread_id FROM managed_threads WHERE role='worker' AND replaces_thread_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`, workerId)?.thread_id as string | undefined;
     const advisorOf = (workerId: string) => one(`SELECT thread_id FROM managed_threads WHERE role='advisor' AND worker_thread_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`, workerId)?.thread_id as string | undefined;
     const ladderReport = (id: string | undefined, params: unknown, project: string) => (id ? tool("chief_report", params, id, project) : "no such thread");
@@ -671,18 +696,13 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
       else {
         const owner = start.chief_thread_id as string;
         const project = start.project_id as string;
-        const spawnedBeforeWaves = spawnIndex;
-        const mineWave = (column: string) => `(${column}='${planner}' OR ${column} IN (SELECT thread_id FROM managed_threads WHERE plan_thread_id='${planner}') OR (${column} LIKE 'thr_snap_%' AND CAST(substr(${column}, 10) AS INTEGER) > ${spawnedBeforeWaves}))`;
-        const waveTables = () => [["managed_threads", "thread_id", "thread_id"], ["reviewer_verdicts", "reviewer_thread_id", "id"], ["review_targets", "reviewer_thread_id", "reviewer_thread_id, worker_thread_id"], ["alert_outbox", "source_thread_id", "rowid"]]
-          .map(([table, column, order]) => `${table}\n${(database.prepare(`SELECT * FROM ${table} WHERE ${mineWave(column!)} ORDER BY ${order}`).all() as object[]).map(stable).join("\n")}`)
-          .concat(`plan_log\n${(database.prepare(`SELECT * FROM plan_log WHERE plan_thread_id=? ORDER BY id`).all(planner) as object[]).map(stable).join("\n")}`).join("\n");
-        const waveStep = (label: string, fn: () => unknown) => step(`waves: ${label}`, async () => {
-          let outcome: string;
-          try { outcome = show(await fn()); } catch (error) { outcome = `ERR ${error instanceof Error ? error.message : String(error)}`; }
-          return `${outcome}\n${waveTables()}`;
-        });
+        const waveStep = scenario(
+          "waves: ",
+          (column) => `${column}='${planner}' OR ${column} IN (SELECT thread_id FROM managed_threads WHERE plan_thread_id='${planner}')`,
+          ["managed_threads", "reviewer_verdicts", "review_targets", "alert_outbox"],
+          () => [dumpRows("plan_log", "plan_thread_id=?", "id", planner)],
+        ).step;
         const workerOf = (wave: number) => one(`SELECT thread_id FROM managed_threads WHERE role='worker' AND plan_thread_id=? AND plan_wave=? ORDER BY created_at DESC, rowid DESC LIMIT 1`, planner, wave)?.thread_id as string | undefined;
-        const reviewerOfWave = (workerId: string | undefined) => (workerId ? one(`SELECT r.thread_id FROM managed_threads r JOIN review_targets t ON t.reviewer_thread_id=r.thread_id WHERE r.role='reviewer' AND t.worker_thread_id=? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, workerId)?.thread_id as string | undefined : undefined);
         const as = (id: string | undefined, name: string, params: unknown, chiefCalls = false) => (id ? tool(name, params, chiefCalls ? owner : id, project) : "no such thread");
         const body = (n: number) => `# Wave ${n}\nDo the work of wave ${n}.\n\n## Contracts to verify\n- Wave ${n} keeps its invariant\n\n## What we're NOT doing\n- Nothing else`;
         const ready = { state: "ready", summary: "Snapshot wave worker summary", result: "Changed server.ts:1.\n\n## Deviations from plan\nNone\n\n## Verification\nAutomated: npm test; echo=0\nManual: none" };
@@ -726,13 +746,13 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
         await waveStep("chief_review the tip: one review of the plan", () => review(w4));
         await waveStep("chief_review wave 2 again", () => review(w2));
         await roster("in review");
-        await waveStep("reviewer request_changes", () => as(reviewerOfWave(w4), "chief_report", verdict("request_changes")));
+        await waveStep("reviewer request_changes", () => as(reviewerOf(w4), "chief_report", verdict("request_changes")));
         await waveStep("delegate replaces wave 4's worker", () => delegate(4, { replaces: w4 }));
         const w5 = workerOf(4);
         await waveStep("chief_review the superseded tip refused", () => review(w4));
         await waveStep("replacement ready", () => as(w5, "chief_report", ready));
         await waveStep("chief_review the replaced tip", () => review(w5));
-        await waveStep("reviewer approves", () => as(reviewerOfWave(w5), "chief_report", verdict("approve")));
+        await waveStep("reviewer approves", () => as(reviewerOf(w5), "chief_report", verdict("approve")));
         await roster("approved");
         // Replaced workers are complete already; the two tips remain, and the planner completes with the last.
         for (const id of [w2, w5]) {
@@ -753,28 +773,14 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
       else {
         const owner = start.chief_thread_id as string;
         const project = start.project_id as string;
-        const spawnedBeforeIdle = spawnIndex;
-        const mineIdle = (column: string) => `(${column} LIKE 'thr_fx_id_%' OR (${column} LIKE 'thr_snap_%' AND CAST(substr(${column}, 10) AS INTEGER) > ${spawnedBeforeIdle}))`;
-        const idleTables = () => [["managed_threads", "thread_id", "thread_id"], ["reviewer_verdicts", "reviewer_thread_id", "id"], ["review_targets", "reviewer_thread_id", "reviewer_thread_id, worker_thread_id"]]
-          .map(([table, column, order]) => `${table}\n${(database.prepare(`SELECT * FROM ${table} WHERE ${mineIdle(column!)} ORDER BY ${order}`).all() as object[]).map(stable).join("\n")}`).join("\n");
-        const idleStep = (label: string, fn: () => unknown) => step(`idle-ready: ${label}`, async () => {
-          let outcome: string;
-          try { outcome = show(await fn()); } catch (error) { outcome = `ERR ${error instanceof Error ? error.message : String(error)}`; }
-          return `${outcome}\n${idleTables()}`;
-        });
-        const lifecycle = async (event: "thread.active" | "thread.idle", id: string) => {
-          overrides.set(id, { status: event === "thread.active" ? "active" : "idle" });
-          const result = await harness.emitThreadEvent(event, { thread: storedThread(id)! } as never);
-          return `${event} ${id}: ${result.errors.length} errors`;
-        };
-        const reviewerOfIdle = (workerId: string) => one(`SELECT r.thread_id FROM managed_threads r JOIN review_targets t ON t.reviewer_thread_id=r.thread_id WHERE r.role='reviewer' AND t.worker_thread_id=? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, workerId)?.thread_id as string | undefined;
+        const idleStep = scenario("idle-ready: ", (column) => `${column} LIKE 'thr_fx_id_%'`, ["managed_threads", "reviewer_verdicts", "review_targets"]).step;
         await idleStep("chief_roster before", () => tool("chief_roster", { includeComplete: true }, owner, project));
-        await idleStep("worker a turn starts", () => lifecycle("thread.active", "thr_fx_id_a"));
-        await idleStep("worker a turn ends without a report", () => lifecycle("thread.idle", "thr_fx_id_a"));
+        await idleStep("worker a turn starts", () => fire("thread.active", "thr_fx_id_a"));
+        await idleStep("worker a turn ends without a report", () => fire("thread.idle", "thr_fx_id_a"));
         await idleStep("chief_roster with the first tip idle", () => tool("chief_roster", { includeComplete: true }, owner, project));
         await idleStep("chief_review the first tip", () => tool("chief_review", { workerThreadId: "thr_fx_id_a" }, owner, project));
         await idleStep("chief_review the ready tip", () => tool("chief_review", { workerThreadId: "thr_fx_id_b" }, owner, project));
-        await idleStep("reviewer approves", () => { const id = reviewerOfIdle("thr_fx_id_b"); return id ? tool("chief_report", { state: "ready", verdict: "approve", findings: snapFindings("approve"), summary: "Snapshot idle-ready approve", result: "Snapshot idle-ready review: approve." }, id, project) : "no reviewer"; });
+        await idleStep("reviewer approves", () => { const id = reviewerOf("thr_fx_id_b"); return id ? tool("chief_report", { state: "ready", verdict: "approve", findings: snapFindings("approve"), summary: "Snapshot idle-ready approve", result: "Snapshot idle-ready review: approve." }, id, project) : "no reviewer"; });
         for (const id of ["thr_fx_id_a", "thr_fx_id_b"]) {
           await idleStep(`chief_complete ${id}`, () => tool("chief_complete", { threadId: id }, owner, project));
           await idleStep(`planner state after ${id}`, () => one(`SELECT state FROM managed_threads WHERE thread_id=?`, planner)?.state);
@@ -796,21 +802,12 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
       else {
         const owner = start.chief_thread_id as string;
         const project = start.project_id as string;
-        const spawnedBeforeStacked = spawnIndex;
-        const mineStacked = (column: string) => `(${column} LIKE 'thr_fx_st_%' OR (${column} LIKE 'thr_snap_%' AND CAST(substr(${column}, 10) AS INTEGER) > ${spawnedBeforeStacked}))`;
-        const stackedTables = () => [["managed_threads", "thread_id", "thread_id"], ["reviewer_verdicts", "reviewer_thread_id", "id"], ["review_targets", "reviewer_thread_id", "reviewer_thread_id, worker_thread_id"]]
-          .map(([table, column, order]) => `${table}\n${(database.prepare(`SELECT * FROM ${table} WHERE ${mineStacked(column!)} ORDER BY ${order}`).all() as object[]).map(stable).join("\n")}`).join("\n");
-        const stackedStep = (label: string, fn: () => unknown) => step(`stacked: ${label}`, async () => {
-          let outcome: string;
-          try { outcome = show(await fn()); } catch (error) { outcome = `ERR ${error instanceof Error ? error.message : String(error)}`; }
-          return `${outcome}\n${stackedTables()}`;
-        });
-        const reviewerOfStacked = (workerId: string) => one(`SELECT r.thread_id FROM managed_threads r JOIN review_targets t ON t.reviewer_thread_id=r.thread_id WHERE r.role='reviewer' AND t.worker_thread_id=? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, workerId)?.thread_id as string | undefined;
+        const stackedStep = scenario("stacked: ", (column) => `${column} LIKE 'thr_fx_st_%'`, ["managed_threads", "reviewer_verdicts", "review_targets"]).step;
         const setHead = (id: string, head: string) => database.prepare(`UPDATE managed_threads SET reviewed_head_sha=? WHERE thread_id=?`).run(head.repeat(40), id);
         await stackedStep("chief_roster before", () => tool("chief_roster", { includeComplete: true }, owner, project));
         await stackedStep("chief_review the first wave", () => tool("chief_review", { workerThreadId: "thr_fx_st_a" }, owner, project));
         await stackedStep("chief_review the tip", () => tool("chief_review", { workerThreadId: "thr_fx_st_c" }, owner, project));
-        await stackedStep("reviewer approves", () => { const id = reviewerOfStacked("thr_fx_st_c"); return id ? tool("chief_report", { state: "ready", verdict: "approve", findings: snapFindings("approve"), summary: "Snapshot stacked approve", result: "Snapshot stacked review: approve." }, id, project) : "no reviewer"; });
+        await stackedStep("reviewer approves", () => { const id = reviewerOf("thr_fx_st_c"); return id ? tool("chief_report", { state: "ready", verdict: "approve", findings: snapFindings("approve"), summary: "Snapshot stacked approve", result: "Snapshot stacked review: approve." }, id, project) : "no reviewer"; });
         await stackedStep("chief_complete thr_fx_st_a", () => tool("chief_complete", { threadId: "thr_fx_st_a" }, owner, project));
         setHead("thr_fx_st_b", "e");
         await stackedStep("chief_complete thr_fx_st_b with its head moved", () => tool("chief_complete", { threadId: "thr_fx_st_b" }, owner, project));
@@ -841,37 +838,27 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
       else {
         const owner = start.chief_thread_id as string;
         const project = start.project_id as string;
-        const spawnedBeforeFix = spawnIndex;
-        const mineFix = (column: string) => `(${column} LIKE 'thr_fx_sf_%' OR (${column} LIKE 'thr_snap_%' AND CAST(substr(${column}, 10) AS INTEGER) > ${spawnedBeforeFix}))`;
-        const fixTables = () => [["managed_threads", "thread_id", "thread_id"], ["reviewer_verdicts", "reviewer_thread_id", "id"], ["review_targets", "reviewer_thread_id", "reviewer_thread_id, worker_thread_id"], ["alert_outbox", "source_thread_id", "rowid"]]
-          .map(([table, column, order]) => `${table}\n${(database.prepare(`SELECT * FROM ${table} WHERE ${mineFix(column!)} ORDER BY ${order}`).all() as object[]).map(stable).join("\n")}`).join("\n");
-        const fixStep = (label: string, fn: () => unknown) => step(`stacked fix: ${label}`, async () => {
-          let outcome: string;
-          try { outcome = show(await fn()); } catch (error) { outcome = `ERR ${error instanceof Error ? error.message : String(error)}`; }
-          return `${outcome}\n${fixTables()}`;
-        });
-        const reviewerOfFix = (workerId: string) => one(`SELECT r.thread_id FROM managed_threads r JOIN review_targets t ON t.reviewer_thread_id=r.thread_id WHERE r.role='reviewer' AND t.worker_thread_id=? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`, workerId)?.thread_id as string | undefined;
-        const replacementOf = (workerId: string) => one(`SELECT thread_id FROM managed_threads WHERE role='worker' AND replaces_thread_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`, workerId)?.thread_id as string | undefined;
+        const { mine: mineFix, step: fixStep } = scenario("stacked fix: ", (column) => `${column} LIKE 'thr_fx_sf_%'`, ["managed_threads", "reviewer_verdicts", "review_targets", "alert_outbox"]);
         const as = (id: string | undefined, params: unknown) => (id ? tool("chief_report", params, id, project) : "no such thread");
         const ready = { state: "ready", summary: "Snapshot stacked fix worker summary", result: "Changed server.ts:1.\n\n## Deviations from plan\nNone\n\n## Verification\nAutomated: npm test; echo=0\nManual: none" };
         const verdict = { state: "ready", verdict: "request_changes", findings: snapFindings("request_changes"), summary: "Snapshot stacked fix request_changes", result: "Snapshot stacked fix review: request_changes." };
         const fix = (id: string) => tool("chief_delegate", { title: "Snapshot stacked fix", mission: "Snapshot stacked fix mission", replaces: id }, owner, project);
         await fixStep("chief_review the tip", () => tool("chief_review", { workerThreadId: "thr_fx_sf_c" }, owner, project));
-        await fixStep("reviewer request_changes", () => as(reviewerOfFix("thr_fx_sf_c"), verdict));
+        await fixStep("reviewer request_changes", () => as(reviewerOf("thr_fx_sf_c"), verdict));
         await fixStep("chief_roster before the fix", () => tool("chief_roster", { includeComplete: true }, owner, project));
         await fixStep("chief_delegate replaces wave 1", () => fix("thr_fx_sf_a"));
-        const f1 = replacementOf("thr_fx_sf_a");
+        const f1 = successorOf("thr_fx_sf_a");
         await fixStep("wave 1 fix ready", () => as(f1, ready));
         await fixStep("chief_review the wave 1 fix refused", () => (f1 ? tool("chief_review", { workerThreadId: f1 }, owner, project) : "no such thread"));
         await fixStep("chief_roster after the wave 1 fix", () => tool("chief_roster", { includeComplete: true }, owner, project));
         await fixStep("chief_delegate replaces wave 2", () => fix("thr_fx_sf_b"));
-        const f2 = replacementOf("thr_fx_sf_b");
+        const f2 = successorOf("thr_fx_sf_b");
         await fixStep("wave 2 fix ready", () => as(f2, ready));
         await fixStep("chief_delegate replaces wave 3", () => fix("thr_fx_sf_c"));
-        const f3 = replacementOf("thr_fx_sf_c");
+        const f3 = successorOf("thr_fx_sf_c");
         await fixStep("wave 3 fix ready", () => as(f3, ready));
         await fixStep("chief_review the new tip", () => (f3 ? tool("chief_review", { workerThreadId: f3 }, owner, project) : "no such thread"));
-        await fixStep("second reviewer request_changes", () => as(f3 ? reviewerOfFix(f3) : undefined, verdict));
+        await fixStep("second reviewer request_changes", () => as(f3 ? reviewerOf(f3) : undefined, verdict));
         await fixStep("chief_roster after the second review", () => tool("chief_roster", { includeComplete: true }, owner, project));
         for (const { thread_id: id } of database.prepare(`SELECT thread_id FROM managed_threads WHERE ${mineFix("thread_id")} AND state NOT IN ('complete','archived','deleted') ORDER BY thread_id`).all() as { thread_id: string }[]) {
           await fixStep(`converge ${id}`, () => tool("chief_complete", { threadId: id, override: "Snapshot: converge stacked fix fixture" }, owner, project));
@@ -1002,17 +989,7 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
     // e7. the paths later waves move, one category each. Every step label begins with the server.ts function it covers.
     // The fixtures are seeded here (seedE7), so the earlier categories read the same rows as before. Each step records its
     // text, the spawn arguments and alerts, and the rows its fixtures (and any thread it spawned) hold afterwards.
-    const e7 = (prefixes: string[]) => {
-      const spawnedBefore = spawnIndex;
-      const mine = (column: string) => `(${prefixes.map((prefix) => `substr(${column}, 1, ${prefix.length}) = '${prefix}'`).join(" OR ")} OR (${column} LIKE 'thr_snap_%' AND CAST(substr(${column}, 10) AS INTEGER) > ${spawnedBefore}))`;
-      const tables = () => [["managed_threads", "thread_id", "thread_id"], ["review_targets", "reviewer_thread_id", "reviewer_thread_id, worker_thread_id"], ["alert_outbox", "source_thread_id", "rowid"]]
-        .map(([table, column, order]) => `${table}\n${(database.prepare(`SELECT * FROM ${table} WHERE ${mine(column!)} ORDER BY ${order}`).all() as object[]).map(stable).join("\n")}`).join("\n");
-      return (label: string, fn: () => unknown) => step(label, async () => {
-        let outcome: string;
-        try { outcome = show(await fn()); } catch (error) { outcome = `ERR ${error instanceof Error ? error.message : String(error)}`; }
-        return `${outcome}\n${tables()}`;
-      });
-    };
+    const e7 = (prefixes: string[]) => scenario("", (column) => prefixes.map((prefix) => `substr(${column}, 1, ${prefix.length}) = '${prefix}'`).join(" OR "), ["managed_threads", "review_targets", "alert_outbox"]).step;
     const e7Owner = chief ? { id: chief.thread_id, project: chief.project_id } : null;
     const e7Tool = (name: string, input: unknown, as?: string) => (e7Owner ? tool(name, input, as ?? e7Owner.id, e7Owner.project) : "no chief");
     // The server caches rows; an idle event on the Chief (already idle) makes it reload, and nothing else changes.
@@ -1060,18 +1037,6 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
     begin("e7-store");
     {
       const storeStep = e7(["thr_fx_rc_", "thr_fx_lc_", "thr_fx_stop_", "thr_fx_lg_", "thr_fx_ab_", "thr_fx_ad_", "thr_fx_oa_", "thr_fx_stall_"]);
-      const tick = async () => {
-        const run = harness.runService("supervisor");
-        run.controller.abort(); // the first pass runs to its wait, which the abort ends
-        await run.done;
-        return "supervisor pass done";
-      };
-      const event = async (kind: "thread.active" | "thread.idle" | "thread.failed" | "thread.archived" | "thread.deleted", id: string) => {
-        const status = { "thread.active": "active", "thread.idle": "idle", "thread.failed": "error", "thread.archived": "idle", "thread.deleted": "idle" }[kind];
-        overrides.set(id, { status });
-        const result = await harness.emitThreadEvent(kind, { thread: storedThread(id)! } as never);
-        return `${kind} ${id}: ${result.errors.length} errors`;
-      };
       const rowOf = (id: string) => stable(database.prepare(`SELECT thread_id, state, status, thread_errors, busy_rejections, owner_approval, log_read_id, active_since, active_cycle, stall_alerted_cycle, stop_alerted_cycle FROM managed_threads WHERE thread_id=?`).get(id));
       if (!chief) await step("store: no chief in the copy", () => "skipped");
       else {
@@ -1095,14 +1060,14 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
         for (const id of ["thr_fx_rc_del", "thr_fx_rc_arc", "thr_fx_rc_par", "thr_fx_rc_run", "thr_fx_rc_idle", "thr_fx_rc_stale"]) overrides.delete(id);
         await storeStep("reconcileThread: a second pass with the live views back to the rows", tick);
         // c. lifecycle
-        await storeStep("lifecycle: thread.active on an idle worker", () => event("thread.active", "thr_fx_lc_w"));
-        await storeStep("lifecycle: thread.idle ends its turn", () => event("thread.idle", "thr_fx_lc_w"));
-        await storeStep("lifecycle: thread.failed counts a thread error and alerts Chief", () => event("thread.failed", "thr_fx_lc_w"));
-        await storeStep("lifecycle: a repeated thread.failed is the same failure, not counted again", () => event("thread.failed", "thr_fx_lc_w"));
-        await storeStep("lifecycle: thread.active on a ready worker leaves ready", () => event("thread.active", "thr_fx_lc_x"));
-        await storeStep("lifecycle: thread.idle after the active turn", () => event("thread.idle", "thr_fx_lc_x"));
-        await storeStep("lifecycle: thread.archived", () => event("thread.archived", "thr_fx_lc_x"));
-        await storeStep("lifecycle: thread.deleted", () => event("thread.deleted", "thr_fx_lc_x"));
+        await storeStep("lifecycle: thread.active on an idle worker", () => fire("thread.active", "thr_fx_lc_w"));
+        await storeStep("lifecycle: thread.idle ends its turn", () => fire("thread.idle", "thr_fx_lc_w"));
+        await storeStep("lifecycle: thread.failed counts a thread error and alerts Chief", () => fire("thread.failed", "thr_fx_lc_w"));
+        await storeStep("lifecycle: a repeated thread.failed is the same failure, not counted again", () => fire("thread.failed", "thr_fx_lc_w"));
+        await storeStep("lifecycle: thread.active on a ready worker leaves ready", () => fire("thread.active", "thr_fx_lc_x"));
+        await storeStep("lifecycle: thread.idle after the active turn", () => fire("thread.idle", "thr_fx_lc_x"));
+        await storeStep("lifecycle: thread.archived", () => fire("thread.archived", "thr_fx_lc_x"));
+        await storeStep("lifecycle: thread.deleted", () => fire("thread.deleted", "thr_fx_lc_x"));
         // d. tool writes
         await storeStep("stopThread: chief_stop on a running worker", () => e7Tool("chief_stop", { threadId: "thr_fx_stop_w", reason: "Snapshot: looping" }));
         await storeStep("stopThread: chief_stop on a worker that is no longer running", () => e7Tool("chief_stop", { threadId: "thr_fx_stop_w" }));
@@ -1120,9 +1085,9 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
         await storeStep("planLog: chief_log read marks for a plan worker (log_read_id)", async () => `${await e7Tool("chief_log", {}, "thr_fx_lg_w")}\n${rowOf("thr_fx_lg_w")}`);
         await storeStep("planLog: chief_log again, nothing unread", async () => `${await e7Tool("chief_log", {}, "thr_fx_lg_w")}\n${rowOf("thr_fx_lg_w")}`);
         // e. touchCallerChief: a failed Chief that calls a tool returns to active.
-        await storeStep("touchCallerChief: thread.failed on the Chief", async () => `${await event("thread.failed", chief.thread_id)}\n${rowOf(chief.thread_id)}`);
+        await storeStep("touchCallerChief: thread.failed on the Chief", async () => `${await fire("thread.failed", chief.thread_id)}\n${rowOf(chief.thread_id)}`);
         await storeStep("touchCallerChief: the failed Chief calls a tool, which returns it to active", async () => `${await e7Tool("chief_continue", { threadId: "thr_fx_lc_w", instruction: "Snapshot nudge" })}\n${rowOf(chief.thread_id)}`);
-        await storeStep("lifecycle: thread.idle on the Chief restores it", async () => `${await event("thread.idle", chief.thread_id)}\n${rowOf(chief.thread_id)}`);
+        await storeStep("lifecycle: thread.idle on the Chief restores it", async () => `${await fire("thread.idle", chief.thread_id)}\n${rowOf(chief.thread_id)}`);
         overrides.delete(chief.thread_id);
         // f. resolveTarget, insertThread: a thread no row carries is adopted only when this plugin spawned it under this Chief.
         const adoptable = (id: string, extra: object, metadata: object) => {
@@ -1178,57 +1143,46 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
           return `${text.split("\n").filter((line) => line.startsWith("Failures:") || line.startsWith("- ") && line.includes("Fixture fe")).join("\n")}\n${stable(json)}`;
         };
         const statsStep = (label: string, run: typeof cli = cli) => step(`stats: ${label}`, () => fixtureStats(run));
-        const fire = async (h: typeof harness, kind: "thread.active" | "thread.failed", id: string) => {
-          overrides.set(id, { status: kind === "thread.active" ? "active" : "error" });
-          const result = await h.emitThreadEvent(kind, { thread: storedThread(id)! } as never);
-          return `${kind} ${id}: ${result.errors.length} errors`;
-        };
         const failedWith = (id: string, message: string | "throw") => providerErrors.set(id, message === "throw" ? "throw"
           : [{ type: "provider/error", seq: 1, createdAt: clock, data: { message, detail: null, errorInfo: undefined } }]);
-        const tick = async (h: typeof harness) => {
-          const run = h.runService("supervisor");
-          run.controller.abort(); // the first pass runs to its wait, which the abort ends
-          await run.done;
-          return "supervisor pass done";
-        };
         // 1. The legacy rows seeded before the load: usage limit 1, connection 1, stall 1, hard stall 1; the error: and report: rows are never counted.
         await feStep("g1 legacy alerts as the plugin loaded them", () => "legacy rows");
         await statsStep("g1 legacy migrated DB");
         // 2. A failed send still records the event.
-        await feStep("g2 thread.active thr_fx_fe_w", () => fire(harness, "thread.active", "thr_fx_fe_w"));
+        await feStep("g2 thread.active thr_fx_fe_w", () => fire("thread.active", "thr_fx_fe_w"));
         failedWith("thr_fx_fe_w", "usage_limit 429 Rate limit reached");
         failSend = true;
-        await feStep("g2 thread.failed (usage limit), the send fails", () => fire(harness, "thread.failed", "thr_fx_fe_w"));
+        await feStep("g2 thread.failed (usage limit), the send fails", () => fire("thread.failed", "thr_fx_fe_w"));
         await statsStep("g2 failed send");
         // 3. A duplicate failed event in the same cycle adds nothing.
-        await feStep("g3 duplicate thread.failed in the same cycle", () => fire(harness, "thread.failed", "thr_fx_fe_w"));
+        await feStep("g3 duplicate thread.failed in the same cycle", () => fire("thread.failed", "thr_fx_fe_w"));
         await statsStep("g3 duplicate");
         // 4. A new cycle: its alert supersedes the pending one, and the first event stays counted.
         failSend = false;
-        await feStep("g4 thread.active starts a new cycle", () => fire(harness, "thread.active", "thr_fx_fe_w"));
+        await feStep("g4 thread.active starts a new cycle", () => fire("thread.active", "thr_fx_fe_w"));
         failedWith("thr_fx_fe_w", "connection error ECONNRESET");
-        await feStep("g4 thread.failed (connection), sent", () => fire(harness, "thread.failed", "thr_fx_fe_w"));
+        await feStep("g4 thread.failed (connection), sent", () => fire("thread.failed", "thr_fx_fe_w"));
         await statsStep("g4 new cycle");
         // 5. The task title names a usage limit; the provider error is a connection error.
-        await feStep("g5 thread.active thr_fx_fe_title", () => fire(harness, "thread.active", "thr_fx_fe_title"));
+        await feStep("g5 thread.active thr_fx_fe_title", () => fire("thread.active", "thr_fx_fe_title"));
         failedWith("thr_fx_fe_title", "connection error ECONNRESET");
-        await feStep("g5 thread.failed (connection) on a task titled with a usage limit", () => fire(harness, "thread.failed", "thr_fx_fe_title"));
+        await feStep("g5 thread.failed (connection) on a task titled with a usage limit", () => fire("thread.failed", "thr_fx_fe_title"));
         await statsStep("g5 title");
         // 6. The provider error read throws: a thread error and no failure event.
         failedWith("thr_fx_fe_w", "throw");
-        await feStep("g6 thread.active thr_fx_fe_w", () => fire(harness, "thread.active", "thr_fx_fe_w"));
-        await feStep("g6 thread.failed with an unreadable provider error", () => fire(harness, "thread.failed", "thr_fx_fe_w"));
+        await feStep("g6 thread.active thr_fx_fe_w", () => fire("thread.active", "thr_fx_fe_w"));
+        await feStep("g6 thread.failed with an unreadable provider error", () => fire("thread.failed", "thr_fx_fe_w"));
         await statsStep("g6 provider error read throws");
         // 7. Stalls, first pass: both soft alerts stay pending because the send fails.
         failSend = true;
-        await feStep("g7 supervisor pass, both stalls (soft), sends fail", () => tick(harness));
+        await feStep("g7 supervisor pass, both stalls (soft), sends fail", tick);
         await statsStep("g7 stalls, first pass");
         // 8. Stalls, second pass: st_a is now twice the threshold and its hard alert supersedes the pending soft one;
         // st_b's soft alert is re-sent on retry and delivered once.
         database.prepare(`UPDATE managed_threads SET active_since=? WHERE thread_id='thr_fx_fe_st_a'`).run(clock - 40 * 60_000);
         failSend = false;
         await e7Reload();
-        await feStep("g8 supervisor pass: st_a hard, st_b soft retried", () => tick(harness));
+        await feStep("g8 supervisor pass: st_a hard, st_b soft retried", tick);
         await statsStep("g8 stalls, second pass");
         // 9. A restart: a second instance over the same DB changes nothing, and a duplicate failed event after it adds nothing.
         // (The duplicate is on thr_fx_fe_title: g6 deliberately left thr_fx_fe_w's cycle without an event.)
@@ -1237,10 +1191,10 @@ async function capture(distPath: string, dbPath: string, outPath: string) {
         await feStep("g9 restart: the second instance's log", () => second.harness.logEntries.map((entry: any) => `${entry.level} ${entry.message}`).join("\n") || "(no log entries)");
         await statsStep("g9 restart", (argv, ctx) => second.harness.behavior.runCli(argv, ctx as never));
         failedWith("thr_fx_fe_title", "connection error ECONNRESET");
-        await feStep("g9 duplicate thread.failed after the restart", () => fire(second.harness, "thread.failed", "thr_fx_fe_title"));
+        await feStep("g9 duplicate thread.failed after the restart", () => fire("thread.failed", "thr_fx_fe_title", second.harness));
         await statsStep("g9 duplicate after restart", (argv, ctx) => second.harness.behavior.runCli(argv, ctx as never));
-        await feStep("g9 thread.active, the retry starts a new cycle", () => fire(second.harness, "thread.active", "thr_fx_fe_title"));
-        await feStep("g9 thread.failed in the new cycle", () => fire(second.harness, "thread.failed", "thr_fx_fe_title"));
+        await feStep("g9 thread.active, the retry starts a new cycle", () => fire("thread.active", "thr_fx_fe_title", second.harness));
+        await feStep("g9 thread.failed in the new cycle", () => fire("thread.failed", "thr_fx_fe_title", second.harness));
         await statsStep("g9 retry after restart", (argv, ctx) => second.harness.behavior.runCli(argv, ctx as never));
         await second.harness.lifecycle.dispose().catch(() => undefined);
         // 10. A fresh install: the schema, the metadata keys and an empty stats.

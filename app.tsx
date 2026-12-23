@@ -8,6 +8,7 @@ import {
   useSettings,
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
+import { MODEL_FALLBACK } from "./src/core/roles";
 import type { rpcContract } from "./src/rpcContract";
 import { POOL_WEIGHT_MAX, type ModelConfiguration, type ModelPoolEntry, type ModelSelection, type PoolSelection } from "./src/types";
 
@@ -27,9 +28,6 @@ const ROLES = [
   { role: "researcher", label: "Researcher", hint: "Answers Chief's questions, read-only." },
   { role: "research-helper", label: "Research helper", hint: "Reads code for the Researcher and the planner; a cheaper model fits." },
 ] as const;
-
-/** A role with no pick of its own that runs on another role's pick. */
-const INHERITS = { designer: "worker", "spec-writer": "worker", "research-helper": "researcher" } as const;
 
 function Crown({ plus = false }: { plus?: boolean }) {
   return (
@@ -263,6 +261,13 @@ function ChiefModelSettings() {
                 }
                 saveReviewerPool(host.hostId, [...pool.map(toSelection), { ...host.fallback, weight: 1 }]);
               };
+              /** Whether another pool entry already holds `next`, with the message shown if so. */
+              const refuseDuplicate = (next: ModelSelection, ownIndex?: number) => {
+                const nextKey = poolKey(next);
+                if (!pool.some((entry, index) => index !== ownIndex && poolKey(entry) === nextKey)) return false;
+                setPoolDuplicateError((current) => ({ ...current, [host.hostId]: "That model is already in the Reviewer pool." }));
+                return true;
+              };
               return (
                 <div key={role} className="mt-3 flex flex-wrap items-start gap-3">
                   <div className="w-24 shrink-0">
@@ -293,11 +298,7 @@ function ChiefModelSettings() {
                               value={toSelection(entry)}
                               disabled={!host.connected}
                               onPick={(next) => {
-                                const nextKey = poolKey(next);
-                                if (pool.some((other, otherIndex) => otherIndex !== index && poolKey(other) === nextKey)) {
-                                  setPoolDuplicateError((current) => ({ ...current, [host.hostId]: "That model is already in the Reviewer pool." }));
-                                  return;
-                                }
+                                if (refuseDuplicate(next, index)) return;
                                 saveReviewerPool(
                                   host.hostId,
                                   pool.map((item, itemIndex) => (itemIndex === index ? { ...next, weight: item.weight } : toSelection(item))),
@@ -342,11 +343,7 @@ function ChiefModelSettings() {
                               value={host.fallback}
                               disabled={!host.connected}
                               onPick={(next) => {
-                                const nextKey = poolKey(next);
-                                if (pool.some((entry) => poolKey(entry) === nextKey)) {
-                                  setPoolDuplicateError((current) => ({ ...current, [host.hostId]: "That model is already in the Reviewer pool." }));
-                                  return;
-                                }
+                                if (refuseDuplicate(next)) return;
                                 setDraftAddHost((current) => ({ ...current, [host.hostId]: false }));
                                 saveReviewerPool(host.hostId, [...pool.map(toSelection), { ...next, weight: 1 }]);
                               }}
@@ -390,7 +387,7 @@ function ChiefModelSettings() {
               );
             }
             const selection = host.selections[role];
-            const inherits = role in INHERITS ? INHERITS[role as keyof typeof INHERITS] : null;
+            const inherits = MODEL_FALLBACK[role];
             const inheritsLabel = inherits === "worker" ? "Worker" : "Researcher";
             const value = selection ?? (inherits ? host.selections[inherits] : null) ?? host.fallback;
             return (
