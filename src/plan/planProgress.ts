@@ -98,7 +98,7 @@ export function gateDecision<Row extends ProgressRow>(input: {
   // Docs findings go only to a Spec Writer repair created after the verdict.
   const isDocs = (entry: ReportFinding) => entry.file.startsWith("docs/");
   const blocking = (from: Row) => (from.findings ? JSON.parse(from.findings) as ReportFinding[] : []).filter((entry) => entry.severity === "blocking");
-  const docsFindings = blocking(reviewer!).filter(isDocs);
+  const docsFindings = blocking(reviewer).filter(isDocs);
   // The current repairs: those delegated after the verdict that no later repair replaced.
   const repairs = (input.verdictAt === null ? [] : input.writers.filter((writer) => writer.created_at > input.verdictAt!))
     .filter((writer, _, all) => !all.some((other) => other.replaces_thread_id === writer.thread_id));
@@ -107,14 +107,12 @@ export function gateDecision<Row extends ProgressRow>(input: {
   const gateWriters = gate.targets.map((target) => row(target.threadId)).filter((target): target is Row => !!target && isWriter(target.kind));
   // A finding names no owner, so several writers' docs findings never auto-pass: Chief checks every repair, then completes with override.
   const multiDocs = !!docsFindings.length && gateWriters.length > 1;
-  const multiEscalate = { kind: "escalate" as const, why: `the review found docs findings and the gate has ${gateWriters.length} Spec Writers (${gateWriters.map((writer) => writer.thread_id).join(", ")}); assign each finding to its owning writer: chief_delegate (replaces: <that writer>, kind: spec-writer) with only its findings, once per owning writer. Chief checks every docs repair, then completes with override` };
   const docsSettled = !docsFindings.length || (!multiDocs && !!repairs.length && repairs.every(isSettled));
-  const docsWait = !!docsFindings.length && !!repair && !isSettled(repair) && !input.terminal(repair.state);
   const done = (fixRow: Row) => isReady(fixRow) || fixRow.state === "complete";
   // A fix run that stopped before it reported is absent: the gate asks for its fix run again.
   const fixerOf = (branch: string) => { const fixRow = actor(gate.fixers.get(branch) ?? null); return fixRow && !neverReported(fixRow) ? fixRow : undefined; };
   // Code fixes are owed by the original verdict alone: a later advisory re-review's findings stay on its row for display.
-  const original = input.originalReviewer ?? reviewer!;
+  const original = input.originalReviewer ?? reviewer;
   const code = blocking(original).filter((entry) => !isDocs(entry));
   const routed = routeFindings(code, input.chains);
   // Routed chain order names the blocker first; a registered fix run on no chain follows in registration order.
@@ -131,22 +129,23 @@ export function gateDecision<Row extends ProgressRow>(input: {
   if (unfinished.length) return { kind: "wait", who: unfinished };
   if (docsSettled) return { kind: "pass" };
   // A blocked repair already reported: waiting on it would wait for a report it sent. Its blocker is answered in place, or escalated.
-  if (!!docsFindings.length && repair?.state === "blocked") return { kind: "escalate", why: `docs repair ${repair.thread_id} is blocked (${(repair.blocker ?? "no blocker given").slice(0, 200)}): answer its blocker with chief_continue (threadId: ${repair.thread_id}), or escalate` };
+  if (repair?.state === "blocked") return { kind: "escalate", why: `docs repair ${repair.thread_id} is blocked (${(repair.blocker ?? "no blocker given").slice(0, 200)}): answer its blocker with chief_continue (threadId: ${repair.thread_id}), or escalate` };
   // A failed repair never reports either: it is not settled, so without this line the gate would wait on it forever.
-  if (!!docsFindings.length && repair?.state === "failed") return { kind: "escalate", why: `docs repair ${repair.thread_id} failed: chief_continue (threadId: ${repair.thread_id}) it, or escalate` };
-  if (docsWait) return { kind: "wait", who: [repair!] };
-  if (multiDocs) return multiEscalate;
+  if (repair?.state === "failed") return { kind: "escalate", why: `docs repair ${repair.thread_id} failed: chief_continue (threadId: ${repair.thread_id}) it, or escalate` };
+  if (repair && !isSettled(repair) && !input.terminal(repair.state)) return { kind: "wait", who: [repair] };
+  if (multiDocs) return { kind: "escalate", why: `the review found docs findings and the gate has ${gateWriters.length} Spec Writers (${gateWriters.map((writer) => writer.thread_id).join(", ")}); assign each finding to its owning writer: chief_delegate (replaces: <that writer>, kind: spec-writer) with only its findings, once per owning writer. Chief checks every docs repair, then completes with override` };
   // A planned gate's repair needs a side-lane writer. An unplanned gate replaces the tip of its docs-repair chain (the newest live
   // repair writer no other writer replaced; a gate target is never a repair), else its ready fix run, else its first writer target or first target.
   // A complete fix run is settled evidence, not a carrier: with no live repair it escalates rather than name a complete row.
   const targetIds = new Set(gate.targets.map((target) => target.threadId));
   const tip = input.writers.filter((writer) => !targetIds.has(writer.thread_id) && !input.terminal(writer.state) && !input.writers.some((other) => other.replaces_thread_id === writer.thread_id))
     .reduce<Row | undefined>((newest, writer) => (!newest || writer.created_at > newest.created_at ? writer : newest), undefined);
-  if (gate.plan_thread_id) { const replaces = gateWriters[0]; return replaces ? { kind: "docsRepair", replaces } : { kind: "escalate", why: `the review found docs findings and no side-lane Spec Writer of this gate can repair them` }; }
+  const unrepairable = { kind: "escalate" as const, why: `the review found docs findings and no side-lane Spec Writer of this gate can repair them` };
+  if (gate.plan_thread_id) return gateWriters[0] ? { kind: "docsRepair", replaces: gateWriters[0] } : unrepairable;
   const fixer = fixerOf(repairTarget(gate).branch);
   if (!tip && fixer?.state === "complete") return { kind: "escalate", why: `the review found docs findings, fix run ${fixer.thread_id} is complete and no live docs repair of this gate holds the branch` };
-  const replaces = tip ?? (fixer ? fixer : gateWriters[0] ?? row(repairTarget(gate).threadId));
-  return replaces ? { kind: "docsRepair", replaces } : { kind: "escalate", why: `the review found docs findings and no side-lane Spec Writer of this gate can repair them` };
+  const replaces = tip ?? fixer ?? gateWriters[0] ?? row(repairTarget(gate).threadId);
+  return replaces ? { kind: "docsRepair", replaces } : unrepairable;
 }
 
 /** The two row-state tests the server owns: a terminal row, and a live thread status that is busy. */
@@ -168,7 +167,7 @@ export function createPlanProgress<Row extends ProgressRow>(
   ledger: ReturnType<typeof createReviewLedger<Row>>,
   states: ProgressStates,
 ) {
-  const { planWavesFor, isDesignWave, specChain, laneOf, sideLane, waveWorkers, specWriters, latestWorker, latestSideWriter, latestWriter, writerPending, pendingWaves, reviewTargetsFor, onFinalWave } = schedule;
+  const { planWavesFor, isDesignWave, specChain, sideLane, waveWorkers, specWriters, latestWorker, latestSideWriter, latestWriter, writerPending, pendingWaves, reviewTargetsFor, onFinalWave } = schedule;
 
   /** Spec waves of a plan (or of the given waves) whose Spec Writer is owed, with their newest writer if any. */
   function pendingWriters(planThreadId: string, waves: PlanWave[], among: number[] = waves.map((_, index) => index + 1)) {

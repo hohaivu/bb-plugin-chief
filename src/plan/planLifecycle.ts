@@ -1,6 +1,7 @@
 import type { WorkerKind } from "../core/roles";
 import { clip, clipMiddle } from "../core/text";
-import { chainOf, isReady, isSettled, isWriter, parentOf, successorOf, type createWaveSchedule } from "./waveSchedule";
+import { chainOf, isReady, isWriter, parentOf, successorOf, type createWaveSchedule, type Lane } from "./waveSchedule";
+import { terminal } from "../types";
 
 /** What admission reads of a managed_threads row; the server's ManagedRow satisfies it. The first block is the wave schedule's own row. */
 interface PlanRow {
@@ -40,7 +41,7 @@ export interface Admission {
   /** A worker or designer on a spec wave: it builds from the plan alone while the wave's Spec Writer records the docs in parallel. */
   specWave: boolean;
   /** side: a Spec Writer in its own side worktree beside the chain's implementation row. */
-  lane: "side" | "implementation";
+  lane: Lane;
   /** A first side-lane writer's chain branch and pull request, from the chain's implementation row. */
   sideChain?: { branch: string; prUrl: string | null };
 }
@@ -56,7 +57,7 @@ export function createPlanLifecycle<Row extends PlanRow>(
   ledger: { taskChain(workerThreadId: string): string[] },
   reviewRefusal: (planner: Row) => string | null,
 ) {
-  const { planWavesFor, waveWorkers, specWriters, writersAt, latestWorker, specWave, planWriterWave, pendingWaves, specChain, writerPending, latestWriter, chainOwner, laneFor, sideLane, planBase } = schedule;
+  const { planWavesFor, waveWorkers, specWriters, writersAt, latestWorker, specWave, planWriterWave, pendingWaves, specChain, chainOwner, laneFor, sideLane, planBase } = schedule;
 
   /** Admits or refuses one chief_delegate. kind is the one the caller named (undefined: not named), resolvedKind the one
    * resolveDelegation gave; branch is the one the caller named. */
@@ -99,12 +100,12 @@ export function createPlanLifecycle<Row extends PlanRow>(
       planPath = scheduled.path;
       waveTotal = waves.length;
       waveNext = successorOf(waves, wave);
-      waveIndependent = wave > 1 && parentOf(waves, wave) === null && !prior;
+      const parent = parentOf(waves, wave);
+      waveIndependent = wave > 1 && parent === null && !prior;
       contracts = scheduled.contracts;
       // A design-only wave draws as a designer unless the caller named a kind.
       designWave = !!scheduled.design;
       if (designWave && request.kind === undefined) kind = "designer";
-      const parent = parentOf(waves, wave);
       if (parent !== null && waves[parent - 1]?.design) implementsDesign = parent;
       if (scheduled.absent) throw new Error(`Wave ${wave} is a legacy test wave: nothing to delegate.`);
       const waveRows = waveWorkers(planThreadId, wave);
@@ -137,7 +138,7 @@ export function createPlanLifecycle<Row extends PlanRow>(
             const pending = pendingWaves(planThreadId, waves);
             if (pending.length) throw new Error(`The plan's Spec Writer starts once every wave is ready; wave(s) ${pending.join(", ")} of ${waves.length} are not ready yet.`);
           }
-          const live = specWriters(planThreadId, wave).filter((row) => !["complete", "archived", "deleted"].includes(row.state) && row.thread_id !== prior?.thread_id);
+          const live = specWriters(planThreadId, wave).filter((row) => !terminal(row.state) && row.thread_id !== prior?.thread_id);
           if (live.length) throw new Error(`Wave ${wave}'s Spec Writer ${live[0]!.thread_id} is still live: fix its docs with chief_delegate (planThreadId: ${planThreadId}, wave: ${wave}, replaces: ${live[0]!.thread_id}, kind: spec-writer).`);
         } else if (!(owner && prior?.thread_id === owner.thread_id && prior.plan_wave === wave)) {
           throw new Error(owner
@@ -184,10 +185,10 @@ export function createPlanLifecycle<Row extends PlanRow>(
         }
       }
       // (ii) A later wave continues its chain, and (iii) a started chain is never started twice: both go to the chain's implementation row.
-      if (!prior && lane !== "side" && (parentOf(waves, wave) !== null || chainWorker)) {
+      if (!prior && lane !== "side" && (parent !== null || chainWorker)) {
         throw new Error(chainWorker
           ? `Wave ${wave}'s chain (waves ${chain.join(", ")}) already has worker ${chainWorker.thread_id} on wave ${chainWorker.plan_wave}; a chain has one branch, PR and worktree. Continue it with replaces: ${chainWorker.thread_id} — ${sameChain}.`
-          : `Wave ${wave} builds on wave ${parentOf(waves, wave)}: delegate its chain head, wave ${chainLead}, first (chief_forge_init, then chief_delegate), then continue with replaces: the chain's latest worker.`);
+          : `Wave ${wave} builds on wave ${parent}: delegate its chain head, wave ${chainLead}, first (chief_forge_init, then chief_delegate), then continue with replaces: the chain's latest worker.`);
       }
       // A fresh chain head on a plan base starts only once the base is ready and cut on a branch: never from the default base.
       const pb = !prior && parent === null && (lane !== "side" || !owner) ? planBase(planThreadId, wave) : null;
@@ -198,7 +199,8 @@ export function createPlanLifecycle<Row extends PlanRow>(
       }
       if (lane === "side") baseline = wave === planWriterWave(waves) ? waves.some((entry, i) => specWave(waves, i + 1) && !!entry.baseline) : !!scheduled.baseline;
       // A worker or designer on a spec wave builds from the plan alone.
-      if (!isWriter(kind) && !(specWave(waves, wave) && (kind === "worker" || kind === "designer")) && specChain(planThreadId, waves, wave)) {
+      planFirst = specWave(waves, wave) && (kind === "worker" || kind === "designer");
+      if (!isWriter(kind) && !planFirst && specChain(planThreadId, waves, wave)) {
         for (const n of chainOf(waves, wave)) {
           if (!waves[n - 1]!.spec || waves[n - 1]!.specsSkipped) continue;
           for (const writer of writersAt(planThreadId, n).sort((x, y) => x.created_at - y.created_at)) {
@@ -206,13 +208,12 @@ export function createPlanLifecycle<Row extends PlanRow>(
           }
         }
       }
-      planFirst = specWave(waves, wave) && (kind === "worker" || kind === "designer");
       if (isWriter(kind)) {
         // The side-lane writer covers every wave of the plan, contracts excluded; others read their chain.
         const sources = lane === "side" ? waves.flatMap((entry, i) => entry.absent ? [] : [i + 1]) : chainOf(waves, wave);
         for (const n of sources) {
           const entry = waves[n - 1]!;
-          specSources.push(`Wave ${n} of ${waves.length}: ${entry.path}`, ...(entry.contracts && isWriter(kind) && lane !== "side" && n === wave ? [clip(entry.contracts, 3_000)] : []));
+          specSources.push(`Wave ${n} of ${waves.length}: ${entry.path}`, ...(entry.contracts && lane !== "side" && n === wave ? [clip(entry.contracts, 3_000)] : []));
           if (entry.design) {
             const designer = latestWorker(planThreadId, n);
             specSources.push(`Approved design: wave ${n}'s artboards, owner's approval “${designer?.owner_approval ?? "none recorded"}”, designer report ${designer?.report_path ?? "none"}`);
@@ -222,8 +223,7 @@ export function createPlanLifecycle<Row extends PlanRow>(
     } else {
       // (f) An unplanned Spec Writer that is its chain's latest row hands off only to a worker or designer, after a ready report.
       if (prior && isWriter(prior.kind)) {
-        const ready = prior.state === "ready" || (prior.state === "idle" && prior.last_report_state === "ready");
-        if ((kind === "worker" || kind === "designer") && !ready) {
+        if ((kind === "worker" || kind === "designer") && !isReady(prior)) {
           throw new Error(`Spec Writer ${prior.thread_id} has not reported ready: retry it with the fix — chief_delegate (replaces: ${prior.thread_id}, kind: spec-writer) — or start a fresh chief_plan with its report in context.`);
         }
       }

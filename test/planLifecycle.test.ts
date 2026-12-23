@@ -731,3 +731,12 @@ describe("legacy test wave cutover", () => {
     expect(admit({ ...planned, wave: 2, prior: "t", kind: "worker", resolvedKind: "worker" })).toMatchObject({ kind: "worker", lane: "implementation" });
   });
 });
+
+// Regression: the parse memo keyed on the planner alone, so a waiver or a revised report never reaches the schedule.
+test("the schedule reads the planner's present stored waves", () => {
+  const { rows } = world({ [P]: [{ path: "w1" }] });
+  const schedule = createWaveSchedule(() => rows);
+  expect(schedule.planWavesFor(P)).toEqual([{ path: "w1" }]);
+  rows.get(P)!.plan_waves = JSON.stringify([{ path: "w1", specsSkipped: "no docs" }]);
+  expect(schedule.planWavesFor(P)).toEqual([{ path: "w1", specsSkipped: "no docs" }]);
+});

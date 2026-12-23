@@ -1,4 +1,5 @@
 import { prompt } from "../prompts";
+import { terminal } from "../types";
 /** spec: an implementation wave whose `## Spec delta` the plan's one Spec Writer turns into docs/ after the plan's last wave is ready, on a side branch folded onto the chain branch.
  * baseline: a spec wave whose `## Spec baseline` heading names new docs/specs files whose current behaviour its Spec Writer documents first; set at intake, never re-parsed.
  * specsSkipped: Chief's reason for going without the plan's Spec Writer (the plan-level chief_skip_specs, until it was delegated).
@@ -79,7 +80,6 @@ interface WaveRow {
  * waiting: why a fresh head may not start yet. null from planBase = the project default. */
 export type PlanBase = { stacked: true; base: string | null; unresolved?: string; waiting?: string };
 
-const FINISHED = ["complete", "archived", "deleted"];
 /** Ready, or idle after a ready report: a later non-report turn moves a row off ready, not its report. */
 export const isReady = (row: { state: string; last_report_state: string | null }) => row.state === "ready" || (row.state === "idle" && row.last_report_state === "ready");
 /** Ready or complete: a row its successor may build on. */
@@ -90,8 +90,8 @@ export type Lane = "side" | "implementation";
 
 /** One module owns the plan-wave graph and the state derived from it: which worker holds a wave, which waves are
  * still pending, which workers one review covers, and whether a worker ends its plan. It returns data and
- * decisions, never sentences. rows reads the server's live row cache, which is reloaded after writes. */
-/** gateActor: a review gate's fix run (or a legacy tester) row; wave scheduling never sees it. */
+ * decisions, never sentences. rows reads the server's live row cache, which is reloaded after writes.
+ * gateActor: a review gate's fix run (or a legacy tester) row; wave scheduling never sees it. */
 export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<string, Row>, gateActor: (row: Row) => boolean = () => false) {
   /** A worker's linked planner's persisted wave schedule, or [] when unlinked. A legacy test wave no worker was ever
    * delegated on is marked absent, so the graph helpers skip it; one with rows is an ordinary wave. */
@@ -101,10 +101,16 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
     });
   }
 
+  // Lane helpers ask once per row, so a parse is reused while the stored text is the same. Callers only read what they get.
+  const parsed = new Map<string, { text: string; waves: PlanWave[] }>();
+
   /** The planner's persisted waves with absent never set (the graph helpers' raw input), or [] when unlinked. */
   function rawWaves(planThreadId: string | null): PlanWave[] {
-    const planner = planThreadId ? rows().get(planThreadId) : undefined;
-    return planner?.plan_waves ? (JSON.parse(planner.plan_waves) as PlanWave[]) : [];
+    const text = planThreadId ? rows().get(planThreadId)?.plan_waves : undefined;
+    if (!text) return [];
+    let hit = parsed.get(planThreadId!);
+    if (hit?.text !== text) parsed.set(planThreadId!, hit = { text, waves: JSON.parse(text) as PlanWave[] });
+    return hit.waves;
   }
 
   /** True for a worker delegated on a plan wave marked design: true. */
@@ -228,7 +234,7 @@ export function createWaveSchedule<Row extends WaveRow>(rows: () => ReadonlyMap<
   /** The newest of a chain's rows, a live one before a finished one. */
   const newestLive = (chainRows: Row[]): Row | undefined => {
     const sorted = [...chainRows].sort((a, b) => a.created_at - b.created_at);
-    return sorted.filter((row) => !FINISHED.includes(row.state)).at(-1) ?? sorted.at(-1);
+    return sorted.filter((row) => !terminal(row.state)).at(-1) ?? sorted.at(-1);
   };
 
   /** The newest implementation-lane row over every wave of wave n's chain, a live row before a finished one: the worker

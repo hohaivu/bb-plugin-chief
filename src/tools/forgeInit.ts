@@ -1,7 +1,7 @@
 import { forgeInitScript, runForgeScript, scriptFallback } from "../forge/forge";
 import { sanitizeForge } from "../forge/forgeComments";
 import { clip } from "../core/text";
-import { chainOf, type PlanWave } from "../plan/waveSchedule";
+import { chainOf } from "../plan/waveSchedule";
 import { z } from "zod";
 import type { Ctx } from "../runtime/context";
 
@@ -12,7 +12,7 @@ const FORGE_BRIEF_SECTION_MAX = 1_500;
 const forgeSafe = (result: string | null) => (result ?? "").split("\n").filter((line) => !/^\s*(?:[-*]\s*)?Decision:/.test(line)).join("\n");
 
 export function registerForgeInitTool(ctx: Ctx) {
-  const { bb, chainOwner, chainStarted, planBase, planWavesFor, store } = ctx;
+  const { bb, chainOwner, chainStarted, planBase, planWavesFor, schedule, store } = ctx;
   ctx.registerChiefTool({
     name: "chief_forge_init",
     presentation: { label: { pending: "Running forge pre-flight…", completed: "Ran forge pre-flight" } },
@@ -57,7 +57,7 @@ export function registerForgeInitTool(ctx: Ctx) {
           throw new Error(`Wave ${wave} is out of range: planner ${planThreadId} scheduled ${waves.length} wave(s).`);
         }
         // A chain has one branch and one pull request, opened here on its head and never again: raw waves, so an absent legacy test wave stays on the chain.
-        const rawWaves = planner.plan_waves ? JSON.parse(planner.plan_waves) as PlanWave[] : [];
+        const rawWaves = schedule.rawWaves(planThreadId);
         const chain = chainOf(rawWaves, wave);
         if (chain[0] !== wave) {
           throw new Error(`Wave ${wave} is not a chain head: it continues the chain of waves ${chain.join(", ")}, which has one branch and one pull request, opened by chief_forge_init on head wave ${chain[0]} only. Delegate wave ${wave} with chief_delegate (planThreadId: ${planThreadId}, wave: ${wave}, replaces: <the chain's latest worker>).`);

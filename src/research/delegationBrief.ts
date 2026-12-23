@@ -1,12 +1,11 @@
 import { findingLines } from "../report/reportIntake";
 import { MAX_CHAIN_HEADS, MAX_WAVES } from "../reportLimits";
 import { type WorkerKind } from "../core/roles";
-import { isWriter } from "../plan/waveSchedule";
-import type { FailEntry } from "../types";
+import { isWriter, type Lane } from "../plan/waveSchedule";
+import type { FailEntry, ModelSelection } from "../types";
 import { bullets, clip, clipMiddle } from "../core/text";
 import { quote } from "../forge/forge";
 import type { HostCommands } from "../host/port";
-import type { ModelSelection } from "../types";
 import { researchStages } from "./researcher";
 import { commandValues, fill, template } from "../prompts";
 
@@ -130,7 +129,7 @@ export type WorkerBriefInput = {
   /** A worker or designer on a spec wave: it builds from the plan alone; the plan's Spec Writer records the docs after the last wave. Optional: older callers omit it. */
   specWave?: boolean;
   /** side: a Spec Writer in its own side worktree, folding docs/ onto the chain branch. Absent or implementation: every other row. */
-  lane?: "side" | "implementation";
+  lane?: Lane;
   /** Same-plan side-lane Spec Writer repair: every known docs item of its owned waves and the prior blocker, each with its source thread id. Optional: empty or absent renders nothing. */
   docsWork?: DocsWorkItem[];
   /** The replaced worker's open review covers more than one target, so its findings are not all this thread's. */
@@ -242,8 +241,6 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
   // The reviewer gets the same sections, with a long mission or context clipped —
   // it judges against the criteria and constraints, which stay in full.
   const reviewerBrief = render(clip(params.mission, 1_500), context && clipMiddle(context, 1_500));
-  // A code span keeps the shell text literal; its backtick run is one longer than any run inside, padded with spaces.
-  const span = (text: string) => ((ticks) => `${ticks} ${text} ${ticks}`)("`".repeat(Math.max(1, ...(text.match(/`+/g) ?? []).map((r) => r.length + 1))));
   // A fence longer than any backtick run in the text, so a ``` line in it cannot close it.
   const fenced = (text: string) => ((fence) => [`${fence}sh`, text, fence])("`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((r) => r.length + 1))));
   const prompt = [
@@ -338,10 +335,8 @@ export function workerBrief(input: WorkerBriefInput): { prompt: string; brief: s
       ...(prior.report_path ? [`Full report: ${prior.report_path}`] : []),
     ] : []),
     // Static rules are in the role's instructions; the Working contract holds only mode lines. An empty one goes.
-    ...((contract) => contract.length ? ["", "## Working contract", ...contract] : [])([
-      // Every plan-linked worker, designer and Spec Writer gets the deviations rule here, once.
-      ...(planContextLine !== undefined ? [deviationsLine] : []),
-    ]),
+    // Every plan-linked worker, designer and Spec Writer gets the deviations rule here, once.
+    ...(planContextLine !== undefined ? ["", "## Working contract", deviationsLine] : []),
     ...(kind === "designer" ? [
       "", "## Design work",
       "- Pick the mode the brief describes; if it describes none, use No spec. Design tool: create or edit in a design tool (Paper, Figma, or similar). Design in code: implement a design-tool artboard in the UI files the brief names. No spec: decide and implement the look within the project's existing design system, in the UI files the brief names or, when it names none, the files that render that UI.",
@@ -521,5 +516,5 @@ export function advisorBrief(input: AdvisorBriefInput): string {
   ].join("\n");
 }
 
-/** A code span that keeps the shell text literal. */
+/** A code span keeps the shell text literal; its backtick run is one longer than any run inside, padded with spaces. */
 const span = (text: string) => ((ticks) => `${ticks} ${text} ${ticks}`)("`".repeat(Math.max(1, ...(text.match(/`+/g) ?? []).map((r) => r.length + 1))));
