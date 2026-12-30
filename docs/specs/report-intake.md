@@ -175,6 +175,7 @@ Each contract carries its reason.
     - The verdict rows and the reject counter.
   - The forge comment rows.
   - The pending alert.
+  - The `brief_gap` rows of a worker ready report (`report` in `src/report/reportIntake.ts`). See [observability.md](observability.md).
 - After the commit, the intake runs these steps in order. Reason: the required result must not depend on optional work.
   1. The Next line.
   2. The recorded commands.
@@ -216,6 +217,14 @@ Each contract carries its reason.
 - A planner ready alert lists each plan file one time. Reason: one path for each wave is enough, and the report file keeps both lists.
   - When the mirror to Chief's storage worked, the alert shows the inline-vis lines, wave 1 first, and no `Wave n of N:` line.
   - When the mirror failed, the alert shows the `Wave n of N: <path>` lines.
+- A planner ready alert with waves shows the result's `Goal:` line and `Not doing:` line directly after the header line (`reportAlert` in `src/report/reportIntake.ts`).
+  - Each line keeps at most 200 characters after the label.
+  - `reportAlert` removes the lifted lines from `Result:`, so they do not repeat there.
+  - `reportAlert` clips a longer line and marks the alert as clipped.
+  - A missing label shows no line and never refuses the report.
+  - An epic planner's alert has no waves, so it does not change.
+  - Reason: Chief tells the user the understood goal while it delegates. This informs only and waits for nothing.
+- `reportAlert` places the Next line before the wave lines or inline-vis lines. Reason: `insertAlert` can prepend an open-escalation banner and then cuts the end of the text, and the exact next call must stay whole.
 
 ### Section helper
 
