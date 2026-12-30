@@ -7,6 +7,7 @@ import { ACTION_ROOM, FINDING_FILE_MAX, FINDING_FIX_MAX, FINDING_MESSAGE_MAX, MA
 import { type FailEntry, type ManagedRow, type ReportFinding, type ReportParams, terminal } from "../types";
 import type { ThreadInsert, ThreadStore } from "../db/threadStore";
 import { ALERT_MARKER_ROOM, COMMAND_EXCERPT, MAX_ALERT_LENGTH, clip, failedCommand, fitLines, recordedLines, type RecordedCommand } from "../core/text";
+import { briefGaps } from "./briefGaps";
 import { LENSES, lensPicks } from "../review/lenses";
 import { simplifyWaves, waveTitle } from "../plan/waveSchedule";
 import type { createPlanReview } from "../plan/planReview";
@@ -608,6 +609,9 @@ export function createReportIntake(adapters: ReportIntakeAdapters): { report(thr
         }
         ledger.recordVerdict(row, verdict, reserved.report_seq, now);
         if (params.state === "blocked") event?.("blocked", row, clip(params.blocker?.split("\n")[0] ?? "", 160));
+        if (row.role === "worker" && params.state === "ready") {
+          for (const gap of briefGaps(sectionOf(params.result ?? "", "brief gaps"))) event?.("brief_gap", row, gap);
+        }
         if (event && row.role === "reviewer" && verdict === "request_changes") {
           // One row per covered worker.
           const covered = ledger.targets(threadId).map((target) => target.worker_thread_id);

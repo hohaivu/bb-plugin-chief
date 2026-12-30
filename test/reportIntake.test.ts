@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { bbCommands } from "../src/host/bb";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { checkPlan, contractsOf, createReportIntake, sectionOf, type ReportIntakeAdapters } from "../src/report/reportIntake";
+import { briefGaps } from "../src/report/briefGaps";
 import { createReviewLedger } from "../src/review/reviewLedger";
 import { createPlanReview } from "../src/plan/planReview";
 import { BUSY_STATUSES } from "../src/runtime/constants";
@@ -611,6 +612,54 @@ describe("review_lenses event and finding source", () => {
     expect(file).toContain("- a.ts:3 [security] — wrong");
     expect(file).toContain("- a.ts:4 — wrong");
     expect(file).toContain("- a.ts:5 — wrong");
+  });
+});
+
+describe("brief gaps", () => {
+  test.each<[string, string | undefined, string[]]>([
+    ["several items, every marker", "- a\n* b\n+ c\n1. d\n2) e", ["a", "b", "c", "d", "e"]],
+    ["nested and continued lines join the item above", "- a\n  - nested\n  more\nlazy\n- b", ["a - nested more lazy", "b"]],
+    ["intro text before a list is dropped", "Found these:\n\n- a", ["a"]],
+    ["plain text is one item", "No fixture\r\nwas named.", ["No fixture was named."]],
+    ["none in its forms", "- none\n- None.\n- `none`\n- **NONE**!\n-", []],
+    ["plain none", "\n_None._\n", []],
+    ["a sentence starting with none is kept", "None of the tests were named", ["None of the tests were named"]],
+    ["empty", " \n", []],
+    ["undefined", undefined, []],
+    ["more than 20", Array.from({ length: 25 }, (_, n) => `- g${n}`).join("\n"), Array.from({ length: 20 }, (_, n) => `g${n}`)],
+  ])("%s", (_name, section, expected) => {
+    expect(briefGaps(section)).toEqual(expected);
+  });
+
+  const gapsOf = (w: ReturnType<typeof world>) => w.db.prepare(`SELECT thread_id, detail FROM chief_events WHERE kind = 'brief_gap' ORDER BY rowid`).all();
+  const GAPS = "Done.\n\n## Brief gaps\n- no fixture\n- build quirk\n\n## Next\n- not a gap";
+  const run = async (role: ManagedRow["role"], params: ReportParams) => {
+    const w = world();
+    w.seed("x1", role);
+    await w.intake.report("x1", params, "proj");
+    return gapsOf(w);
+  };
+
+  test("a ready worker report writes one brief_gap row per gap", async () => {
+    expect(await run("worker", { state: "ready", result: GAPS })).toEqual([{ thread_id: "x1", detail: "no fixture" }, { thread_id: "x1", detail: "build quirk" }]);
+  });
+
+  test.each<[string, ManagedRow["role"], ReportParams]>([
+    ["none", "worker", { state: "ready", result: "Done.\n## Brief gaps\nnone" }],
+    ["a missing section", "worker", { state: "ready", result: "Done." }],
+    ["a blocked report", "worker", { state: "blocked", result: GAPS, blocker: "b", recommendation: "r" }],
+    ["another role", "researcher", { state: "ready", result: GAPS }],
+  ])("%s writes no brief_gap row", async (_name, role, params) => {
+    expect(await run(role, params)).toEqual([]);
+  });
+
+  test("a failure later in the same batch rolls the rows back", async () => {
+    let seenInBatch: unknown;
+    const w = world({ writeAlert: () => { seenInBatch = gapsOf(w).length; throw new Error("outbox down"); } });
+    w.seed("x1", "worker");
+    await expect(w.intake.report("x1", { state: "ready", result: GAPS }, "proj")).rejects.toThrow("outbox down");
+    expect(seenInBatch).toBe(2);
+    expect(gapsOf(w)).toEqual([]);
   });
 });
 

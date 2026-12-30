@@ -80,16 +80,18 @@ describe("daily report job", () => {
   });
 
   // Regression: a newer review_lenses row (activity, not a failure) took one of the 200 detail slots and pushed the oldest failure out.
-  test("review_lenses rows take no failure slot but still count in the scorecard", async () => {
+  test("review_lenses and brief_gap rows take no failure slot but still count in the scorecard", async () => {
     const state = await setup();
     const world = await dailyWorld(state);
     const hour = Date.now() - 3_600_000;
     const insert = state.db.prepare(`INSERT INTO chief_events (event_id, at, thread_id, kind, detail) VALUES (?, ?, ?, ?, ?)`);
     for (let i = 0; i < 200; i++) insert.run(`st-${i}`, hour + i, `thr_f${i}`, "stall", `stall ${i}`);
     insert.run("rl-1", hour + 500, "thr_r", "review_lenses", '{"helper":[],"reviewer":[]}');
+    insert.run("bg-1", hour + 501, "thr_r", "brief_gap", "no fixture named");
     const report = await readFile((await world.run()).path!, "utf8");
     expect(report).toContain("200× stall");
     expect(report).toMatch(/\| review_lenses \| 1 \| 0 \|/);
+    expect(report).toMatch(/\| brief_gap \| 1 \| 0 \|/);
   });
 
   test("a tests_skipped row from before the gate stays readable in the scorecard", async () => {
@@ -109,6 +111,42 @@ describe("daily report job", () => {
     expect(report).toMatch(/\| bbLogs \| error \| 0 \| .*host gone/);
     expect(report).toMatch(/\| pi \| error \| 0 \|/);
     expect(report).toMatch(/\| chiefEvents \| ok \|/);
+  });
+});
+
+describe("daily report: brief gaps", () => {
+  const section = (report: string, title: string) => report.split(`## ${title}\n`)[1]!.split("\n## ")[0]!.trim().split("\n");
+  const alertLines = (alerts: { message: string }[]) => alerts[0]!.message.split("\n").length;
+
+  test("lists each gap once per thread, newest first, with the thread's title, scrubbed, and never as a failure", async () => {
+    const state = await setup();
+    const world = await dailyWorld(state);
+    const { threadId } = await delegate(state, world.chief, "Fix token=hunter2 login");
+    const hour = Date.now() - 3_600_000;
+    const gap = (id: string, at: number, thread: string, detail: string) =>
+      state.db.prepare(`INSERT INTO chief_events (event_id, at, thread_id, kind, detail) VALUES (?, ?, ?, 'brief_gap', ?)`).run(id, at, thread, detail);
+    gap("g-0", hour - DAY, threadId, "outside the window");
+    gap("g-1", hour, threadId, "no fixture named");
+    gap("g-2", hour + 1, "thr_gone", "build needs password=hunter3");
+    gap("g-3", hour + 2, threadId, "no fixture named");
+    const { path, alerts } = await world.run();
+    const report = await readFile(path!, "utf8");
+    expect(section(report, "Brief gaps")).toEqual([
+      `- “Fix token=[redacted] login” (${threadId}): no fixture named`,
+      "- thr_gone: build needs password=[redacted]",
+    ]);
+    expect(section(report, "Recurring patterns").join("\n")).not.toContain("brief_gap");
+    expect(section(report, "Threads with failures").join("\n")).not.toContain("brief_gap");
+    expect(alerts[0]!.message.split("\n").filter((line) => /^2 /.test(line))).toHaveLength(1);
+    expect(alertLines(alerts)).toBe(6); // label, path, counts, gaps, triage, marker
+  });
+
+  test("with no gaps the section is empty and the alert has no gap line", async () => {
+    const state = await setup();
+    const world = await dailyWorld(state);
+    const { path, alerts } = await world.run();
+    expect(section(await readFile(path!, "utf8"), "Brief gaps")).toEqual(["None."]);
+    expect(alertLines(alerts)).toBe(5);
   });
 });
 

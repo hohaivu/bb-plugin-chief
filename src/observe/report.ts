@@ -1,7 +1,7 @@
 import { clip } from "../core/text";
 import type { Ctx } from "../runtime/context";
 import { normalize, scrub } from "./scrub";
-import { ACTIVITY_KINDS, ADAPTERS, type Adapter, collectSources, type Item, type Section } from "./sources";
+import { ACTIVITY_KINDS, ADAPTERS, type Adapter, collectSources, type Item, MAX_ITEMS, type Section } from "./sources";
 
 export const REPORT_MAX_CHARS = 60_000;
 const LEDGER_RETENTION_MS = 90 * 86_400_000;
@@ -9,7 +9,7 @@ const DAY_MS = 86_400_000;
 const TRIAGE = "Triage: read the report, then plan any fix as normal work (chief_plan).";
 
 interface Block { title: string; lines: string[]; cut: number }
-export interface DailyCounts { patterns: number; blocked: number; stalls: number; reviewRounds: number }
+export interface DailyCounts { patterns: number; blocked: number; stalls: number; reviewRounds: number; briefGaps: number }
 
 const pad = (value: number) => String(value).padStart(2, "0");
 /** The server-local date, the one the 08:00 schedule runs on. */
@@ -72,6 +72,13 @@ export async function buildDailyReport(ctx: Ctx, since: number, until: number, a
     return `- ${threadId}${row ? ` ${row.role} “${clip(row.title, 80)}”` : ""}: ${[...kindsOf].map(([kind, n]) => `${kind}×${n}`).join(", ")}`;
   }));
 
+  // The same gap repeated by one thread's fix run shows once.
+  const gapRows = db.prepare(`SELECT thread_id, detail FROM chief_events WHERE kind='brief_gap' AND at >= ? AND at < ? GROUP BY thread_id, detail ORDER BY MAX(at) DESC, MAX(rowid) DESC LIMIT ?`).all(since, until, MAX_ITEMS) as { thread_id: string; detail: string }[];
+  const gaps = block("Brief gaps", gapRows.map(({ thread_id, detail }) => {
+    const row = store.get(thread_id);
+    return `- ${row ? `“${clip(row.title, 80)}” (${thread_id})` : thread_id}: ${detail}`;
+  }));
+
   block("Logs", itemsOf("bbLogs").map(line));
 
   const render = () => [
@@ -89,7 +96,7 @@ export async function buildDailyReport(ctx: Ctx, since: number, until: number, a
   }
   if (markdown.length > REPORT_MAX_CHARS) markdown = markdown.slice(0, REPORT_MAX_CHARS); // unreachable unless the fixed parts alone are too long
 
-  return { markdown, sections, counts: { patterns: recurring.length, blocked, stalls, reviewRounds: twice(rejectionsNow) } };
+  return { markdown, sections, counts: { patterns: recurring.length, blocked, stalls, reviewRounds: twice(rejectionsNow), briefGaps: gaps.length } };
 }
 
 /** The 08:00 job. Never throws: a failure is logged and the next day runs again. Idempotent per date: one file path, one alert row (daily:<date>). */
@@ -111,7 +118,7 @@ export async function runDailyReport(ctx: Ctx, now = Date.now()): Promise<string
     const { markdown, counts } = await buildDailyReport(ctx, now - DAY_MS, now);
     const path = await ctx.writeStorageFile(chief.thread_id, `reports/daily-${date}.md`, markdown);
     await ctx.alertSelf(chief.thread_id, `daily:${date}`,
-      `Daily Chief report: ${path}\n${counts.patterns} recurring patterns, ${counts.blocked} blocked, ${counts.stalls} stalls, ${counts.reviewRounds} review rounds≥2.\nTriage it: read the report, then plan any fix as normal work (chief_plan).`);
+      `Daily Chief report: ${path}\n${counts.patterns} recurring patterns, ${counts.blocked} blocked, ${counts.stalls} stalls, ${counts.reviewRounds} review rounds≥2.\n${counts.briefGaps ? `${counts.briefGaps} brief gaps listed under "Brief gaps": tell the user, who decides which become AGENTS.md rules. Do not plan work from them or edit AGENTS.md.\n` : ""}Triage it: read the report, then plan any fix as normal work (chief_plan).`);
     return path;
   } catch (error) {
     bb.log.warn(`Daily report failed: ${String(error)}`);
