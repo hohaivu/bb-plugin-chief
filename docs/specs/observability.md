@@ -79,6 +79,7 @@ Reason for step 5: every tick before the send enters this block again. The prima
 | `nudge` | `chief_continue` in `src/runtime/delegation.ts`, after the send succeeds |
 | `review_lenses` | A reviewer ready report whose result has a `Lenses:` line, in `src/report/reportIntake.ts` (`report`). The detail is JSON `{"helper":[lens ids],"reviewer":[lens ids]}` from `lensPicks` in `src/review/lenses.ts`. |
 | `review_model` | A reviewer launch in `src/review/reviewStart.ts` (inside the launch transaction). The detail is JSON `{"reviewer":"provider/model@reasoning","helpers":{"<lens>":"..."}}`. |
+| `brief_gap` | A worker ready report with a `Brief gaps` section in its result (`report` in `src/report/reportIntake.ts`). `briefGaps` in `src/report/briefGaps.ts` splits the section into at most 20 items. `report` writes one row for each gap, with the gap on one line as `detail`. `none`, an empty section, or a missing section writes no row. Reason: a later report overwrites the stored result, so the ledger is the only place that keeps each gap. |
 
 ### Columns
 
@@ -231,11 +232,12 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 | Completion evidence | The completions in the window whose `diff_state` is not `ok`, with their notes. |
 | Recurring patterns | Patterns that occur 2 or more times. The top 15. |
 | Threads with failures | The threads that have the most failure items. |
+| Brief gaps | Worker gaps from the window, newest first, at most 200 (`buildDailyReport` in `src/observe/report.ts`). Each line shows the thread title (when the row exists), the thread id, and the gap. The same text from the same thread shows once. The report does not group similar gaps. With no gaps, the section shows `None.`. |
 | Logs | The items of the `bbLogs` adapter. |
 | Triage | A last line that tells Chief to plan any fix as normal work (`chief_plan`). |
 
-- `review_lenses` and `review_model` are activity kinds (`ACTIVITY_KINDS` in `src/observe/sources.ts`). The scorecard counts them. They never appear in the failure items, recurring patterns or threads with failures.
-- The event detail query skips `review_lenses` and `review_model` rows before its raw-row cap (5,000) and its item cap. An activity row never takes the place of a failure. Reason: the pick records show later whether the reviewer misses lenses that matter or how pool models are distributed, and they must not hide a real failure.
+- `review_lenses`, `review_model`, and `brief_gap` are activity kinds (`ACTIVITY_KINDS` in `src/observe/sources.ts`). The scorecard counts them. They never appear in the failure items, recurring patterns, or threads with failures.
+- The event detail query (`chiefEvents` in `src/observe/sources.ts`) skips `review_lenses`, `review_model`, and `brief_gap` rows before its raw-row cap (5,000) and its item cap. An activity row never takes the place of a failure. Reason: the pick records show later whether the reviewer misses lenses that matter or how pool models are distributed. They and gaps must not hide a real failure.
 - The report has at most 60,000 characters. When it is longer, the builder cuts whole items from the end of the longest section.
 - The builder scrubs the whole report with pattern scrubbing only.
 - The run first deletes the `chief_events` rows older than 90 days. Reason: the ledger stays bounded. The delete runs even when no Chief exists.
@@ -243,6 +245,8 @@ Each adapter reads one evidence source and returns a section: `{name, status, no
 - Otherwise the run writes `reports/daily-<date>.md` in the storage of that Chief. It then sends one alert with the key `daily:<date>`.
 - A second run on the same date gives the same path and no second outbox row.
 - The alert text has the path, then the counts of recurring patterns, blocked workers, stalls and threads with 2 or more `request_changes` rows. It ends with the triage line.
+- When the window has gaps, `runDailyReport` adds one line before the triage line. That line gives the gap count and asks Chief to tell the user. The user decides which gaps become `AGENTS.md` rules. With no gaps, the alert omits that line. The send rule does not change: `runDailyReport` sends one alert each day while a Chief exists.
+- No code writes `AGENTS.md` from gaps or adds gaps to a prompt. Reason: see [Remove lessons and self-improvement tables](../decisions/2026-12-16-remove-lessons.md).
 - The run never throws. A failure logs a warning, and the next day runs again.
 - `alertSelf` in `src/runtime/alerts.ts` sends the alert. When the source of an alert equals its target, `deliverAlert` sends it without `senderThreadId`. When they differ, the alert still carries `senderThreadId = source_thread_id`.
   Reason: a thread cannot message itself as its own sender.
