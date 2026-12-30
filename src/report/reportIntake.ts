@@ -343,26 +343,41 @@ export type ReportAlertInput = {
   stamp: string | null;
 };
 
+/** The first `<label>: text` line with text, and its line break; a list marker and bold around the label are allowed. */
+const labelLine = (label: string) => new RegExp(`^[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:\\*\\*|__)?${label}(?:\\*\\*|__)?[ \\t]*:(?:\\*\\*|__)?[ \\t]*(?!(?:\\*\\*|__)?[ \\t]*$)(\\S.*)$(?:\\r?\\n)?`, "im");
+
 /**
- * The alert is built in two tiers. The required lines come first, each with its own hard budget (header, State,
- * stamp, the Full report pointer, Fails, Verdict and Verdict file, action, Blocker, Recommendation); their total is
- * reserved out of the alert. Only what is left goes to optional detail: planner wave paths and inline-vis
- * lines, Recorded commands, then Result or Summary. Whatever is cut lives unabridged in the full file:
+ * The alert is built in two tiers. The required lines, each with its own hard budget (header, a planner's lifted Goal
+ * and Not doing, State, stamp, the Full report pointer, Fails, Verdict and Verdict file, action, Blocker,
+ * Recommendation), have their total reserved out of the alert. Only what is left goes to optional detail: planner
+ * wave paths and inline-vis lines, Recorded commands, then Result or Summary. The wave block sits after the action,
+ * so the escalation banner insertAlert may prepend never pushes the next call past the cut. Whatever is cut lives unabridged in the full file:
  * report-<seq>.md, or for a reviewer's verdict its verdict-<seq>.md. Both names carry the report number,
  * so no file an earlier alert pointed at is ever overwritten.
  */
 export function reportAlert(input: ReportAlertInput) {
   const { commands: cmd, role, title, threadId, params, action, recorded, failList, verdict, verdictPath, waveLines, inlinePlans, preview, stamp } = input;
   const FIELD_ROOM = 600;
+  const LIFT_ROOM = 200;
   const MIN_RESULT_ROOM = 200;
   const alertRoom = MAX_ALERT_LENGTH - "[Chief lifecycle alert]\n".length - ALERT_MARKER_ROOM;
   const longLabel = "Result (clipped, full text in the report file): ";
   const inlineIntro = "Plan files, wave 1 first. To show the plan to the user, put each line below alone on its own line in your reply (not in a code block):";
   const cost = (lines: string[]) => lines.reduce((total, line) => total + line.length + 1, 0);
+  let result = params.result ?? "";
+  const lifted: { label: string; value: string }[] = [];
+  if (role === "planner" && params.state === "ready" && waveLines.length) {
+    for (const label of ["Goal", "Not doing"]) {
+      const found = labelLine(label).exec(result);
+      if (!found) continue;
+      lifted.push({ label, value: found[1]!.trim() });
+      result = (result.slice(0, found.index) + result.slice(found.index + found[0].length)).trim();
+    }
+  }
   return (pointer: Pointer | null) => {
     const stored = !!pointer?.name;
     const summaryLine = !!params.summary && (preview || stored || !params.result);
-    const resultText = summaryLine ? params.summary! : params.result ?? null;
+    const resultText = summaryLine ? params.summary! : result || null;
     // A file-bearing report (first pass long or clipped) labels its Result as clipped, and is sized for that longer
     // label; only a short, unclipped one stays plain.
     const filed = stored && !summaryLine && !preview;
@@ -373,6 +388,7 @@ export function reportAlert(input: ReportAlertInput) {
     // (~/.bb/chief/<projectId>/<threadId>/), so the budget assumes roots well under ~1600 characters. Bound them if that changes.
     const top = [
       clip(reportFrom(role, title, threadId), 200),
+      ...lifted.map(({ label, value }) => `${label}: ${clip(value, LIFT_ROOM)}`),
       `State: ${params.state}`,
       ...(stamp ? [clip(stamp, 160)] : []),
       ...(pointer ? [pointer.line] : []),
@@ -402,12 +418,13 @@ export function reportAlert(input: ReportAlertInput) {
     const resultRoom = Math.min(cap, remaining - cost(waveFit.lines) - cost(inlineBlock) - cost(commands) - label.length - 1);
     const resultCut = !!resultText && resultText.length > resultRoom;
     const text = [
-      ...top, ...planHead, ...waveFit.lines, ...inlineBlock, ...verdictLines, actionLine, ...fields, ...inspectLine,
+      ...top, ...planHead, ...verdictLines, actionLine, ...waveFit.lines, ...inlineBlock, ...fields, ...inspectLine,
       ...recordedHead, ...commands,
       ...(resultText && resultRoom > 0 ? [`${label}${clip(resultText, resultRoom)}`] : []),
     ].join("\n");
     const clipped = text.length > alertRoom
       || action.length > ACTION_ROOM
+      || lifted.some(({ value }) => value.length > LIFT_ROOM)
       || (blocker !== null && blocker.length > fieldRoom)
       || (params.recommendation?.length ?? 0) > fieldRoom
       || waveFit.cut || inlineFit.cut

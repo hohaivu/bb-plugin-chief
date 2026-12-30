@@ -144,3 +144,61 @@ describe("planner ready alert: plan files appear once", () => {
     for (const line of [...waveLines, ...paths]) expect(lines(file)).toContain(line);
   });
 });
+
+describe("planner ready alert: goal and next call first", () => {
+  const paths = (count: number) => Array.from({ length: count }, (_, n) => `/s/chief/proj_1/thr_4/plan-${n + 1}.md`);
+  const waves = (count: number) => paths(count).map((path, n) => `Wave ${n + 1} of ${count}: ${path}`);
+  const planner = (result: string, over: Partial<ReportAlertInput> = {}) =>
+    input({ role: "planner", params: { state: "ready", result } as ReportParams, waveLines: waves(2), ...over });
+
+  test.each([
+    ["plain labels", "Goal: ship it\nNot doing: docs\nStep one."],
+    ["list markers, bold labels, any case, CRLF, reverse order", "- **not doing:** docs\r\n* **GOAL**: ship it\r\nStep one."],
+  ])("%s: lifted to lines 2 and 3, shown once, with the next call before the plan files", (_name, result) => {
+    for (const inlinePlans of [[], paths(2)]) {
+      const alert = lines(reportAlert(planner(result, { inlinePlans }))(null).text);
+      expect(alert.slice(1, 6)).toEqual(["Goal: ship it", "Not doing: docs", "State: ready", "Plan: 2 wave(s)", "Next: review it."]);
+      expect(alert.at(-1)).toBe("Result: Step one.");
+      expect(alert.findIndex((line) => line.includes(paths(2)[0]!))).toBeGreaterThan(5);
+    }
+  });
+
+  test("a result of only the two lines leaves no Result line", () => {
+    expect(reportAlert(planner("Goal: ship it\nNot doing: docs"))(null).text).not.toContain("Result:");
+  });
+
+  test("a shown summary stays as it is", () => {
+    const params = { state: "ready", result: "Goal: ship it\nStep one.", summary: "Goal: ship it" } as ReportParams;
+    expect(lines(reportAlert(planner("", { params }))(POINTER).text).at(-1)).toBe("Summary: Goal: ship it");
+  });
+
+  test("the longest labels, action and 12 waves fit, and a full escalation banner cannot cut the action", () => {
+    const result = `Goal: ${"g".repeat(1_000)}\nNot doing: ${"n".repeat(1_000)}\n${"r".repeat(3_000)}`;
+    const stamp = `Read at ${"s".repeat(300)}`;
+    for (const inlinePlans of [[], paths(12)]) for (const pointer of [null, POINTER]) {
+      const alert = reportAlert(planner(result, { title: "t".repeat(300), stamp, action: action(1_200), waveLines: waves(12), inlinePlans }))(pointer);
+      expect(alert.text.length).toBeLessThanOrEqual(ROOM);
+      expect(lines(alert.text)).toContain(action(1_200));
+      expect(alert.text.indexOf(action(1_200)) + 1_200).toBeLessThanOrEqual(ROOM - 451);
+      expect(lines(alert.text)[1]).toBe(`Goal: ${"g".repeat(199)}…`);
+      expect(lines(alert.text)[2]).toBe(`Not doing: ${"n".repeat(199)}…`);
+      expect(alert.clipped).toBe(true);
+    }
+  });
+
+  test("a cut goal alone sets clipped", () => {
+    expect(reportAlert(planner(`Goal: ${"g".repeat(200)}`))(null).clipped).toBe(false);
+    expect(reportAlert(planner(`Goal: ${"g".repeat(201)}`))(null).clipped).toBe(true);
+  });
+
+  test.each<[string, ReportAlertInput]>([
+    ["no labels", planner("The goal: none stated.")],
+    ["labels with no text", planner("Goal:\n**Not doing:**")],
+    ["a worker", planner("Goal: ship it\nNot doing: docs", { role: "worker", waveLines: [] })],
+    ["a planner with no waves", planner("Goal: ship it\nNot doing: docs", { waveLines: [] })],
+  ])("%s: nothing is lifted and Result is whole", (_name, given) => {
+    const text = reportAlert(given)(null).text;
+    expect(lines(text)[1]).toBe("State: ready");
+    expect(text.endsWith(`Result: ${given.params.result}`)).toBe(true);
+  });
+});
