@@ -33,8 +33,10 @@ export const MAX_ITEMS = 200;
 const EXCERPT_CHARS = 300;
 const ADAPTER_DEADLINE_MS = 120_000;
 const MAX_RAW = 5_000;
+/** Activity kinds in chief_events; the daily report never lists them as failures. */
+const LEDGER_ACTIVITY_KINDS = ["review_lenses", "review_model", "brief_gap"];
 /** Kinds that describe activity, not a failure: a pattern of these is no problem. */
-export const ACTIVITY_KINDS = new Set(["tokens", "steps", "review_lenses", "review_model", "brief_gap"]);
+export const ACTIVITY_KINDS = new Set(["tokens", "steps", ...LEDGER_ACTIVITY_KINDS]);
 
 type Raw = { at: number; threadId?: string; kind: string; count?: number; text: string; key?: string };
 
@@ -85,8 +87,8 @@ export const textOfContent = (content: unknown): string => typeof content === "s
   : content == null ? "" : JSON.stringify(content);
 
 const chiefEvents: Adapter = async (env) => {
-  const rows = env.ctx.db.prepare(`SELECT at, thread_id, kind, detail FROM chief_events WHERE at >= ? AND at < ? AND kind NOT IN ('review_lenses', 'review_model', 'brief_gap') ORDER BY at DESC LIMIT ?`)
-    .all(env.since, env.until, MAX_RAW) as { at: number; thread_id: string | null; kind: string; detail: string | null }[];
+  const rows = env.ctx.db.prepare(`SELECT at, thread_id, kind, detail FROM chief_events WHERE at >= ? AND at < ? AND kind NOT IN (${LEDGER_ACTIVITY_KINDS.map(() => "?").join(", ")}) ORDER BY at DESC LIMIT ?`)
+    .all(env.since, env.until, ...LEDGER_ACTIVITY_KINDS, MAX_RAW) as { at: number; thread_id: string | null; kind: string; detail: string | null }[];
   return { status: "ok", items: finish(env, rows.map((row) => ({ at: row.at, ...(row.thread_id ? { threadId: row.thread_id } : {}), kind: row.kind, text: row.detail ?? row.kind }))) };
 };
 

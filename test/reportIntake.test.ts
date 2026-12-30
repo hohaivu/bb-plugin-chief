@@ -623,7 +623,11 @@ describe("brief gaps", () => {
     ["plain text is one item", "No fixture\r\nwas named.", ["No fixture was named."]],
     ["none in its forms", "- none\n- None.\n- `none`\n- **NONE**!\n-", []],
     ["plain none", "\n_None._\n", []],
+    ["none and a dash", "None — the brief named everything.", []],
+    ["none, punctuation and text", "- none - all named\n- None, all named\n- none: all named\n- **None.** All named", []],
+    ["none and a separate paragraph", "- none\n\nVerify: npm test passed", []],
     ["a sentence starting with none is kept", "None of the tests were named", ["None of the tests were named"]],
+    ["none inside a word or above a nested item is kept", "- none.md missing\n- none-default port\n- none\n  - a", ["none.md missing", "none-default port", "none - a"]],
     ["empty", " \n", []],
     ["undefined", undefined, []],
     ["more than 20", Array.from({ length: 25 }, (_, n) => `- g${n}`).join("\n"), Array.from({ length: 20 }, (_, n) => `g${n}`)],
@@ -642,6 +646,12 @@ describe("brief gaps", () => {
 
   test("a ready worker report writes one brief_gap row per gap", async () => {
     expect(await run("worker", { state: "ready", result: GAPS })).toEqual([{ thread_id: "x1", detail: "no fixture" }, { thread_id: "x1", detail: "build quirk" }]);
+  });
+
+  test("a gap over 300 characters is stored with an ellipsis, one of 300 unchanged, and a credential at the cut stays redacted", async () => {
+    const fits = "a".repeat(300), secret = `${"c".repeat(280)} ghp_${"d".repeat(36)} tail`;
+    const rows = await run("worker", { state: "ready", result: `## Brief gaps\n- ${fits}\n- ${"b".repeat(301)}\n- ${secret}` }) as { detail: string }[];
+    expect(rows.map((row) => row.detail)).toEqual([fits, `${"b".repeat(299)}…`, `${"c".repeat(280)} [redacted] tail`]);
   });
 
   test.each<[string, ManagedRow["role"], ReportParams]>([
